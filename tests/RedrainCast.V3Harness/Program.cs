@@ -723,7 +723,7 @@ internal static class Harness
                     runtime.HostfxrPath, telemetryWorkerEnabled = reports is not null });
                 Interlocked.Exchange(ref senderStarted, 1);
                 var run = sender.RunAsync(new(IPAddress.Loopback, proxy?.Port ?? port, "V4 modeled harness", false),
-                    new(MaxSize: 640, MaxFps: 60, EnableAudio: true), new ModeledVideo(),
+                    new(MaxSize: 640, MaxFps: 60, EnableAudio: true, AudioCodec: "raw"), new ModeledVideo(),
                     state =>
                     {
                         if (observer is not null) DrainDirect(observer);

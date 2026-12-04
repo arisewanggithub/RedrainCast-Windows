@@ -43,6 +43,7 @@ internal static class ReceiverDirectFixture
             var hello = JsonData.Object(("role", "sender"), ("name", "Direct fixture"),
                 ("versions", JsonData.Value(new[] { Wire.Version })),
                 ("streamRecovery", true), ("streamRecoveryVersion", 2),
+                ("audioRecoveryCommitRevision", StreamRecovery.AudioCommitRevision),
                 ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
             if (offer == Offer.Supported) hello["sessionTelemetry"] = SessionTelemetryV2.Capability();
             if (offer == Offer.UnsupportedVersion)

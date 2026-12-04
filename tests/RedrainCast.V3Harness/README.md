@@ -3,6 +3,9 @@
 Test-only, not a shipping app or native playback test. It uses the actual Windows
 sender/receiver cores, V4 TCP media lanes, synthetic H.264 parser inputs
 and raw 48 kHz stereo PCM. The H.264 bytes are not a claim of decodable video.
+The sender explicitly selects raw audio to match the modeled PCM source,
+independently of the shipping sender's default audio codec.
+Wire fixtures also advertise the mandatory V4 `audioRecoveryCommitRevision`.
 The modeled receiver advertises video rotation when offered, admits rotation
 flags and preserves them in packet events; it does not rotate or display pixels.
 The receiver listens only on `127.0.0.1`; the sender connects only to

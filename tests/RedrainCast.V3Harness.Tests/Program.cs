@@ -273,6 +273,7 @@ static async Task VerifyDirectSenderWire(string dll, bool offerEnabled, Cancella
     var acknowledgement = JsonData.Object(("role", "receiver"), ("name", "no-offer fixture"),
         ("versions", JsonData.Value(new[] { Wire.Version })), ("uncappedFps", true),
         ("streamRecovery", true), ("streamRecoveryVersion", 2), ("videoClockVersion", 1),
+        ("audioRecoveryCommitRevision", StreamRecovery.AudioCommitRevision),
         ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
     if (acknowledgementKind == "unsupportedVersion")
         acknowledgement["sessionTelemetry"] = JsonData.Object(("version", 3), ("intervalMs", null), ("maxBatchBytes", "not inspected"));
@@ -374,7 +375,8 @@ static async Task VerifyFallbackWireObservations(string dll, CancellationToken t
         await client.ConnectAsync(IPAddress.Loopback, port, token);
         var stream = client.GetStream();
         var hello = JsonData.Object(("role", "sender"), ("name", "wire fixture"),
-            ("versions", JsonData.Value(new[] { Wire.Version })), ("streamRecovery", true), ("streamRecoveryVersion", 2));
+            ("versions", JsonData.Value(new[] { Wire.Version })), ("streamRecovery", true), ("streamRecoveryVersion", 2),
+            ("audioRecoveryCommitRevision", StreamRecovery.AudioCommitRevision));
         if (kind == "unsupported-version")
             hello["sessionTelemetry"] = JsonData.Object(("version", 3));
         else if (kind == "unsupported-parameters")
@@ -393,7 +395,8 @@ static async Task VerifyFallbackWireObservations(string dll, CancellationToken t
         await client.ConnectAsync(IPAddress.Loopback, port, token);
         var stream = client.GetStream();
         var hello = JsonData.Object(("role", "sender"), ("name", "wire fixture"),
-            ("versions", JsonData.Value(new[] { Wire.Version })), ("streamRecovery", true), ("streamRecoveryVersion", 2), ("sessionTelemetry", null));
+            ("versions", JsonData.Value(new[] { Wire.Version })), ("streamRecovery", true), ("streamRecoveryVersion", 2),
+            ("audioRecoveryCommitRevision", StreamRecovery.AudioCommitRevision), ("sessionTelemetry", null));
         await Wire.WriteAsync(stream, RedrainCast.Receive.Core.Packet.Control(PacketType.Hello, 0, hello), token, Wire.Version);
         Require((await Wire.ReadAsync(stream, token, version: Wire.Version)).Type == PacketType.Reject,
             "malformed capability not rejected");
@@ -404,7 +407,8 @@ static async Task VerifyFallbackWireObservations(string dll, CancellationToken t
         await client.ConnectAsync(IPAddress.Loopback, port, token);
         var stream = client.GetStream();
         var hello = JsonData.Object(("role", "sender"), ("name", "wire fixture"),
-            ("versions", JsonData.Value(new[] { Wire.Version })), ("streamRecovery", true), ("streamRecoveryVersion", 2), ("sessionTelemetry", SessionTelemetryV2.Capability()));
+            ("versions", JsonData.Value(new[] { Wire.Version })), ("streamRecovery", true), ("streamRecoveryVersion", 2),
+            ("audioRecoveryCommitRevision", StreamRecovery.AudioCommitRevision), ("sessionTelemetry", SessionTelemetryV2.Capability()));
         await Wire.WriteAsync(stream, RedrainCast.Receive.Core.Packet.Control(PacketType.Hello, 0, hello), token, Wire.Version);
         var ack = await Wire.ReadAsync(stream, token, version: Wire.Version);
         Require(ack.Type == PacketType.Hello && !ack.Object().TryGetProperty("sessionTelemetry", out _),
@@ -464,6 +468,8 @@ static async Task VerifyTelemetryRoundtrip(string dll, string scenario, Cancella
     CheckRuntime(sender, senderReady);
     Require(senderReady.GetProperty("telemetryWorkerEnabled").GetBoolean(), "telemetry worker not enabled");
     await sender.Next(e => Is(e, "sessionAccepted"), token);
+    var opened = await receiver.Find(e => Is(e, "open"), token);
+    Require(opened.GetProperty("audioCodec").GetString() == "raw", "modeled PCM source negotiated a different audio codec");
     await receiver.Next(e => Packet(e, 1, 1), token);
     await receiver.Find(e => Packet(e, 2, 1), token);
     await sender.Send("""{"id":"stop-sender","command":"stop"}""");
@@ -1325,6 +1331,7 @@ static async Task VerifyRotationHello(int port, bool? offer, CancellationToken t
     await client.ConnectAsync(IPAddress.Loopback, port, token);
     var body = JsonData.Object(("role", "sender"), ("name", "rotation-test"),
         ("versions", JsonData.Value(new[] { Wire.Version })), ("streamRecovery", true), ("streamRecoveryVersion", 2),
+        ("audioRecoveryCommitRevision", StreamRecovery.AudioCommitRevision),
         ("videoClockVersion", 1));
     if (offer is { } offered) body["videoRotation"] = offered;
     await Wire.WriteAsync(client.GetStream(), RedrainCast.Receive.Core.Packet.Control(PacketType.Hello, 0, body), token, Wire.Version);
