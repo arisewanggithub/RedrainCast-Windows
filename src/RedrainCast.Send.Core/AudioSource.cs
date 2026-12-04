@@ -2,7 +2,14 @@ using RedrainCast.Protocol;
 
 namespace RedrainCast.Send.Core;
 
-public sealed record AudioPacket(byte[] Data, long PtsUs);
+public sealed record AudioPacket(byte[] Data, long PtsUs)
+{
+    // Source-only PCM continuity evidence; never encoded or sent on the wire.
+    public ulong? PcmFramePosition { get; init; }
+    public bool PcmDiscontinuityChecked { get; init; }
+    public long? FirstSourcePtsUs { get; init; }
+    internal CaptureAudioEvidence? CaptureEvidence { get; init; }
+}
 
 public static class PcmPackets
 {
@@ -17,7 +24,11 @@ public static class PcmPackets
         {
             var take = Math.Min(RecoveryAudio.MaximumPacketFrames, frames - offset);
             yield return new(packet.Data.AsSpan(offset * 4, take * 4).ToArray(),
-                checked(packet.PtsUs + offset * 1_000_000L / RecoveryAudio.Rate));
+                checked(packet.PtsUs + offset * 1_000_000L / RecoveryAudio.Rate))
+            {
+                PcmFramePosition = packet.PcmFramePosition is { } position ? checked(position + (ulong)offset) : null,
+                PcmDiscontinuityChecked = packet.PcmDiscontinuityChecked
+            };
         }
     }
 }

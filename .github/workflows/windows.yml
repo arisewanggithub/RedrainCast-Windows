@@ -25,6 +25,7 @@ jobs:
         run: |
           .\tests\tools\Test-CiBuild.ps1
           .\tests\tools\Test-StoreRelease.ps1
+          .\tests\tools\Test-NativePackage.ps1
   test:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: windows-latest
@@ -32,6 +33,11 @@ jobs:
       fail-fast: false
       matrix:
         project: [RedrainCast.Tests, RedrainCast.Receive.Tests, RedrainCast.Receive.Audio.Tests, RedrainCast.Send.Tests]
+        include:
+          - project: RedrainCast.Send.Tests
+            nativeArguments: -p:Platform=x64 -r win-x64
+          - project: RedrainCast.Receive.Video.Tests
+            nativeArguments: -p:Platform=x64 -r win-x64
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
@@ -39,7 +45,20 @@ jobs:
           DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}\dotnet
         with:
           dotnet-version: 10.0.x
-      - run: dotnet test .\tests\${{ matrix.project }}\${{ matrix.project }}.csproj -c Release --logger trx -- xUnit.ParallelizeTestCollections=false
+      - name: Prepare pinned media libraries for native tests
+        if: matrix.project == 'RedrainCast.Tests' || matrix.project == 'RedrainCast.Send.Tests' || matrix.project == 'RedrainCast.Receive.Video.Tests'
+        shell: pwsh
+        run: .\tools\PrepareNative.ps1 -Architecture x64 -CacheDirectory "$env:LOCALAPPDATA\RedrainCast-build-cache"
+      - run: dotnet test .\tests\${{ matrix.project }}\${{ matrix.project }}.csproj -c Release ${{ matrix.nativeArguments }} --logger trx -- xUnit.ParallelizeTestCollections=false
+      - name: Test diagnostics loopback
+        if: matrix.project == 'RedrainCast.Tests'
+        run: dotnet test .\tests\RedrainCast.Tests\DiagnosticsLoopback\DiagnosticsLoopback.csproj -c Release -p:Platform=x64 -r win-x64 --logger trx -- xUnit.ParallelizeTestCollections=false
+      - name: Build modeled V4 harness
+        if: matrix.project == 'RedrainCast.Tests'
+        run: dotnet build .\tests\RedrainCast.V3Harness\RedrainCast.V3Harness.csproj -c Release -p:Platform=x64 -r win-x64
+      - name: Test modeled V4 harness
+        if: matrix.project == 'RedrainCast.Tests'
+        run: dotnet run --project .\tests\RedrainCast.V3Harness.Tests\RedrainCast.V3Harness.Tests.csproj -c Release -p:Platform=x64 -r win-x64 -- .\tests\RedrainCast.V3Harness\bin\x64\Release\net10.0\win-x64\RedrainCast.V3Harness.dll
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         if: failure()
         with:

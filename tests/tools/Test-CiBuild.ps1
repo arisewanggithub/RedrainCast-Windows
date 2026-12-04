@@ -308,9 +308,18 @@ try {
     $testJob = [regex]::Match($workflow, '(?ms)^  test:\r?\n(?<body>.*?)(?=^  [a-z][a-z-]*:\r?\n|\z)').Groups['body'].Value
     Assert ($testJob -match 'project: \[RedrainCast.Tests, RedrainCast.Receive.Tests, RedrainCast.Receive.Audio.Tests, RedrainCast.Send.Tests\]') 'Every test project must run on its own matrix runner.'
     Assert ($testJob -match 'dotnet test \.\\tests\\\$\{\{ matrix.project \}\}\\\$\{\{ matrix.project \}\}\.csproj') 'Test matrix must execute each complete project.'
+    foreach ($nativeProject in @('RedrainCast.Send.Tests', 'RedrainCast.Receive.Video.Tests')) {
+        Assert ($testJob -match ('(?m)^\s+- project: ' + [regex]::Escape($nativeProject) + '\r?\n\s+nativeArguments: -p:Platform=x64 -r win-x64\s*$')) "$nativeProject must select the x64 runtime."
+    }
+    Assert ($testJob -match "(?m)^\s+if: matrix\.project == 'RedrainCast\.Tests' \|\| matrix\.project == 'RedrainCast\.Send\.Tests' \|\| matrix\.project == 'RedrainCast\.Receive\.Video\.Tests'\s*$" -and
+        $testJob -match '\.\\tools\\PrepareNative\.ps1 -Architecture x64' -and
+        $testJob.IndexOf('.\tools\PrepareNative.ps1 -Architecture x64') -lt $testJob.IndexOf('dotnet test .\tests\${{ matrix.project }}')) 'Native test projects must prepare the pinned x64 runtime before testing.'
     Assert ($testJob -match 'xUnit.ParallelizeTestCollections=false') 'Timing-sensitive collections must remain isolated within each runner.'
     Assert ($testJob -notmatch 'RunConfiguration.MaxCpuCount=1| -m:1') 'Independent single-project runners do not need global build/test CPU limits.'
     Assert ($testJob -match 'name: test-results-\$\{\{ matrix.project \}\}') 'Parallel test jobs require unique diagnostic artifact names.'
+    $harnessBuild = $testJob.IndexOf('dotnet build .\tests\RedrainCast.V3Harness\RedrainCast.V3Harness.csproj -c Release -p:Platform=x64 -r win-x64')
+    $harnessRun = $testJob.IndexOf('dotnet run --project .\tests\RedrainCast.V3Harness.Tests\RedrainCast.V3Harness.Tests.csproj -c Release -p:Platform=x64 -r win-x64 -- .\tests\RedrainCast.V3Harness\bin\x64\Release\net10.0\win-x64\RedrainCast.V3Harness.dll')
+    Assert ($harnessBuild -ge 0 -and $harnessRun -gt $harnessBuild -and $testJob -notmatch '--direct-only') 'CI must build and run the complete modeled harness.'
     $packageJob = [regex]::Match($workflow, '(?ms)^  package:\r?\n(?<body>.*?)(?=^  [a-z][a-z-]*:\r?\n|\z)').Groups['body'].Value
     Assert ($packageJob -and $packageJob -notmatch '(?m)^    needs:') 'Read-only PR packaging must run alongside tests.'
     Assert ($packageJob -match '\.\\tools\\Publish.ps1 -Architecture \$\{\{ matrix.architecture \}\} -Version 0\.2\.1(?:\r?\n|$)') 'PR packaging must validate a non-default version so embedded manifest drift cannot be masked by the source baseline.'

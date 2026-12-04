@@ -28,7 +28,7 @@ public sealed class RecoverySenderCancellationTests
         using var lane = new BlockedPayloadStream(client.Client);
         var type = typeof(SenderSession).Assembly.GetType("RedrainCast.Send.Core.RecoverySender", throwOnError: true)!;
         var sender = Activator.CreateInstance(type, BindingFlags.Instance | BindingFlags.NonPublic, null,
-            [new CaptureSettings(), new UnusedSource(), null, (Action<string>)(_ => { }), 1L, control], null)!;
+            [new CaptureSettings(), new UnusedSource(), null, (Action<string>)(_ => { }), 1L, control, null, null], null)!;
         T Field<T>(string name) => (T)type.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(sender)!;
         Task Invoke(string name, params object[] arguments) =>
             (Task)type.GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(sender, arguments)!;

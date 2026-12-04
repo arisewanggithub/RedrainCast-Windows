@@ -4,32 +4,48 @@ using System.Text.Json.Nodes;
 
 namespace RedrainCast.Protocol;
 
-public sealed record ReceiverOptions(bool PlaybackStats = false)
+public sealed record ReceiverOptions(bool PlaybackStats = false, int? VideoQueueLimitMs = null, int? AudioQueueLimitMs = null)
 {
     public static ReceiverOptions None { get; } = new();
 }
 
-public sealed record ReceiverOptionCapabilities(bool PlaybackStats = false)
+public sealed record ReceiverOptionCapabilities(bool PlaybackStats = false, bool VideoQueueLimitMs = false, bool AudioQueueLimitMs = false)
 {
     public static ReceiverOptionCapabilities None { get; } = new();
-    public static ReceiverOptionCapabilities Implemented { get; } = new(true);
-    public ReceiverOptionCapabilities Intersect(ReceiverOptionCapabilities other) => new(PlaybackStats && other.PlaybackStats);
+    public static ReceiverOptionCapabilities Implemented { get; } = new(true, true, true);
+    public bool Any => PlaybackStats || VideoQueueLimitMs || AudioQueueLimitMs;
+    public ReceiverOptionCapabilities Intersect(ReceiverOptionCapabilities other) => new(PlaybackStats && other.PlaybackStats,
+        VideoQueueLimitMs && other.VideoQueueLimitMs, AudioQueueLimitMs && other.AudioQueueLimitMs);
     public ReceiverOptions Select(bool playbackStats) => new(PlaybackStats && playbackStats);
+    public ReceiverOptions Select(bool playbackStats, bool video, bool audio, int videoLimit, int audioLimit)
+    {
+        if (video && !VideoQueueLimitMs || audio && !AudioQueueLimitMs)
+            throw new FormatException("Enabled tracks require receiver queue-limit support. Update the receiver.");
+        ValidateLimit(videoLimit); ValidateLimit(audioLimit);
+        return new(PlaybackStats && playbackStats, video ? videoLimit : null, audio ? audioLimit : null);
+    }
+    private static void ValidateLimit(int limit)
+    {
+        if (!ReceiverOptionProtocol.IsQueueLimit(limit)) throw new FormatException("Queue limits must be 250, 500, 750 or 1000 ms.");
+    }
     public JsonObject WireValue => JsonData.Object(("version", ReceiverOptionProtocol.Version),
-        ("supported", JsonData.Value(PlaybackStats ? new[] { "playbackStats" } : [])));
+        ("supported", JsonData.Value(new[] { PlaybackStats ? "playbackStats" : null,
+            VideoQueueLimitMs ? "videoQueueLimitMs" : null, AudioQueueLimitMs ? "audioQueueLimitMs" : null }
+            .OfType<string>().ToArray())));
 }
 
 public static class ReceiverOptionProtocol
 {
     public const int Version = 1;
     public const int MaximumBytes = 2048;
+    public static bool IsQueueLimit(int value) => value is 250 or 500 or 750 or 1000;
     private static void Envelope(JsonElement value)
     {
         if (value.ValueKind != JsonValueKind.Object || Encoding.UTF8.GetByteCount(value.GetRawText()) > MaximumBytes)
             throw new FormatException("receiverOptions requires an object of at most 2048 UTF-8 bytes.");
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var member in value.EnumerateObject())
-            if (names.Count >= 16 || member.Name.Length is < 1 or > 64 || !names.Add(member.Name))
+            if (names.Count >= 16 || member.Name.Length is < 1 or > 64 || member.Name.Any(char.IsControl) || !names.Add(member.Name))
                 throw new FormatException("receiverOptions has too many, oversized or duplicate members.");
     }
 
@@ -67,7 +83,8 @@ public static class ReceiverOptionProtocol
                 text.Any(char.IsControl) || !names.Add(text))
                 throw new FormatException("Invalid or duplicate receiver option name.");
         }
-        return new(version == Version && names.Contains("playbackStats"));
+        return new(version == Version && names.Contains("playbackStats"),
+            version == Version && names.Contains("videoQueueLimitMs"), version == Version && names.Contains("audioQueueLimitMs"));
     }
 
     public static ReceiverOptions Parse(JsonElement request, ReceiverOptionCapabilities negotiated)
@@ -81,9 +98,46 @@ public static class ReceiverOptionProtocol
                 throw new FormatException("receiverOptions.playbackStats requires Boolean.");
             enabled = stats.GetBoolean();
         }
-        return new(version == Version && negotiated.PlaybackStats && enabled);
+        int? Limit(string name, bool supported)
+        {
+            if (!value.TryGetProperty(name, out var limit)) return null;
+            if (limit.ValueKind != JsonValueKind.Number || !limit.TryGetInt32(out var milliseconds) || !IsQueueLimit(milliseconds))
+                throw new FormatException($"receiverOptions.{name} requires an exact integer 250, 500, 750 or 1000.");
+            if (version != Version || !supported) throw new FormatException($"receiverOptions.{name} was not negotiated.");
+            return milliseconds;
+        }
+        return new(version == Version && negotiated.PlaybackStats && enabled,
+            Limit("videoQueueLimitMs", negotiated.VideoQueueLimitMs), Limit("audioQueueLimitMs", negotiated.AudioQueueLimitMs));
     }
 
-    public static JsonObject WireValue(ReceiverOptions options) =>
-        JsonData.Object(("version", Version), ("playbackStats", options.PlaybackStats));
+    public static void RequireTracks(ReceiverOptions options, bool video, bool audio)
+    {
+        if (video != options.VideoQueueLimitMs.HasValue || audio != options.AudioQueueLimitMs.HasValue)
+            throw new FormatException("Queue-limit selections are required for enabled tracks and forbidden for disabled tracks. Update the peer.");
+    }
+
+    public static void RequireAcknowledgement(JsonElement accept, ReceiverOptions selected)
+    {
+        if (!Member(accept, out var value) || Revision(value) != Version)
+            throw new FormatException("SESSION_ACCEPT must echo receiverOptions revision 1.");
+        var echoed = Parse(accept, ReceiverOptionCapabilities.Implemented);
+        if (echoed != selected) throw new FormatException("SESSION_ACCEPT must echo the exact selected receiverOptions.");
+    }
+
+    public static JsonObject WireValue(ReceiverOptions options)
+    {
+        var value = JsonData.Object(("version", Version));
+        if (options.PlaybackStats) value["playbackStats"] = true;
+        if (options.VideoQueueLimitMs is { } video)
+        {
+            if (!IsQueueLimit(video)) throw new FormatException("Invalid video queue limit.");
+            value["videoQueueLimitMs"] = video;
+        }
+        if (options.AudioQueueLimitMs is { } audio)
+        {
+            if (!IsQueueLimit(audio)) throw new FormatException("Invalid audio queue limit.");
+            value["audioQueueLimitMs"] = audio;
+        }
+        return value;
+    }
 }

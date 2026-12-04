@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using RedrainCast.Receive.Core;
@@ -18,10 +19,23 @@ internal static class AppVersion
         {
             var build = typeof(App).Assembly.GetName().Version
                 ?? throw new InvalidOperationException("Application build version is unavailable.");
-            return (ReleaseVersion.Label(build), "build");
+            return (Label(build), "build");
         }
         if (result != 122) throw new Win32Exception(result, "Cannot determine application package identity.");
         var package = Windows.ApplicationModel.Package.Current.Id.Version;
-        return (ReleaseVersion.Label(new Version(package.Major, package.Minor, package.Build, package.Revision)), "package");
+        return (Label(new Version(package.Major, package.Minor, package.Build, package.Revision)), "package");
+    }
+
+    private static string Label(Version version)
+    {
+        var label = ReleaseVersion.Label(version);
+#if DEBUG
+        var timestamp = typeof(App).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(attribute => attribute.Key == "DebugBuildTimestamp").Value
+            ?? throw new InvalidOperationException("Debug build timestamp is unavailable.");
+        return AppBuildLabel.Debug(label, timestamp);
+#else
+        return label;
+#endif
     }
 }

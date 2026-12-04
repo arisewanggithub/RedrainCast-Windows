@@ -5,10 +5,10 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <!-- Canonical catalog. Preserve indexed placeholders exactly; never translate brand names, codec identifiers, IP addresses, PTS, HWND or protocol identifiers. -->
-  <data name="HomeTagline" xml:space="preserve"><value>Транслюйте та приймайте зображення екрана.</value></data>
+  <data name="HomeTagline" xml:space="preserve"><value>Транслюйте та приймайте відео й звук.</value></data>
   <data name="AppDescription" xml:space="preserve"><value>Транслюйте та приймайте зображення екрана в довірених локальних мережах.</value><comment>Windows package/Start description. RedrainCast is the unchanged application display name.</comment></data>
   <data name="Settings" xml:space="preserve"><value>Налаштування</value></data>
-  <data name="SendScreen" xml:space="preserve"><value>Транслювати екран</value></data>
+  <data name="SendScreen" xml:space="preserve"><value>Надіслати трансляцію</value></data>
   <data name="SendHint" xml:space="preserve"><value>Виберіть приймач поблизу, щоб почати трансляцію.</value></data>
   <data name="ChooseSourceHelp" xml:space="preserve"><value>Виберіть дисплей або вікно</value></data>
   <data name="ShareSource" xml:space="preserve"><value>Транслювати дисплей або вікно</value></data>
@@ -17,7 +17,7 @@
   <data name="AutoUpdating" xml:space="preserve"><value>Автоматичне оновлення</value></data>
   <data name="LookingForReceivers" xml:space="preserve"><value>Пошук приймачів...</value></data>
   <data name="ManualConnect" xml:space="preserve"><value>Підключення за IP : порт</value><comment>IP is a network abbreviation. Preserve the address/port distinction.</comment></data>
-  <data name="ReceiveScreen" xml:space="preserve"><value>Приймати трансляцію екрана</value></data>
+  <data name="ReceiveScreen" xml:space="preserve"><value>Прийняти трансляцію</value></data>
   <data name="Starting" xml:space="preserve"><value>ЗАПУСК</value><comment>Readiness banner.</comment></data>
   <data name="OpeningListener" xml:space="preserve"><value>Запуск прослуховування підключень...</value></data>
   <data name="ConnectThisPC" xml:space="preserve"><value>Підключитися до цього ПК</value></data>
@@ -81,9 +81,9 @@
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>Збережений кодек недоступний у поточному контексті захоплення. Перед збереженням явно виберіть підтримуваний кодек.</value></data>
   <data name="HelpBody" xml:space="preserve"><value>Відкрийте RedrainCast на обох пристроях: ПК з Windows або сумісних пристроях Android. Вони мають бути в одній довіреній локальній мережі.
 
-На відправнику виберіть приймач поблизу й натисніть «Надіслати» або введіть поточну адресу приймача у форматі IP : порт. У Windows виберіть дисплей або вікно для трансляції.
+На відправнику виберіть приймач поблизу й натисніть «Надіслати» або введіть поточну адресу приймача у форматі IP : порт. Для відео у Windows виберіть дисплей або вікно для трансляції.
 
-Вхідні трансляції приймаються автоматично. На цьому ПК відтворення відкривається в повноекранному режимі; Enter або F перемикає цей режим, а Esc виходить із нього. Зупиняйте трансляцію з відправника.
+Вхідні трансляції приймаються автоматично. На цьому ПК відео відкривається в повноекранному режимі; Enter або F перемикає цей режим, а Esc виходить із нього. Зупиняйте трансляцію з відправника.
 
 Цей ПК призупиняє приймання під час передавання та відновлює його після натискання «Зупинити».
 
@@ -208,4 +208,37 @@
   <data name="Uncapped" xml:space="preserve"><value>Без обмеження</value></data>
   <data name="UncappedDefault" xml:space="preserve"><value>Без обмеження (типово)</value></data>
   <data name="UncappedFpsUnavailable" xml:space="preserve"><value>Цей приймач не підтримує захоплення без обмеження FPS. Оновіть приймач або виберіть додатне обмеження FPS у налаштуваннях трансляції.</value></data>
+  <data name="CastingMode" xml:space="preserve"><value>Режим трансляції</value></data>
+  <data name="VideoOnly" xml:space="preserve"><value>Лише відео</value></data>
+  <data name="AudioOnly" xml:space="preserve"><value>Лише звук</value></data>
+  <data name="VideoAndAudio" xml:space="preserve"><value>Відео та звук</value></data>
+  <data name="AudioSourceOutput" xml:space="preserve"><value>Джерело звуку: аудіовихід ПК, а не лише вибране вікно.</value></data>
+  <data name="ReceivingAudio" xml:space="preserve"><value>Приймання звуку</value></data>
+  <data name="AudioOnlyPlaybackHint" xml:space="preserve"><value>Відтворюється звук.</value></data>
+  <data name="PreparingMedia" xml:space="preserve"><value>Підготовка вхідної трансляції...</value></data>
+  <data name="VideoQueueLimit" xml:space="preserve"><value>Ліміт черги відео</value></data>
+  <data name="AudioQueueLimit" xml:space="preserve"><value>Ліміт черги звуку</value></data>
+  <data name="QueueLimitValue" xml:space="preserve"><value>{0} мс</value><comment>{0} тривалість у мілісекундах у форматі мови інтерфейсу.</comment></data>
+  <data name="ChooseCastingMode" xml:space="preserve"><value>Виберіть лише відео, лише звук або відео та звук.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Виберіть 250, 500, 750 або 1000 мс для кожної ввімкненої доріжки.</value></data>
+  <data name="MediaModeHelp" xml:space="preserve"><value>У налаштуваннях виберіть лише відео, лише звук або відео та звук. Лише звук не потребує екрана чи вікна та залишається на головній сторінці під час відтворення. Повноекранні елементи керування стосуються відео. Спільний доступ до звуку передає аудіовихід ПК і вимикає локальне відтворення.</value></data>
+  <data name="TelemetryReports" xml:space="preserve"><value>Додатково: звіти про сеанси</value></data>
+  <data name="TelemetryClear" xml:space="preserve"><value>Видалити всі звіти</value></data>
+  <data name="TelemetryPrivacy" xml:space="preserve"><value>Локальні метадані сеансу відправника та, за підтримки, телеметрія отримувача. Саме навантаження не означає збій трансляції. Без медіа, імен, адрес і тексту помилок. Нічого не завантажується. До 8 звітів по 2 MiB на 7 днів. Збереження експортує вибраний звіт.</value></data>
+  <data name="TelemetryEmpty" xml:space="preserve"><value>Звіт не вибрано.</value></data>
+  <data name="TelemetrySummary" xml:space="preserve"><value>Локальна причина: {0}
+Прапорці неповноти отримувача (0 = повні): {1}
+Пропуски зберігання: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
+  <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Немає збереженого локального збою</value></data>
+  <data name="RemoteLiveConsent" xml:space="preserve"><value>Дозволити віддалену телеметрію наживо</value></data>
+  <data name="RemoteLiveWarning" xml:space="preserve"><value>Без шифрування та автентифікації. Кожен, хто має доступ до цього ПК, може читати телеметрію наживо. Використовуйте лише довірену мережу та не перенаправляйте порт. Значення від іншого пристрою ненадійні.</value></data>
+  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Адреса телеметрії: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
+  <data name="RemoteLiveInactive" xml:space="preserve"><value>Недоступно або вимкнено</value></data>
+  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Дозволити віддалену телеметрію наживо та діагностичні записи</value></data>
+  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Структуровані записи сеансу, відновлення й часу ще недоступні. Якщо підтримку буде додано пізніше, дозвіл дасть змогу будь-якому пристрою, що підключиться, читати їх без автентифікації та шифрування.</value></data>
+  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Дозволити діагностичні записи, коли вони стануть доступними</value></data>
+  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Збережіть, щоб залишити цей дозвіл. Діагностичні записи ще недоступні.</value></data>
+  <data name="AudioCodec" xml:space="preserve"><value>Аудіокодек</value></data>
+  <data name="AudioBitrate" xml:space="preserve"><value>Бітрейт кодованого аудіо (16-512 kbps)</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Виберіть AAC або Opus і введіть бітрейт аудіо від 16 до 512 kbps (до трьох знаків після коми).</value></data>
 </root>

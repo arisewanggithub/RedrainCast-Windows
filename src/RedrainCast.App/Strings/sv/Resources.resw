@@ -5,10 +5,10 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <!-- Canonical catalog. Preserve indexed placeholders exactly; never translate brand names, codec identifiers, IP addresses, PTS, HWND or protocol identifiers. -->
-  <data name="HomeTagline" xml:space="preserve"><value>Skicka och ta emot skärminnehåll.</value></data>
+  <data name="HomeTagline" xml:space="preserve"><value>Skicka och ta emot video och ljud.</value></data>
   <data name="AppDescription" xml:space="preserve"><value>Skicka och ta emot skärminnehåll på betrodda lokala nätverk.</value><comment>Windows package/Start description. RedrainCast is the unchanged application display name.</comment></data>
   <data name="Settings" xml:space="preserve"><value>Inställningar</value></data>
-  <data name="SendScreen" xml:space="preserve"><value>Skicka skärm</value></data>
+  <data name="SendScreen" xml:space="preserve"><value>Skicka sändning</value></data>
   <data name="SendHint" xml:space="preserve"><value>Välj en mottagare i närheten för att börja dela.</value></data>
   <data name="ChooseSourceHelp" xml:space="preserve"><value>Välj en bildskärm eller ett fönster</value></data>
   <data name="ShareSource" xml:space="preserve"><value>Dela en bildskärm eller ett fönster</value></data>
@@ -17,7 +17,7 @@
   <data name="AutoUpdating" xml:space="preserve"><value>Uppdateras automatiskt</value></data>
   <data name="LookingForReceivers" xml:space="preserve"><value>Söker efter mottagare...</value></data>
   <data name="ManualConnect" xml:space="preserve"><value>Anslut via IP : Port</value><comment>IP is a network abbreviation. Preserve the address/port distinction.</comment></data>
-  <data name="ReceiveScreen" xml:space="preserve"><value>Ta emot skärm</value></data>
+  <data name="ReceiveScreen" xml:space="preserve"><value>Ta emot sändning</value></data>
   <data name="Starting" xml:space="preserve"><value>STARTAR</value><comment>Readiness banner.</comment></data>
   <data name="OpeningListener" xml:space="preserve"><value>Öppnar anslutningslyssnaren...</value></data>
   <data name="ConnectThisPC" xml:space="preserve"><value>Anslut till den här datorn</value></data>
@@ -81,9 +81,9 @@
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>Den sparade kodeken är inte tillgänglig i den aktuella bildinsamlingsmiljön. Välj uttryckligen en kodek som stöds innan du sparar.</value></data>
   <data name="HelpBody" xml:space="preserve"><value>Öppna RedrainCast på båda enheterna: Windows-datorer eller kompatibla Android-enheter. Se till att de är anslutna till samma betrodda lokala nätverk.
 
-Välj en mottagare i närheten på avsändaren och tryck på Skicka, eller ange mottagarens aktuella IP : Port. I Windows väljer du en bildskärm eller ett fönster att dela.
+Välj en mottagare i närheten på avsändaren och tryck på Skicka, eller ange mottagarens aktuella IP : Port. För video i Windows väljer du en bildskärm eller ett fönster att dela.
 
-Inkommande skärmöverföringar accepteras automatiskt. På den här datorn öppnas uppspelningen i helskärm; Enter eller F växlar helskärmsläge och Esc lämnar det. Stoppa skärmöverföringen från avsändaren.
+Inkommande överföringar accepteras automatiskt. På den här datorn öppnas videouppspelningen i helskärm; Enter eller F växlar helskärmsläge och Esc lämnar det. Stoppa överföringen från avsändaren.
 
 Den här datorn pausar mottagningen under sändning och återupptar den när du trycker på Stoppa.
 
@@ -208,4 +208,37 @@ Realtidsförhandsvisningarna är lokala och körs endast medan det här väljarf
   <data name="Uncapped" xml:space="preserve"><value>Obegränsat</value></data>
   <data name="UncappedDefault" xml:space="preserve"><value>Obegränsat (standard)</value></data>
   <data name="UncappedFpsUnavailable" xml:space="preserve"><value>Den här mottagaren stöder inte obegränsad inspelnings-FPS. Uppdatera mottagaren eller välj en positiv FPS-gräns i delningsinställningarna.</value></data>
+  <data name="CastingMode" xml:space="preserve"><value>Sändningsläge</value></data>
+  <data name="VideoOnly" xml:space="preserve"><value>Endast video</value></data>
+  <data name="AudioOnly" xml:space="preserve"><value>Endast ljud</value></data>
+  <data name="VideoAndAudio" xml:space="preserve"><value>Video och ljud</value></data>
+  <data name="AudioSourceOutput" xml:space="preserve"><value>Ljudkälla: datorns ljudutgång, inte bara det valda fönstret.</value></data>
+  <data name="ReceivingAudio" xml:space="preserve"><value>Tar emot ljud</value></data>
+  <data name="AudioOnlyPlaybackHint" xml:space="preserve"><value>Ljud spelas upp.</value></data>
+  <data name="PreparingMedia" xml:space="preserve"><value>Förbereder inkommande sändning...</value></data>
+  <data name="VideoQueueLimit" xml:space="preserve"><value>Gräns för videokö</value></data>
+  <data name="AudioQueueLimit" xml:space="preserve"><value>Gräns för ljudkö</value></data>
+  <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} tid i millisekunder formaterad för gränssnittets språk.</comment></data>
+  <data name="ChooseCastingMode" xml:space="preserve"><value>Välj endast video, endast ljud eller video och ljud.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Välj 250, 500, 750 eller 1000 ms för varje aktiverat spår.</value></data>
+  <data name="MediaModeHelp" xml:space="preserve"><value>Välj endast video, endast ljud eller video och ljud i inställningarna. Endast ljud kräver ingen skärm eller något fönster och stannar på startsidan under uppspelning. Helskärmskontroller gäller video. Ljuddelning skickar datorns ljudutgång och tystar lokal uppspelning.</value></data>
+  <data name="TelemetryReports" xml:space="preserve"><value>Avancerat: sessionsrapporter</value></data>
+  <data name="TelemetryClear" xml:space="preserve"><value>Rensa alla rapporter</value></data>
+  <data name="TelemetryPrivacy" xml:space="preserve"><value>Lokal sessionsmetadata från sändaren och, när det stöds, mottagartelemetri. Enbart belastning betyder inte sändningsfel. Inga medier, namn, adresser eller feltexter. Inget laddas upp. Högst 8 rapporter på 2 MiB i 7 dagar. Spara exporterar vald rapport.</value></data>
+  <data name="TelemetryEmpty" xml:space="preserve"><value>Ingen rapport vald.</value></data>
+  <data name="TelemetrySummary" xml:space="preserve"><value>Lokal orsak: {0}
+Mottagarens ofullständighetsflaggor (0 = komplett): {1}
+Utelämnat vid lagring: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
+  <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Inget sparat lokalt fel</value></data>
+  <data name="RemoteLiveConsent" xml:space="preserve"><value>Tillåt fjärråtkomst till livetelemetri</value></data>
+  <data name="RemoteLiveWarning" xml:space="preserve"><value>Okrypterat och utan autentisering. Alla som kan nå datorn kan läsa livetelemetrin. Använd endast ett betrott nätverk och vidarebefordra aldrig porten. Värden från andra enheter är inte tillförlitliga.</value></data>
+  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Livetelemetrins adress: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
+  <data name="RemoteLiveInactive" xml:space="preserve"><value>Otillgänglig eller avstängd</value></data>
+  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Tillåt fjärrtelemetri i realtid och diagnostikposter</value></data>
+  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Strukturerade sessions-, återställnings- och tidsuppgifter är ännu inte tillgängliga. Om de stöds senare kan alla som kan ansluta läsa dem utan autentisering eller kryptering om du tillåter det.</value></data>
+  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Tillåt diagnostikposter när de blir tillgängliga</value></data>
+  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Spara för att behålla tillståndet. Diagnostikposter är ännu inte tillgängliga.</value></data>
+  <data name="AudioCodec" xml:space="preserve"><value>Ljudkodek</value></data>
+  <data name="AudioBitrate" xml:space="preserve"><value>Bithastighet för kodat ljud (16-512 kbps)</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Välj AAC eller Opus och ange en ljudbithastighet från 16 till 512 kbps (högst tre decimaler).</value></data>
 </root>

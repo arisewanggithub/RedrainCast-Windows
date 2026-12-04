@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using RedrainCast.Protocol;
 using RedrainCast.Send.Core;
 using Xunit;
 
@@ -24,7 +25,7 @@ public sealed class RecoverySenderLifecycleTests
         await fixture.Run.WaitAsync(TimeSpan.FromSeconds(1), fixture.Limit.Token);
         try { Assert.Equal(0, await fixture.Control!.ReadAsync(new byte[1], fixture.Limit.Token)); }
         catch (IOException) when (partialAcceptance) { }
-        fixture.AssertSourceRetired();
+        fixture.AssertSourceRetired(started: false);
     }
 
     [Theory]
@@ -55,7 +56,7 @@ public sealed class RecoverySenderLifecycleTests
         else
             await fixture.SendControlAsync(MessageType.SessionEnd, new { reason = "user" });
         await fixture.Run.WaitAsync(TimeSpan.FromSeconds(1), fixture.Limit.Token);
-        fixture.AssertSourceRetired();
+        fixture.AssertSourceRetired(started: true);
     }
 
     [Theory]
@@ -84,7 +85,7 @@ public sealed class RecoverySenderLifecycleTests
             Assert.DoesNotContain("Recovery Stop acknowledgement failed", error.Message);
         }
         else Assert.Contains(failure == "fatal" ? "independent decoder failure" : "nonce", error.Message);
-        fixture.AssertSourceRetired();
+        fixture.AssertSourceRetired(started: true);
     }
 
     private sealed class Fixture : IAsyncDisposable
@@ -103,7 +104,7 @@ public sealed class RecoverySenderLifecycleTests
             listener.Start();
             Run = new SenderSession().RunAsync(new(IPAddress.Loopback,
                 ((IPEndPoint)listener.LocalEndpoint).Port, "Recovery test", false),
-                new(), source, _ => { }, Stop.Token);
+                new(EnableAudio: true, AudioCodec: "raw"), source, _ => { }, Stop.Token, new Audio());
         }
 
         public async Task HandshakeAsync()
@@ -113,15 +114,17 @@ public sealed class RecoverySenderLifecycleTests
             Control = client.GetStream();
             Assert.Equal(MessageType.Hello, (await Wire.ReadAsync(Control, Limit.Token)).Type);
             await Wire.WriteAsync(Control, Message.Control(MessageType.Hello, 0,
-                new { role = "receiver", versions = new[] { 3 }, name = "Test receiver",
-                    uncappedFps = true, streamRecovery = true, streamRecoveryVersion = 2 }), Limit.Token);
+                new { role = "receiver", versions = new[] { 4 }, name = "Test receiver",
+                    uncappedFps = true, streamRecovery = true, streamRecoveryVersion = 2, audioRecoveryCommitRevision = 1, videoClockVersion = 1,
+                    receiverOptions = ReceiverOptionCapabilities.Implemented.WireValue }), Limit.Token);
             var request = await ReadControlAsync();
             Assert.Equal(MessageType.SessionRequest, request.Type);
             session = request.Session;
         }
 
         public Message Acceptance() => Message.Control(MessageType.SessionAccept, session,
-            new { tracks = new[] { 1 }, mediaToken = new string('A', 64) });
+            new { tracks = new[] { 1, 2 }, mediaToken = new string('A', 64),
+                receiverOptions = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 250, AudioQueueLimitMs: 250)) });
         public void CloseControl() => peers[0].Close();
         public Task<Message> ReadControlAsync() => Wire.ReadAsync(Control!, Limit.Token).AsTask();
         public Task SendControlAsync(MessageType type, object payload) =>
@@ -130,22 +133,30 @@ public sealed class RecoverySenderLifecycleTests
         public async Task AssociateUntilAsync(string pendingChannel)
         {
             await Wire.WriteAsync(Control!, Acceptance(), Limit.Token);
-            foreach (var channel in new[] { "video", "audio" })
+            var channels = new HashSet<string>();
+            for (var index = 0; index < 2; index++)
             {
                 var client = await listener.AcceptTcpClientAsync(Limit.Token);
                 peers.Add(client);
                 var hello = await Wire.ReadAsync(client.GetStream(), Limit.Token);
                 Assert.Equal(MessageType.Hello, hello.Type);
-                Assert.Equal(channel, StrictJson.String(hello.Json(), "channel", 16));
-                if (channel == pendingChannel) return;
+                var channel = StrictJson.String(hello.Json(), "channel", 16);
+                Assert.Contains(channel, new[] { "video", "audio" });
+                Assert.True(channels.Add(channel));
+                Assert.Equal(1, StrictJson.Integer(hello.Json(), "incarnation"));
+                if (channel == pendingChannel)
+                {
+                    await source.Entered.Task.WaitAsync(Limit.Token);
+                    return;
+                }
                 await Wire.WriteAsync(client.GetStream(), Message.Control(MessageType.Hello, session,
-                    new { channel }), Limit.Token);
+                    new { channel, incarnation = 1 }), Limit.Token);
             }
         }
 
-        public void AssertSourceRetired()
+        public void AssertSourceRetired(bool started)
         {
-            Assert.False(source.Started);
+            Assert.Equal(started, source.Started);
             Assert.True(source.Disposed);
         }
 
@@ -162,6 +173,7 @@ public sealed class RecoverySenderLifecycleTests
 
     private sealed class Source : IRecoverableVideoSource
     {
+        public readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Started { get; private set; }
         public bool Disposed { get; private set; }
         public string EncoderName => "Test recovery source";
@@ -169,11 +181,28 @@ public sealed class RecoverySenderLifecycleTests
         public int Height => 360;
         public bool SupportsStreamRecovery => true;
         public ValueTask RequestKeyFrameAsync(CancellationToken token) => ValueTask.CompletedTask;
-        public IAsyncEnumerable<EncodedVideo> ReadFramesAsync(CancellationToken token)
+        public async IAsyncEnumerable<EncodedVideo> ReadFramesAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
         {
             Started = true;
-            throw new InvalidOperationException("Association cancellation must not start capture.");
+            Entered.TrySetResult();
+            await new TaskCompletionSource().Task.WaitAsync(token);
+            yield break;
         }
         public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
+    }
+
+    private sealed class Audio : IAudioSource
+    {
+        public System.Text.Json.Nodes.JsonNode Configuration => JsonData.Object(("codec", "raw"),
+            ("sampleRate", 48000), ("channels", 2), ("sampleFormat", "s16le"));
+        public void BeginTransmission() { }
+        public async IAsyncEnumerable<AudioPacket> ReadPacketsAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+        {
+            await new TaskCompletionSource().Task.WaitAsync(token);
+            yield break;
+        }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

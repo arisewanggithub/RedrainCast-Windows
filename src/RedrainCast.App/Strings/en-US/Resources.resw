@@ -5,10 +5,10 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <!-- Canonical catalog. Preserve indexed placeholders exactly; never translate brand names, codec identifiers, IP addresses, PTS, HWND or protocol identifiers. -->
-  <data name="HomeTagline" xml:space="preserve"><value>Send and receive screens.</value></data>
+  <data name="HomeTagline" xml:space="preserve"><value>Send and receive video and audio.</value></data>
   <data name="AppDescription" xml:space="preserve"><value>Send and receive screens on trusted local networks.</value><comment>Windows package/Start description. RedrainCast is the unchanged application display name.</comment></data>
   <data name="Settings" xml:space="preserve"><value>Settings</value></data>
-  <data name="SendScreen" xml:space="preserve"><value>Send screen</value></data>
+  <data name="SendScreen" xml:space="preserve"><value>Send a cast</value></data>
   <data name="SendHint" xml:space="preserve"><value>Choose a nearby receiver to start sharing.</value></data>
   <data name="ChooseSourceHelp" xml:space="preserve"><value>Choose a display or window</value></data>
   <data name="ShareSource" xml:space="preserve"><value>Share a display or window</value></data>
@@ -17,7 +17,7 @@
   <data name="AutoUpdating" xml:space="preserve"><value>Auto-updating</value></data>
   <data name="LookingForReceivers" xml:space="preserve"><value>Looking for receivers...</value></data>
   <data name="ManualConnect" xml:space="preserve"><value>Connect by IP : Port</value><comment>IP is a network abbreviation. Preserve the address/port distinction.</comment></data>
-  <data name="ReceiveScreen" xml:space="preserve"><value>Receive screen</value></data>
+  <data name="ReceiveScreen" xml:space="preserve"><value>Receive a cast</value></data>
   <data name="Starting" xml:space="preserve"><value>STARTING</value><comment>Readiness banner.</comment></data>
   <data name="OpeningListener" xml:space="preserve"><value>Opening the listener...</value></data>
   <data name="ConnectThisPC" xml:space="preserve"><value>Connect to this PC</value></data>
@@ -81,9 +81,9 @@
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>The saved codec is unavailable in this capture context. Select a supported codec explicitly before saving.</value></data>
   <data name="HelpBody" xml:space="preserve"><value>Open RedrainCast on both devices: Windows PCs or compatible Android devices. Keep them on the same trusted local network.
 
-On the sender, choose a nearby receiver and Send, or enter the receiver's current IP : Port. On Windows, choose a display or window to share.
+On the sender, choose a nearby receiver and Send, or enter the receiver's current IP : Port. For video on Windows, choose a display or window to share.
 
-Incoming casts are accepted automatically. On this PC, playback opens fullscreen; Enter or F toggles fullscreen and Esc leaves it. Stop the cast from the sender.
+Incoming casts are accepted automatically. On this PC, video playback opens fullscreen; Enter or F toggles fullscreen and Esc leaves it. Stop the cast from the sender.
 
 This PC pauses receiving while sending and resumes after Stop.
 
@@ -208,4 +208,37 @@ Live previews are local and run only while this picker is open.</value></data>
   <data name="Uncapped" xml:space="preserve"><value>Uncapped</value></data>
   <data name="UncappedDefault" xml:space="preserve"><value>Uncapped (default)</value></data>
   <data name="UncappedFpsUnavailable" xml:space="preserve"><value>This receiver does not support uncapped capture FPS. Update the receiver or choose a positive FPS cap in Sharing settings.</value></data>
+  <data name="CastingMode" xml:space="preserve"><value>Casting mode</value></data>
+  <data name="VideoOnly" xml:space="preserve"><value>Video only</value></data>
+  <data name="AudioOnly" xml:space="preserve"><value>Audio only</value></data>
+  <data name="VideoAndAudio" xml:space="preserve"><value>Video and audio</value></data>
+  <data name="AudioSourceOutput" xml:space="preserve"><value>Audio source: PC output audio, not just the selected window.</value></data>
+  <data name="ReceivingAudio" xml:space="preserve"><value>Receiving audio</value></data>
+  <data name="AudioOnlyPlaybackHint" xml:space="preserve"><value>Audio is playing.</value></data>
+  <data name="PreparingMedia" xml:space="preserve"><value>Preparing the incoming cast...</value></data>
+  <data name="VideoQueueLimit" xml:space="preserve"><value>Video queue limit</value></data>
+  <data name="AudioQueueLimit" xml:space="preserve"><value>Audio queue limit</value></data>
+  <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} queue limit in milliseconds, formatted using the UI culture.</comment></data>
+  <data name="ChooseCastingMode" xml:space="preserve"><value>Choose video only, audio only, or video and audio.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Choose a queue limit of 250, 500, 750 or 1000 ms for each enabled track.</value></data>
+  <data name="MediaModeHelp" xml:space="preserve"><value>In Settings, choose video only, audio only, or video and audio. Audio-only does not require a display or window and stays on the home screen while playing. Fullscreen controls apply to video. Audio sharing sends PC output audio and silences local playback.</value></data>
+  <data name="TelemetryReports" xml:space="preserve"><value>Advanced: session reports</value></data>
+  <data name="TelemetryClear" xml:space="preserve"><value>Clear all reports</value></data>
+  <data name="TelemetryPrivacy" xml:space="preserve"><value>Local sender session metadata and, when supported, receiver telemetry. Pressure alone is not a cast failure. No media, names, addresses or error text. Nothing is uploaded. Up to 8 reports, 2 MiB each, for 7 days. Save exports the selected report.</value></data>
+  <data name="TelemetryEmpty" xml:space="preserve"><value>No report selected.</value></data>
+  <data name="TelemetrySummary" xml:space="preserve"><value>Local cause: {0}
+Receiver incomplete flags (0 = complete): {1}
+Retention omissions: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
+  <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>No retained local failure</value></data>
+  <data name="RemoteLiveConsent" xml:space="preserve"><value>Allow remote live telemetry</value></data>
+  <data name="RemoteLiveWarning" xml:space="preserve"><value>Unencrypted and unauthenticated. Anyone who can reach this PC can read live telemetry. Use only a trusted network and never forward the port. Peer-provided values are untrusted.</value></data>
+  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Live telemetry endpoint: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
+  <data name="RemoteLiveInactive" xml:space="preserve"><value>Unavailable or off</value></data>
+  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Allow remote live telemetry and diagnostic records</value></data>
+  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Structured session, recovery and timing records are not available yet. If supported later, allowing them lets any reachable peer read them without authentication or encryption.</value></data>
+  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Allow diagnostic records when available</value></data>
+  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Save to keep this permission. Diagnostic records are not available yet.</value></data>
+  <data name="AudioCodec" xml:space="preserve"><value>Audio codec</value></data>
+  <data name="AudioBitrate" xml:space="preserve"><value>Encoded audio bitrate (16-512 kbps)</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Choose AAC or Opus and enter an audio bitrate from 16 to 512 kbps (up to three fractional digits).</value></data>
 </root>

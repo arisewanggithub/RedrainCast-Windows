@@ -46,7 +46,6 @@ public sealed partial class MainWindow
                 var server = receiver ?? throw new IOException("Isolated listener is unavailable.");
                 using var control = new TcpClient { NoDelay = true };
                 using var videoPeer = new TcpClient { NoDelay = true };
-                using var audioPeer = new TcpClient { NoDelay = true };
                 var session = fps == 0 ? 1L : fps;
                 phase = $"{fps} control connect/hello";
                 await control.ConnectAsync(IPAddress.Loopback, server.Port, deadline.Token);
@@ -54,30 +53,35 @@ public sealed partial class MainWindow
                 try
                 {
                     await protocol.SendAsync(Packet.Control(PacketType.Hello, 0,
-                        JsonData.Object(("role", "sender"), ("versions", JsonData.Value(new[] { 3 })),
+                        JsonData.Object(("role", "sender"), ("versions", JsonData.Value(new[] { 4 })),
                             ("name", "Synthetic high-FPS receiver probe"), ("uncappedFps", true), ("streamRecovery", true),
-                            ("streamRecoveryVersion", StreamRecovery.Version))), deadline.Token);
+                            ("streamRecoveryVersion", StreamRecovery.Version),
+                            ("audioRecoveryCommitRevision", StreamRecovery.AudioCommitRevision),
+                            ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue))), deadline.Token);
                     var hello = await ReadControlAsync(PacketType.Hello);
                     if (!StreamRecovery.Negotiated(hello.Object(), acknowledgement: true))
                         throw new IOException("Native recovery support was not negotiated.");
                     if (!JsonObject.Boolean(hello.Object(), "uncappedFps"))
                         throw new IOException("Uncapped FPS support was not advertised.");
+                    var options = ReceiverOptionProtocol.Capabilities(hello.Object())
+                        .Select(false, true, false, 250, 250);
                     phase = $"{fps} session request";
                     var request = new RedrainCast.Send.Core.CaptureSettings(MaxSize: 640, MaxFps: sourceFps, EnableAudio: false)
-                        .Request("Generated H.264 key picture");
+                        .Request("Generated H.264 key picture", options);
                     request["video"]!["maxFps"] = fps;
                     await protocol.SendAsync(Packet.Control(PacketType.SessionRequest, session,
                         request), deadline.Token);
                     var accepted = await ReadControlAsync(PacketType.SessionAccept);
+                    ReceiverOptionProtocol.RequireAcknowledgement(accepted.Object(), options);
                     var token = JsonObject.Text(accepted.Object(), "mediaToken", 64);
-                    foreach (var (socket, channel) in new[] { (videoPeer, "video"), (audioPeer, "audio") })
-                    {
-                        await socket.ConnectAsync(IPAddress.Loopback, server.Port, deadline.Token);
-                        await ReceiverWire.WriteAsync(socket.GetStream(), Packet.Control(PacketType.Hello, session,
-                            JsonData.Object(("role", "media"), ("channel", channel), ("token", token))), deadline.Token);
-                        if ((await ReceiverWire.ReadAsync(socket.GetStream(), deadline.Token)).Type != PacketType.Hello)
-                            throw new IOException("Synthetic media socket attachment failed.");
-                    }
+                    await videoPeer.ConnectAsync(IPAddress.Loopback, server.Port, deadline.Token);
+                    await ReceiverWire.WriteAsync(videoPeer.GetStream(), Packet.Control(PacketType.Hello, session,
+                        JsonData.Object(("role", "media"), ("channel", "video"), ("token", token), ("incarnation", 1))), deadline.Token);
+                    var laneAcknowledgement = await ReceiverWire.ReadAsync(videoPeer.GetStream(), deadline.Token);
+                    if (laneAcknowledgement.Type != PacketType.Hello ||
+                        JsonObject.Text(laneAcknowledgement.Object(), "channel", 16) != "video" ||
+                        JsonObject.Number(laneAcknowledgement.Object(), "incarnation") != 1)
+                        throw new IOException("Synthetic media lane did not acknowledge its incarnation.");
                     uint currentGeneration = 0;
                     var sentPts = new HashSet<long>();
                     for (uint generation = 1; generation <= 2; generation++)
@@ -87,8 +91,13 @@ public sealed partial class MainWindow
                         currentGeneration = generation;
                         await ReceiverWire.WriteAsync(videoPeer.GetStream(), new(PacketType.StreamConfig, session, 1, generation, -1, 0,
                             JsonData.Bytes(JsonData.Object(("codec", "h264"), ("width", 640), ("height", 360),
-                                ("csd", JsonData.Value(new[] { Convert.ToBase64String(picture.Configuration) }))))), deadline.Token);
-                        await ReadControlAsync(PacketType.StreamReady);
+                                ("csd", JsonData.Value(new[] { Convert.ToBase64String(picture.Configuration) })),
+                                ("incarnation", 1)))), deadline.Token);
+                        var ready = await ReadControlAsync(PacketType.StreamReady);
+                        if (ready.Session != session || ready.Track != 1 || ready.Generation != generation ||
+                            !JsonObject.Boolean(ready.Object(), "ok") ||
+                            JsonObject.Number(ready.Object(), "incarnation") != 1)
+                            throw new IOException("Synthetic readiness did not match its lane incarnation/source generation.");
                         if (video.RequestedFramesPerSecond != fps || video.ProcessorInputFramesPerSecond != nominalFps ||
                             video.ProcessorOutputFramesPerSecond != nominalFps)
                             throw new IOException("Initial or rebuilt presenter did not preserve the requested content rate.");
@@ -190,7 +199,6 @@ public sealed partial class MainWindow
                 {
                     // Retire media before the control reader/socket; never leave an unobserved control task.
                     videoPeer.Dispose();
-                    audioPeer.Dispose();
                     await protocol.DisposeAsync();
                     control.Dispose();
                     controlJournals.Add(JsonData.Object(("fps", fps), ("events", JsonData.Value(protocol.Journal)), ("mediaRetiredBeforeControl", true)));

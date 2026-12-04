@@ -6,9 +6,128 @@ namespace RedrainCast.Receive.Tests;
 public sealed class QueueAndTrackTests
 {
     [Fact]
-    public async Task RecoveryDropsOnlyQueuedMediaAndRetainsStartedPacketAndConfiguration()
+    public async Task HeldVideoSynchronizationCannotBlockAudioQueueLifecycle()
     {
-        using var queue = new ReceiveQueue();
+        using var queue = new ReceiveQueue(1024, 256, true);
+        var getGate = typeof(ReceiveQueue).GetMethod("Gate",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var gates = new[] { getGate.Invoke(queue, [0])!, getGate.Invoke(queue, [1])! };
+        var sink = new MediaTelemetrySink { Observe = () =>
+        {
+            Assert.False(Monitor.IsEntered(gates[0]));
+            Assert.False(Monitor.IsEntered(gates[1]));
+        } };
+        queue.AttachTelemetry(sink);
+        var first = Media(0, 2, size: 256);
+        queue.Add(first);
+        var next = Media(1, 2, size: 256);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holder = Task.Factory.StartNew(() =>
+        {
+            lock (gates[0])
+            {
+                entered.SetResult();
+                release.Task.GetAwaiter().GetResult();
+            }
+        }, default, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Task? video = null;
+        Task? audio = null;
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var videoStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            video = Task.Run(() => { videoStarted.SetResult(); queue.Add(Media(0)); });
+            await videoStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            audio = Task.Run(async () =>
+            {
+                Assert.Same(first, await queue.TakeAsync(2, default));
+                var admission = queue.AddAsync(next, default).AsTask();
+                Assert.False(admission.IsCompleted);
+                queue.HoldMedia(first);
+                queue.Complete(first);
+                Assert.Equal(1, queue.Snapshot(2).Entries);
+                Assert.Equal(0, queue.WaitingSnapshot(2).Entries);
+                queue.ReleaseHeld(first);
+                await admission;
+                Assert.Same(next, await queue.TakeAsync(2, default));
+                queue.Complete(next);
+                queue.Add(Media(2, 2));
+                var config = Configuration(2);
+                queue.Add(config);
+                queue.DiscardQueuedMedia(2);
+                Assert.Same(config, await queue.TakeAsync(2, default));
+                queue.Complete(config);
+                using var stop = new CancellationTokenSource();
+                var waiting = queue.TakeAsync(2, stop.Token).AsTask();
+                Assert.False(waiting.IsCompleted);
+                stop.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+                Assert.Equal(0, queue.Snapshot(2).Entries);
+            });
+            await audio.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(video.IsCompleted);
+            var rows = sink.Mutations.Where(row => row.Track == 2).ToArray();
+            Assert.Equal(Enumerable.Range(1, rows.Length).Select(value => (long)value), rows.Select(row => row.Revision));
+        }
+        finally
+        {
+            release.TrySetResult();
+            await holder.WaitAsync(TimeSpan.FromSeconds(5));
+            if (video is not null) await video.WaitAsync(TimeSpan.FromSeconds(5));
+            if (audio is not null) await audio.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
+    public async Task ProductionPartitionsRetainTheirExactBudgetsAcrossAudioDiscard()
+    {
+        using var queue = new ReceiveQueue(ReceiveQueue.MaximumIndependentBytes, ReceiveQueue.AudioTrackBytes, true);
+        var video = Media(0, size: ReceiveQueue.MaximumBytes);
+        var audio = Media(0, 2, size: ReceiveQueue.AudioTrackBytes);
+        queue.Add(video);
+        queue.Add(audio);
+        Assert.Throws<ProtocolException>(() => queue.Add(Media(0, size: 1)));
+        Assert.Throws<ProtocolException>(() => queue.Add(Media(0, 2, size: 1)));
+        queue.DiscardQueuedMedia(2);
+        Assert.Equal(ReceiveQueue.MaximumBytes, queue.WaitingSnapshot(1).Bytes);
+        queue.Add(audio);
+        Assert.Same(audio, await queue.TakeAsync(2, default));
+        queue.Complete(audio);
+        Assert.Same(video, await queue.TakeAsync(1, default));
+        queue.Complete(video);
+        Assert.Contains($"mediaBytes=0/{ReceiveQueue.MaximumIndependentBytes}", queue.Diagnostics);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DuplicateQueuedReferenceAlreadyHeldDoesNotLeakItsByteCharge(bool independent)
+    {
+        using var queue = new ReceiveQueue(12, 8, independent);
+        var packet = Media(0, 2, size: 4);
+        queue.Add(packet);
+        queue.Add(packet);
+        Assert.Same(packet, await queue.TakeAsync(2, default));
+        queue.HoldMedia(packet);
+        queue.Complete(packet);
+        Assert.Same(packet, await queue.TakeAsync(2, default));
+        queue.HoldMedia(packet);
+        queue.Complete(packet);
+        queue.ReleaseHeld(packet);
+        var fullBudget = Media(1, 2, size: independent ? 8 : 12);
+        queue.Add(fullBudget);
+        Assert.Same(fullBudget, await queue.TakeAsync(2, default));
+        queue.Complete(fullBudget);
+        Assert.Contains("mediaBytes=0/12", queue.Diagnostics);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RecoveryDropsOnlyQueuedMediaAndRetainsStartedPacketAndConfiguration(bool independent)
+    {
+        using var queue = new ReceiveQueue(1024, 256, independent);
         var started = Media(0);
         queue.Add(started);
         Assert.Same(started, await queue.TakeAsync(1, default));
@@ -33,10 +152,10 @@ public sealed class QueueAndTrackTests
     internal static Packet Configuration(uint track = 1, uint generation = 1, string codec = "raw")
     {
         var json = track == 1
-            ? Packet.Control(PacketType.StreamConfig, 1, new { codec = "h264", width = 1280, height = 720, csd = new[] { "AAAAAQ==" } })
+            ? Packet.Control(PacketType.StreamConfig, 1, new { incarnation = 1, codec = "h264", width = 1280, height = 720, csd = new[] { "AAAAAQ==" } })
             : Packet.Control(PacketType.StreamConfig, 1, new
             {
-                codec, sampleRate = 48000, channels = 2,
+                incarnation = 1, codec, sampleRate = 48000, channels = 2,
                 csd = codec switch { "aac" => new[] { "EZA=" }, "opus" => ["T3B1c0hlYWQBAjgBgLsAAAAAAA=="], _ => [] },
                 sampleFormat = "s16le", codecDelayNs = 6500000, seekPrerollNs = 80000000
             });
@@ -78,7 +197,7 @@ public sealed class QueueAndTrackTests
     [Fact]
     public void SpanUsesMaximumMinusMinimumNotArrivalEndpoints()
     {
-        using var queue = new ReceiveQueue();
+        using var queue = new ReceiveQueue(audioQueueLimitMs: 500);
         queue.Add(Media(500_000, 2));
         queue.Add(Media(0, 2));
         queue.Add(Media(250_000, 2));
@@ -88,26 +207,30 @@ public sealed class QueueAndTrackTests
     [Fact]
     public void SpanIsSeparatePerTrackAndExactBoundaryIsAccepted()
     {
-        using var queue = new ReceiveQueue();
+        using var queue = new ReceiveQueue(videoQueueLimitMs: 500, audioQueueLimitMs: 500);
         queue.Add(Media(0));
         queue.Add(Media(500_000));
         queue.Add(Media(9_000_000, 2));
         queue.Add(Media(9_500_000, 2));
     }
 
-    [Fact]
-    public void ConfigurationsAreBoundedAndDoNotContributePtsSpan()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ConfigurationsAreBoundedAndDoNotContributePtsSpan(bool independent)
     {
-        using var queue = new ReceiveQueue();
+        using var queue = new ReceiveQueue(1024, 256, independent);
         for (var index = 0; index < 64; index++) queue.Add(Configuration());
         queue.Add(Media(9_000_000));
         Assert.Throws<ProtocolException>(() => queue.Add(Configuration()));
     }
 
-    [Fact]
-    public void EntryCountIsExplicitlyBounded()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EntryCountIsExplicitlyBounded(bool independent)
     {
-        using var queue = new ReceiveQueue();
+        using var queue = new ReceiveQueue(1024, 256, independent);
         for (var index = 0; index < ReceiveQueue.MaximumEntries; index++) queue.Add(Media(0, size: 1));
         Assert.Throws<ProtocolException>(() => queue.Add(Media(0, size: 1)));
     }
@@ -121,7 +244,7 @@ public sealed class QueueAndTrackTests
         var started = Media(0, saturatedTrack, size: 1);
         queue.Add(started);
         Assert.Same(started, await queue.TakeAsync(saturatedTrack, default));
-        for (var index = 1; index < ReceiveQueue.MaximumEntries; index++)
+        for (var index = 1; index < (saturatedTrack == 2 ? ReceiveQueue.MaximumAudioEntries : ReceiveQueue.MaximumEntries); index++)
             queue.Add(Media(0, saturatedTrack, size: 1));
         Assert.Equal("CONGESTION",
             Assert.Throws<ProtocolException>(() => queue.Add(Media(0, saturatedTrack, size: 1))).Code);
@@ -173,12 +296,13 @@ public sealed class QueueAndTrackTests
     }
 
     [Fact]
-    public void AllInitialTracksMustBeReadyBeforeMedia()
+    public void EachInitialTrackMustBeReadyBeforeItsOwnMedia()
     {
         var state = new TrackState(RequestTests.Request());
         state.Configure(Configuration());
         state.MarkReady(1);
-        Assert.Throws<ProtocolException>(() => state.Media(Media(0)));
+        state.Media(Media(0));
+        Assert.Throws<ProtocolException>(() => state.Media(Media(0, 2)));
         state.Configure(Configuration(2));
         state.MarkReady(2);
         state.Media(Media(0));

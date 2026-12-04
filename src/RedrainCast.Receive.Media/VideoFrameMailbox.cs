@@ -7,14 +7,69 @@ internal sealed class VideoFrameMailbox<T>(Action notify, Action<T, string> rele
     private readonly object gate = new();
     private T? pending;
     private long revision;
-    private bool closed;
+    private bool closed, coalescing;
+    private TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public long Revision { get { lock (gate) return revision; } }
     public bool HasPending { get { lock (gate) return pending is not null; } }
 
+    public void SetCoalescing(bool enabled)
+    {
+        lock (gate)
+        {
+            if (coalescing == enabled) return;
+            coalescing = enabled;
+            SignalChanged();
+        }
+    }
+
     // Both Publish and Return consume ownership, including on retirement/replacement.
     public bool Publish(T frame, long expectedRevision) => Store(frame, expectedRevision, replace: true);
     public void Return(T frame, long expectedRevision) => Store(frame, expectedRevision, replace: false);
+
+    public async ValueTask<bool> PublishAsync(T frame, long expectedRevision, CancellationToken token)
+    {
+        var consumed = false;
+        var signal = false;
+        T? replaced = null;
+        try
+        {
+            while (true)
+            {
+                Task wait;
+                bool retired;
+                lock (gate)
+                {
+                    token.ThrowIfCancellationRequested();
+                    retired = closed || revision != expectedRevision;
+                    if (!retired && (pending is null || coalescing))
+                    {
+                        replaced = pending;
+                        signal = pending is null;
+                        pending = frame;
+                        consumed = true;
+                        break;
+                    }
+                    wait = changed.Task;
+                }
+                if (retired)
+                {
+                    consumed = true;
+                    release(frame, "generation_retired");
+                    return false;
+                }
+                await wait.WaitAsync(token);
+            }
+            try
+            {
+                if (replaced is not null) release(replaced, "presentation_suspended");
+                published?.Invoke(frame);
+            }
+            finally { if (signal) notify(); }
+            return true;
+        }
+        finally { if (!consumed) release(frame, "publication_cancelled"); }
+    }
 
     private bool Store(T frame, long expectedRevision, bool replace)
     {
@@ -40,15 +95,40 @@ internal sealed class VideoFrameMailbox<T>(Action notify, Action<T, string> rele
 
     public T? Take() => Take(out _);
 
+    public T? TakeIf(Func<T, bool> eligible, out long currentRevision)
+    {
+        // Inspect only immutable metadata; reset may retire this borrowed reference.
+        var candidate = Volatile.Read(ref pending);
+        var accepted = candidate is not null && eligible(candidate);
+        lock (gate)
+        {
+            currentRevision = revision;
+            return accepted && ReferenceEquals(candidate, pending) ? TakePending() : null;
+        }
+    }
+
     public T? Take(out long currentRevision)
     {
         lock (gate)
         {
             currentRevision = revision;
-            var frame = pending;
-            pending = null;
-            return frame;
+            return TakePending();
         }
+    }
+
+    private T? TakePending()
+    {
+        var frame = pending;
+        pending = null;
+        SignalChanged();
+        return frame;
+    }
+
+    private void SignalChanged()
+    {
+        var previous = changed;
+        changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        previous.TrySetResult();
     }
 
     public void Reset(string reason, bool close = false)
@@ -58,8 +138,10 @@ internal sealed class VideoFrameMailbox<T>(Action notify, Action<T, string> rele
         {
             revision++;
             closed |= close;
+            coalescing = false;
             retired = pending;
             pending = null;
+            SignalChanged();
         }
         if (retired is not null) release(retired, reason);
     }

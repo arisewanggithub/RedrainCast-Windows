@@ -253,6 +253,18 @@ public sealed partial class MediaLaneAffinityTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void DisabledAudioReaderSkipsNativeRegistrationButUnknownTracksStillFail()
+    {
+        IDisposable RegisterAudio() => throw new InvalidOperationException("Disabled audio must not register.");
+        Assert.Null(MediaLaneScheduling.EnterReader(2, true, false, RegisterAudio, _ =>
+            throw new InvalidOperationException("Idle audio must not report native scheduling.")));
+        Assert.Null(MediaLaneScheduling.EnterReader(1, false, true, RegisterAudio, _ =>
+            throw new InvalidOperationException("Idle video must not report native scheduling.")));
+        Assert.Throws<InvalidOperationException>(() => MediaLaneScheduling.EnterReader(0, true, false, RegisterAudio, _ => { }));
+        Assert.Throws<InvalidOperationException>(() => MediaLaneScheduling.EnterReader(3, true, false, RegisterAudio, _ => { }));
+    }
+
+    [Fact]
     public void ProductionReaderGateAndVideoDecodeRegistrationAreWired()
     {
         var server = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "ReceiverServer.cs.txt"));
@@ -261,8 +273,7 @@ public sealed partial class MediaLaneAffinityTests(ITestOutputHelper output)
         Assert.Contains("mediaPlayback.EnterMediaReader(mediaTrack)", server);
         Assert.Contains("REDRAIN_MEDIA_MMCSS_LANES", playback);
         Assert.Contains("PlaybackLane(\"video_decode\")", playback);
-        Assert.Contains("PlaybackLane(\"video_read\")", playback);
-        Assert.Contains("\"audio_read\", \"Audio\"", playback);
+        Assert.Contains("MediaLaneScheduling.EnterReader(track, true, audio is not null, WasapiOutput.AudioThread, ThreadDiagnostic)", playback);
     }
 
     private sealed class PausedStream(byte[] bytes, int pauseAt, TaskCompletionSource paused,

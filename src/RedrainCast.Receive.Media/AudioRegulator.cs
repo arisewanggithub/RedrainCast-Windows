@@ -16,8 +16,9 @@ public sealed unsafe class AudioRegulator : IDisposable
         get
         {
             var snapshot = Buffer.Snapshot;
+            var currentCompensation = Volatile.Read(ref compensation);
             return $"audio targetMs={snapshot.Target * 1000 / AudioFormat.Rate}, fifoFrames={snapshot.Frames}, silenceFrames={snapshot.Silence}, droppedFrames={snapshot.Dropped}, " +
-                $"compensation={compensation?.Samples ?? 0}/{compensation?.Distance ?? 0}";
+                $"compensation={currentCompensation?.Samples ?? 0}/{currentCompensation?.Distance ?? 0}";
         }
     }
 
@@ -71,7 +72,7 @@ public sealed unsafe class AudioRegulator : IDisposable
         if (next is not null)
         {
             NativeRuntime.Check(ffmpeg.swr_set_compensation(converter, next.Samples, next.Distance), "Apply audio clock compensation");
-            compensation = next;
+            Volatile.Write(ref compensation, next);
         }
     }
 

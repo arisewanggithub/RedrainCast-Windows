@@ -1,15 +1,26 @@
 {
+  "version": 4,
   "session": 1,
+  "helloOffer": {"streamRecovery":true,"streamRecoveryVersion":2,"videoClockVersion":1},
+  "helloAck": {"streamRecovery":true,"streamRecoveryVersion":2,"videoClockVersion":1},
+  "videoClock": {"version":1,"mode":"independent"},
   "sequence": [
-    {"direction":"sender","type":"STREAM_CONFIG","track":1,"generation":1,"pts":-1,"payload":{"codec":"h264","width":640,"height":480,"csd":["AAAAAWdCAByVqCgPaA==","AAAAAWjOBuI="]}},
-    {"direction":"sender","type":"STREAM_CONFIG","track":2,"generation":1,"pts":-1,"payload":{"codec":"opus","sampleRate":48000,"channels":2,"csd":["T3B1c0hlYWQBAjgBgLsAAAAAAA=="],"codecDelayNs":6500000,"seekPrerollNs":80000000}},
-    {"direction":"receiver","type":"STREAM_READY","track":1,"generation":1,"pts":-1,"payload":{"ok":true}},
-    {"direction":"assert","type":"MEDIA_BLOCKED","reason":"Audio not ready"},
-    {"direction":"receiver","type":"STREAM_READY","track":2,"generation":1,"pts":-1,"payload":{"ok":true}},
-    {"direction":"assert","type":"MEDIA_ALLOWED","tracks":[1,2]},
-    {"direction":"sender","type":"STREAM_CONFIG","track":1,"generation":2,"pts":-1,"payload":{"codec":"h264","width":480,"height":640,"csd":["AAAAAWdCAByVqCgPaA==","AAAAAWjOBuI="]}},
-    {"direction":"assert","type":"MEDIA_BLOCKED","tracks":[1],"reason":"Video generation 2 not ready; audio generation 1 stays ready"},
-    {"direction":"receiver","type":"STREAM_READY","track":1,"generation":2,"pts":-1,"payload":{"ok":true}}
+    {"direction":"sender","type":"MEDIA_HELLO","track":1,"incarnation":1,"payload":{"role":"media","channel":"video","token":"session-media-token","incarnation":1}},
+    {"direction":"receiver","type":"MEDIA_ACK","track":1,"incarnation":1,"payload":{"channel":"video","incarnation":1}},
+    {"direction":"sender","type":"MEDIA_HELLO","track":2,"incarnation":1,"payload":{"role":"media","channel":"audio","token":"session-media-token","incarnation":1}},
+    {"direction":"receiver","type":"MEDIA_ACK","track":2,"incarnation":1,"payload":{"channel":"audio","incarnation":1}},
+    {"direction":"sender","type":"STREAM_CONFIG","track":1,"incarnation":1,"generation":1,"pts":-1,"payload":{"codec":"h264","width":640,"height":480,"csd":["AAAAAWdCAByVqCgPaA==","AAAAAWjOBuI="],"incarnation":1}},
+    {"direction":"sender","type":"STREAM_CONFIG","track":2,"incarnation":1,"generation":1,"pts":-1,"payload":{"codec":"opus","sampleRate":48000,"channels":2,"csd":["T3B1c0hlYWQBAjgBgLsAAAAAAA=="],"codecDelayNs":6500000,"seekPrerollNs":80000000,"incarnation":1}},
+    {"direction":"receiver","type":"STREAM_READY","track":1,"incarnation":1,"generation":1,"pts":-1,"payload":{"ok":true,"incarnation":1}},
+    {"direction":"assert","type":"MEDIA_ALLOWED","tracks":[1],"incarnations":{"1":1}},
+    {"direction":"assert","type":"MEDIA_BLOCKED","tracks":[2],"incarnations":{"2":1},"reason":"Audio not ready"},
+    {"direction":"receiver","type":"STREAM_READY","track":2,"incarnation":1,"generation":1,"pts":-1,"payload":{"ok":true,"incarnation":1}},
+    {"direction":"assert","type":"MEDIA_ALLOWED","tracks":[1,2],"incarnations":{"1":1,"2":1}},
+    {"direction":"sender","type":"STREAM_CONFIG","track":1,"incarnation":1,"generation":2,"pts":-1,"payload":{"codec":"h264","width":480,"height":640,"csd":["AAAAAWdCAByVqCgPaA==","AAAAAWjOBuI="],"incarnation":1}},
+    {"direction":"assert","type":"MEDIA_BLOCKED","tracks":[1],"incarnations":{"1":1},"reason":"Video generation 2 not ready; audio generation 1 stays ready"},
+    {"direction":"assert","type":"MEDIA_ALLOWED","tracks":[2],"incarnations":{"2":1}},
+    {"direction":"receiver","type":"STREAM_READY","track":1,"incarnation":1,"generation":2,"pts":-1,"payload":{"ok":true,"incarnation":1}},
+    {"direction":"assert","type":"MEDIA_ALLOWED","tracks":[1,2],"incarnations":{"1":1,"2":1}}
   ],
-  "note":"CSD here is illustrative schema data, not a decodability fixture; adapter tests generate dimension-matching SPS."
+  "note":"V4 CONFIG/READY admission example, not native completion evidence. CSD is illustrative schema data; adapter tests generate dimension-matching SPS."
 }

@@ -43,7 +43,9 @@ public sealed class PlaybackShortcutsTests
         var receive = document.Descendants().Single(element => element.Attribute(name)?.Value == "ReceiveCard");
         Assert.DoesNotContain(receive.Descendants(), element => element.Name.LocalName is "ToggleSwitch" or "TextBox");
         Assert.All(receive.Descendants().Where(element => element.Name.LocalName == "Button"),
-            button => Assert.Equal("CopyAddress_Click", button.Attribute("Click")?.Value));
+            button => Assert.Contains(button.Attribute("Click")?.Value, new[] { "CopyAddress_Click", "StopIncomingAudio_Click" }));
+        var stop = Assert.Single(receive.Descendants(), element => element.Attribute(name)?.Value == "StopIncomingAudio");
+        Assert.Equal("Collapsed", stop.Attribute("Visibility")?.Value);
         Assert.Contains(document.Descendants(), element => element.Attribute("PreviewKeyDown")?.Value == "Root_KeyDown");
         Assert.Contains(document.Descendants(), element => element.Name.LocalName == "ContentControl" &&
             element.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml"))?.Value == "PlayerInput");

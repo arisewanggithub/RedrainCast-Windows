@@ -5,16 +5,17 @@ namespace RedrainCast.Receive.Core;
 
 public sealed record CastRequest(string VideoCodec, string? AudioCodec, int FramesPerSecond,
     string ReceiverOrientation, ReceiverOptions? Options = null, int? ConfiguredVideoBitrate = null,
-    HdrVideoFormat? VideoColor = null)
+    HdrVideoFormat? VideoColor = null, bool HasVideo = true, bool IndependentVideoClock = false)
 {
     public HdrVideoFormat ColorFormat => VideoColor ?? HdrVideoFormat.Sdr;
     public ReceiverOptions EffectiveOptions => Options ?? ReceiverOptions.None;
-    public uint[] Tracks => AudioCodec is null ? [1u] : [1u, 2u];
+    public bool HasAudio => AudioCodec is not null;
+    public uint[] Tracks => HasVideo ? HasAudio ? [1u, 2u] : [1u] : HasAudio ? [2u] : [];
     public PresentationOrientation Presentation => ParsePresentation(ReceiverOrientation);
 
     public void ValidatePresentation(bool supportsSdrRotation)
     {
-        if (Presentation != PresentationOrientation.Auto && !ColorFormat.Hdr10 && !supportsSdrRotation)
+        if (HasVideo && Presentation != PresentationOrientation.Auto && !ColorFormat.Hdr10 && !supportsSdrRotation)
             throw new ProtocolException(
                 "Forced Landscape or Portrait requires hardware SDR video rotation. Select Automatic for this receiver.",
                 "UNSUPPORTED_CONFIG");
@@ -44,7 +45,7 @@ public sealed record CastRequest(string VideoCodec, string? AudioCodec, int Fram
     }
 
     public static CastRequest Parse(JsonElement root, ReceiverOptionCapabilities? negotiated = null,
-        HdrReceiverCapabilities? hdrCapabilities = null)
+        HdrReceiverCapabilities? hdrCapabilities = null, bool audioOnly = false, bool independentVideoClock = false)
     {
         ReceiverOptions options;
         try { options = ReceiverOptionProtocol.Parse(root, negotiated ?? ReceiverOptionCapabilities.None); }
@@ -52,6 +53,8 @@ public sealed record CastRequest(string VideoCodec, string? AudioCodec, int Fram
         JsonObject.Require(!root.TryGetProperty("mediaTransport", out _),
             "Only built-in TCP media is supported; transport overrides are not accepted.", "UNSUPPORTED_CONFIG");
         var video = JsonObject.Member(root, "video", JsonValueKind.Object);
+        var videoEnabled = !video.TryGetProperty("enabled", out _) || JsonObject.Boolean(video, "enabled");
+        JsonObject.Require(videoEnabled || audioOnly, "Audio-only was not negotiated.", "UNSUPPORTED_CONFIG");
         var codec = JsonObject.Text(video, "codec");
         JsonObject.Require(codec is "h264" or "h265" or "av1", "Unsupported video codec.", "UNSUPPORTED_CONFIG");
         HdrVideoFormat color;
@@ -63,6 +66,8 @@ public sealed record CastRequest(string VideoCodec, string? AudioCodec, int Fram
         catch (FormatException error) { throw new ProtocolException(error.Message, "UNSUPPORTED_CONFIG"); }
         JsonObject.Require(!color.Hdr10 || hdrCapabilities?.CanReceiveHdr10 == true,
             "HDR10 was not negotiated or HDR playback is unavailable.", "UNSUPPORTED_CONFIG");
+        JsonObject.Require(videoEnabled || !root.TryGetProperty("videoColor", out _),
+            "Disabled video must omit videoColor.", "UNSUPPORTED_CONFIG");
         _ = JsonObject.Text(video, "encoder", 256);
         _ = JsonObject.Text(video, "codecOptions", 8192);
         JsonObject.Require(JsonObject.Number(video, "bitrate") > 0 &&
@@ -85,13 +90,21 @@ public sealed record CastRequest(string VideoCodec, string? AudioCodec, int Fram
         _ = ParsePresentation(orientation);
         var audio = JsonObject.Member(root, "audio", JsonValueKind.Object);
         var enabled = JsonObject.Boolean(audio, "enabled");
+        JsonObject.Require(videoEnabled || enabled, "At least one track must be enabled.", "UNSUPPORTED_CONFIG");
         var audioCodec = JsonObject.Text(audio, "codec");
         JsonObject.Require(audioCodec is "raw" or "opus" or "aac", "Unsupported audio codec.", "UNSUPPORTED_CONFIG");
         _ = JsonObject.Text(audio, "encoder", 256);
         _ = JsonObject.Text(audio, "source");
         _ = JsonObject.Text(audio, "codecOptions", 8192);
         JsonObject.Require(JsonObject.Number(audio, "bitrate") > 0, "Invalid audio bitrate.", "UNSUPPORTED_CONFIG");
+        bool clock;
+        try
+        {
+            ReceiverOptionProtocol.RequireTracks(options, videoEnabled, enabled);
+            clock = TrackNegotiation.VideoClock(root, videoEnabled, enabled, independentVideoClock);
+        }
+        catch (FormatException error) { throw new ProtocolException(error.Message, "UNSUPPORTED_CONFIG"); }
         return new(codec, enabled ? audioCodec : null, fps, orientation, options, JsonObject.Number(video, "bitrate"),
-            color.Hdr10 ? color : null);
+            color.Hdr10 ? color : null, videoEnabled, clock);
     }
 }

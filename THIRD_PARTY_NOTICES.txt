@@ -14,9 +14,9 @@ That revision had no standalone source license; no additional grant is inferred.
 Sender dependencies also include Vortice.MediaFoundation and
 Vortice.D3DCompiler 3.8.3 (MIT). The shader compiler dynamically uses the Windows
 system D3DCompiler component; no separate compiler binary is redistributed.
-The sender uses Windows hardware encoding and raw PCM over custom TCP.
-The receiver alone uses FFmpeg avcodec, avutil and swresample libraries
-for hardware decoding and audio conversion.
+The sender uses Windows hardware video encoding and AAC/Opus audio over custom TCP.
+The packaged FFmpeg avcodec, avutil and swresample libraries provide hardware
+decoding, audio conversion and AAC/libopus audio encoding.
 
 HDR color tables are numeric BT.2390/perceptual-gamut transform outputs generated
 with an independent FFmpeg/libplacebo reference tool. The generator and manifest
@@ -52,21 +52,34 @@ Distributed framework/runtime components:
 Tests only (not app dependencies): xUnit.net and its Visual Studio runner
 (Apache-2.0), Microsoft.NET.Test.Sdk and test platform (MIT).
 
-Hardware video dependencies in this preview:
+Additional managed dependency:
 
-- FFmpeg 7.1.3, RedrainCast-Native minimal ARM64/x64 shared decoder builds
+- SharpZipLib 1.4.2 (MIT), with notice below.
+  https://github.com/icsharpcode/SharpZipLib
+
+Native media dependencies in this preview:
+
+- FFmpeg 7.1.3-r3, RedrainCast-Native minimal ARM64/x64 shared media builds
   (LGPL-2.1-or-later). SHA256-pinned release archives are prepared by
   tools/PrepareNative.ps1. The release includes the matching upstream source,
   exact build materials, configurations, provenance and checksums:
-  https://github.com/arisewanggithub/RedrainCast-Native/releases/tag/redraincast-ffmpeg-7.1.3-r2
+  https://github.com/arisewanggithub/RedrainCast-Native/releases/tag/redraincast-ffmpeg-7.1.3-r3
   Video uses hardware D3D11VA only; software video pixel formats are refused.
   AAC/Opus audio decoding and PCM sample conversion use the native audio
-  components, including dynamically linked swresample.
+  components, including dynamically linked swresample. This package also enables
+  the AAC and libopus encoders, with libopus statically linked into avcodec.
   Dynamic DLLs remain replaceable with ABI-compatible user-built versions.
   Upstream license, credits, generated build configuration and provenance are
   shipped in native/win-{architecture}. Corresponding upstream source:
   https://github.com/FFmpeg/FFmpeg/tree/n7.1.3
   https://ffmpeg.org/legal.html
+- libopus 1.5.2 (BSD-3-Clause), included in the FFmpeg avcodec DLL.
+  Its complete copyright, license, disclaimer and patent-license references
+  ship as native/win-{architecture}/Opus-LICENSE.txt. The accompanying
+  FFmpeg-build-manifest.json records the exact libopus source/license SHA256
+  and build configuration. The immutable r3 release above includes the matching
+  opus-1.5.2.tar.gz source archive and build materials.
+  https://opus-codec.org/
 - FFmpeg.AutoGen 7.1.1 (LGPL-3.0). Its complete package LICENSE.txt is
   included under licenses/ffmpeg.autogen/7.1.1 in published distributions.
   Corresponding source commit recorded by the exact NuGet package:
@@ -82,6 +95,9 @@ Copyright (c) Amer Koleci and Contributors
 SharpGen.Runtime / SharpGen.Runtime.COM
 Copyright (c) 2010-2017 Alexandre Mutel,
 2017-2023 Jeremy Koritzinsky, 2023-2024 Amer Koleci
+
+SharpZipLib
+Copyright (c) 2000-2022 SharpZipLib Contributors
 
 The MIT License (MIT)
 

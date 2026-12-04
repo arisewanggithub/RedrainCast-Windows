@@ -5,10 +5,10 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <!-- Canonical catalog. Preserve indexed placeholders exactly; never translate brand names, codec identifiers, IP addresses, PTS, HWND or protocol identifiers. -->
-  <data name="HomeTagline" xml:space="preserve"><value>ส่งและรับภาพหน้าจอ</value></data>
+  <data name="HomeTagline" xml:space="preserve"><value>ส่งและรับวิดีโอและเสียง</value></data>
   <data name="AppDescription" xml:space="preserve"><value>ส่งและรับภาพหน้าจอผ่านเครือข่ายภายในที่เชื่อถือได้</value><comment>Windows package/Start description. RedrainCast is the unchanged application display name.</comment></data>
   <data name="Settings" xml:space="preserve"><value>การตั้งค่า</value></data>
-  <data name="SendScreen" xml:space="preserve"><value>ส่งภาพหน้าจอ</value></data>
+  <data name="SendScreen" xml:space="preserve"><value>ส่งแคสต์</value></data>
   <data name="SendHint" xml:space="preserve"><value>เลือกเครื่องรับที่อยู่ใกล้เคียงเพื่อเริ่มแชร์</value></data>
   <data name="ChooseSourceHelp" xml:space="preserve"><value>เลือกจอแสดงผลหรือหน้าต่าง</value></data>
   <data name="ShareSource" xml:space="preserve"><value>แชร์จอแสดงผลหรือหน้าต่าง</value></data>
@@ -17,7 +17,7 @@
   <data name="AutoUpdating" xml:space="preserve"><value>อัปเดตอัตโนมัติ</value></data>
   <data name="LookingForReceivers" xml:space="preserve"><value>กำลังค้นหาเครื่องรับ...</value></data>
   <data name="ManualConnect" xml:space="preserve"><value>เชื่อมต่อด้วย IP : พอร์ต</value><comment>IP is a network abbreviation. Preserve the address/port distinction.</comment></data>
-  <data name="ReceiveScreen" xml:space="preserve"><value>รับภาพหน้าจอ</value></data>
+  <data name="ReceiveScreen" xml:space="preserve"><value>รับแคสต์</value></data>
   <data name="Starting" xml:space="preserve"><value>กำลังเริ่ม</value><comment>Readiness banner.</comment></data>
   <data name="OpeningListener" xml:space="preserve"><value>กำลังเปิดรับการเชื่อมต่อ...</value></data>
   <data name="ConnectThisPC" xml:space="preserve"><value>เชื่อมต่อกับพีซีเครื่องนี้</value></data>
@@ -81,9 +81,9 @@
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>ตัวแปลงสัญญาณที่บันทึกไว้ใช้ไม่ได้กับการจับภาพในบริบทนี้ โปรดเลือกตัวแปลงสัญญาณที่รองรับด้วยตนเองก่อนบันทึก</value></data>
   <data name="HelpBody" xml:space="preserve"><value>เปิด RedrainCast บนอุปกรณ์ทั้งสอง: พีซี Windows หรืออุปกรณ์ Android ที่รองรับ ให้อุปกรณ์อยู่บนเครือข่ายภายในที่เชื่อถือได้เครือข่ายเดียวกัน
 
-บนเครื่องส่ง เลือกเครื่องรับใกล้เคียงแล้วกดส่ง หรือป้อน IP : พอร์ตปัจจุบันของเครื่องรับ บน Windows ให้เลือกจอแสดงผลหรือหน้าต่างที่จะแชร์
+บนเครื่องส่ง เลือกเครื่องรับใกล้เคียงแล้วกดส่ง หรือป้อน IP : พอร์ตปัจจุบันของเครื่องรับ สำหรับวิดีโอบน Windows ให้เลือกจอแสดงผลหรือหน้าต่างที่จะแชร์
 
-การส่งภาพเข้ามาจะได้รับการยอมรับโดยอัตโนมัติ บนพีซีเครื่องนี้ การเล่นจะเปิดแบบเต็มหน้าจอ กด Enter หรือ F เพื่อสลับโหมดเต็มหน้าจอ และกด Esc เพื่อออกจากโหมดนี้ หยุดการส่งภาพจากเครื่องส่ง
+แคสต์ขาเข้าจะได้รับการยอมรับโดยอัตโนมัติ บนพีซีเครื่องนี้ การเล่นวิดีโอจะเปิดแบบเต็มหน้าจอ กด Enter หรือ F เพื่อสลับโหมดเต็มหน้าจอ และกด Esc เพื่อออกจากโหมดนี้ หยุดแคสต์จากเครื่องส่ง
 
 พีซีเครื่องนี้จะหยุดรับชั่วคราวขณะส่ง และกลับมารับต่อหลังจากกดหยุด
 
@@ -208,4 +208,37 @@
   <data name="Uncapped" xml:space="preserve"><value>ไม่จำกัด</value></data>
   <data name="UncappedDefault" xml:space="preserve"><value>ไม่จำกัด (ค่าเริ่มต้น)</value></data>
   <data name="UncappedFpsUnavailable" xml:space="preserve"><value>ตัวรับนี้ไม่รองรับการจับภาพแบบไม่จำกัด FPS โปรดอัปเดตตัวรับหรือเลือกเพดาน FPS ที่เป็นบวกในการตั้งค่าการแชร์</value></data>
+  <data name="CastingMode" xml:space="preserve"><value>โหมดแคสต์</value></data>
+  <data name="VideoOnly" xml:space="preserve"><value>วิดีโอเท่านั้น</value></data>
+  <data name="AudioOnly" xml:space="preserve"><value>เสียงเท่านั้น</value></data>
+  <data name="VideoAndAudio" xml:space="preserve"><value>วิดีโอและเสียง</value></data>
+  <data name="AudioSourceOutput" xml:space="preserve"><value>แหล่งเสียง: เสียงเอาต์พุตของ PC ไม่ใช่เฉพาะหน้าต่างที่เลือก</value></data>
+  <data name="ReceivingAudio" xml:space="preserve"><value>กำลังรับเสียง</value></data>
+  <data name="AudioOnlyPlaybackHint" xml:space="preserve"><value>กำลังเล่นเสียง</value></data>
+  <data name="PreparingMedia" xml:space="preserve"><value>กำลังเตรียมแคสต์ขาเข้า...</value></data>
+  <data name="VideoQueueLimit" xml:space="preserve"><value>ขีดจำกัดคิววิดีโอ</value></data>
+  <data name="AudioQueueLimit" xml:space="preserve"><value>ขีดจำกัดคิวเสียง</value></data>
+  <data name="QueueLimitValue" xml:space="preserve"><value>{0} มิลลิวินาที</value><comment>{0} ระยะเวลาเป็นมิลลิวินาทีในรูปแบบภาษาของส่วนติดต่อ</comment></data>
+  <data name="ChooseCastingMode" xml:space="preserve"><value>เลือกวิดีโอเท่านั้น เสียงเท่านั้น หรือวิดีโอและเสียง</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>เลือก 250, 500, 750 หรือ 1000 มิลลิวินาทีสำหรับแต่ละแทร็กที่เปิดใช้</value></data>
+  <data name="MediaModeHelp" xml:space="preserve"><value>ในการตั้งค่า เลือกวิดีโอเท่านั้น เสียงเท่านั้น หรือวิดีโอและเสียง เสียงเท่านั้นไม่ต้องเลือกจอแสดงผลหรือหน้าต่างและจะอยู่ที่หน้าหลักขณะเล่น การควบคุมเต็มหน้าจอใช้กับวิดีโอ การแชร์เสียงส่งเสียงเอาต์พุตของ PC และปิดเสียงการเล่นในเครื่อง</value></data>
+  <data name="TelemetryReports" xml:space="preserve"><value>ขั้นสูง: รายงานเซสชัน</value></data>
+  <data name="TelemetryClear" xml:space="preserve"><value>ล้างรายงานทั้งหมด</value></data>
+  <data name="TelemetryPrivacy" xml:space="preserve"><value>ข้อมูลเมตาเซสชันของผู้ส่งในเครื่องและข้อมูลผู้รับเมื่อรองรับ ภาระเพียงอย่างเดียวไม่ใช่ความล้มเหลวของการส่ง ไม่มีสื่อ ชื่อ ที่อยู่ หรือข้อความข้อผิดพลาด ไม่มีการอัปโหลด เก็บสูงสุด 8 รายงาน ขนาดรายงานละ 2 MiB เป็นเวลา 7 วัน บันทึกจะส่งออกรายงานที่เลือก</value></data>
+  <data name="TelemetryEmpty" xml:space="preserve"><value>ไม่ได้เลือกรายงาน</value></data>
+  <data name="TelemetrySummary" xml:space="preserve"><value>สาเหตุในเครื่อง: {0}
+แฟล็กความไม่ครบถ้วนของผู้รับ (0 = ครบถ้วน): {1}
+ข้อมูลที่ละเว้นในการเก็บ: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
+  <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>ไม่มีความล้มเหลวในเครื่องที่บันทึกไว้</value></data>
+  <data name="RemoteLiveConsent" xml:space="preserve"><value>อนุญาตข้อมูลวัดสดจากระยะไกล</value></data>
+  <data name="RemoteLiveWarning" xml:space="preserve"><value>ไม่มีการเข้ารหัสหรือยืนยันตัวตน ทุกคนที่เข้าถึงพีซีนี้สามารถอ่านข้อมูลวัดสดได้ ใช้เฉพาะเครือข่ายที่เชื่อถือได้และอย่าส่งต่อพอร์ต ค่าจากอุปกรณ์อื่นไม่น่าเชื่อถือ</value></data>
+  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>ที่อยู่ข้อมูลวัดสด: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
+  <data name="RemoteLiveInactive" xml:space="preserve"><value>ไม่พร้อมใช้งานหรือปิดอยู่</value></data>
+  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>อนุญาตข้อมูลการวัดระยะไกลแบบสดและบันทึกการวินิจฉัย</value></data>
+  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>บันทึกเซสชัน การกู้คืน และเวลาแบบมีโครงสร้างยังไม่พร้อมใช้งาน หากรองรับในภายหลัง การอนุญาตจะทำให้อุปกรณ์ที่เชื่อมต่อได้อ่านข้อมูลโดยไม่ต้องยืนยันตัวตนหรือเข้ารหัส</value></data>
+  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>อนุญาตบันทึกการวินิจฉัยเมื่อพร้อมใช้งาน</value></data>
+  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>บันทึกเพื่อเก็บสิทธิ์นี้ บันทึกการวินิจฉัยยังไม่พร้อมใช้งาน</value></data>
+  <data name="AudioCodec" xml:space="preserve"><value>ตัวแปลงสัญญาณเสียง</value></data>
+  <data name="AudioBitrate" xml:space="preserve"><value>บิตเรตเสียงที่เข้ารหัส (16-512 kbps)</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>เลือก AAC หรือ Opus และป้อนบิตเรตเสียงตั้งแต่ 16 ถึง 512 kbps (ทศนิยมไม่เกินสามตำแหน่ง)</value></data>
 </root>

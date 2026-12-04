@@ -69,6 +69,15 @@ public sealed class H264Tests
         Assert.Throws<ProtocolException>(() => H264Stream.ValidateConfiguration([0, 0, 0, 1, 0x67, 0x42, 0x80], 320, 192));
     }
 
+    [Fact]
+    public void ProposedModeledV3AccessUnitsPassReceiverStructuralValidation()
+    {
+        var configuration = Convert.FromBase64String("AAAAAWdCAB70BQHtAAAAAWiA");
+        H264Stream.ValidateConfiguration(configuration, 640, 480);
+        Assert.True(H264Stream.ValidateFrame(Convert.FromHexString("000000016588")));
+        Assert.False(H264Stream.ValidateFrame(Convert.FromHexString("0000000141C0")));
+    }
+
     private static JsonDocument Fixture() =>
         JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "synthetic-h264.json")));
 }

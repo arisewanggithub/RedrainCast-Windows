@@ -53,7 +53,14 @@ public sealed class ShippingBoundaryTests
         Assert.DoesNotContain("RecordRecovery", source);
         Assert.Contains("new RecoveryPlayback(", source);
         Assert.Contains("(packet, token) => SendAsync(packet, token, playbackForMedia as RecoveryPlayback)", source);
-        Assert.Contains("playbackRetirement ?? RetirePlaybackAsync(playback)", source);
+        Assert.Contains("retirePlayback = () => RetirePlaybackAsync(playbackForMedia);", source);
+        Assert.Contains("playbackRetirement = BeginNativeRetirement();", source);
+        Assert.Contains("var retiringResources = BeginNativeRetirement();", source);
+        Assert.Contains("retirementWorkers = retiringResources;", source);
+        Assert.Contains("await retiringResources.WaitAsync(", source);
+        Assert.Contains("lock (nativeRetirementGate)", source);
+        Assert.Contains("return nativeRetirement ??= Task.Run(async () =>", source);
+        Assert.Contains("finally { if (retiring is not null) await retiring.DisposeAsync(); }", source);
     }
 
     [Theory]

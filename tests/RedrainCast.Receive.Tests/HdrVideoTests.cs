@@ -153,22 +153,23 @@ public sealed class HdrVideoTests
     public void RequestRequiresNegotiatedUsableHdrCapability()
     {
         var root = Parse(Request(Hdr));
-        Assert.Equal("UNSUPPORTED_CONFIG", Assert.Throws<ProtocolException>(() => CastRequest.Parse(root)).Code);
-        Assert.Throws<ProtocolException>(() => CastRequest.Parse(root, hdrCapabilities: new(true, false, false)));
-        var request = CastRequest.Parse(root, hdrCapabilities: new(true, true, false));
+        Assert.Equal("UNSUPPORTED_CONFIG", Assert.Throws<ProtocolException>(() =>
+            CastRequest.Parse(root, ReceiverOptionCapabilities.Implemented)).Code);
+        Assert.Throws<ProtocolException>(() => CastRequest.Parse(root, ReceiverOptionCapabilities.Implemented, hdrCapabilities: new(true, false, false)));
+        var request = CastRequest.Parse(root, ReceiverOptionCapabilities.Implemented, hdrCapabilities: new(true, true, false));
         Assert.Equal(Hdr, request.ColorFormat);
         Assert.Equal(60, request.VideoProcessingFramesPerSecond);
-        Assert.Equal(HdrVideoFormat.Sdr, CastRequest.Parse(Parse(Request())).ColorFormat);
+        Assert.Equal(HdrVideoFormat.Sdr, CastRequest.Parse(Parse(Request()), ReceiverOptionCapabilities.Implemented).ColorFormat);
         var wrongCodec = Request(Hdr);
         wrongCodec["video"]!["codec"] = "h264";
         Assert.Throws<ProtocolException>(() =>
-            CastRequest.Parse(Parse(wrongCodec), hdrCapabilities: new(true, true, true)));
+            CastRequest.Parse(Parse(wrongCodec), ReceiverOptionCapabilities.Implemented, hdrCapabilities: new(true, true, true)));
     }
 
     [Fact]
     public void StreamConfigurationCannotChangeNegotiatedColor()
     {
-        var request = CastRequest.Parse(Parse(Request(Hdr)), hdrCapabilities: new(true, true, true));
+        var request = CastRequest.Parse(Parse(Request(Hdr)), ReceiverOptionCapabilities.Implemented, hdrCapabilities: new(true, true, true));
         var value = JsonData.Object(("codec", "h265"), ("width", 16), ("height", 16),
             ("csd", JsonData.Value(new[] { Convert.ToBase64String(Hevc()) })));
         var packet = new Packet(PacketType.StreamConfig, 1, 1, 1, -1, 0, JsonData.Bytes(value));

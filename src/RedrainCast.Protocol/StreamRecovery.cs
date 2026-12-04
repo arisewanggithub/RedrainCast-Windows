@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 
 namespace RedrainCast.Protocol;
@@ -6,12 +8,65 @@ namespace RedrainCast.Protocol;
 public static class StreamRecovery
 {
     public const int Version = 2;
+    public const int AudioCommitRevision = 1;
     public const int WriteTimeoutSeconds = 10;
     public const int StopAcknowledgementTimeoutSeconds = WriteTimeoutSeconds * 2 + 2;
     public const long MaximumKeyAgeUs = 250_000;
     public const string Request = "stream-recovery-request";
     public const string Key = "stream-recovery-key";
     public const string Complete = "stream-recovery-complete";
+
+    public static void RequireAudioCommitRevision(JsonElement hello)
+    {
+        if (!hello.TryGetProperty("audioRecoveryCommitRevision", out var revision) ||
+            revision.ValueKind != JsonValueKind.Number || revision.GetRawText() != "1")
+            throw new FormatException("Protocol v4 requires audioRecoveryCommitRevision 1.");
+    }
+
+    public static bool IsAudioReadyNonce(string value) =>
+        value.Length == 32 && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    public static AudioTrackFailure ParseAudioTrackFailure(JsonElement json)
+    {
+        string[] fields = ["code", "message", "fatal", "track", "generation", "incarnation"];
+        if (json.ValueKind != JsonValueKind.Object)
+            throw new FormatException("Audio track failure must be an object.");
+        var members = json.EnumerateObject().ToArray();
+        if (members.Length != fields.Length ||
+            members.Select(member => member.Name).Distinct(StringComparer.Ordinal).Count() != fields.Length ||
+            members.Any(member => !fields.Contains(member.Name, StringComparer.Ordinal)))
+            throw new FormatException("Invalid audio track failure fields.");
+        var code = json.GetProperty("code");
+        var message = json.GetProperty("message");
+        if (code.ValueKind != JsonValueKind.String || code.GetString() is not ("AUDIO_FAILED" or "TIMEOUT") ||
+            message.ValueKind != JsonValueKind.String || json.GetProperty("fatal").ValueKind != JsonValueKind.False ||
+            PositiveInteger(json, "track") != 2)
+            throw new FormatException("Invalid audio track failure.");
+        string text;
+        try { text = message.GetString()!; }
+        catch (InvalidOperationException error) { throw new FormatException("Invalid audio track failure message.", error); }
+        var remaining = text.AsSpan();
+        var count = 0;
+        while (!remaining.IsEmpty)
+        {
+            if (Rune.DecodeFromUtf16(remaining, out _, out var consumed) != OperationStatus.Done || ++count > 2048)
+                throw new FormatException("Invalid audio track failure message.");
+            remaining = remaining[consumed..];
+        }
+        if (count == 0) throw new FormatException("Invalid audio track failure message.");
+        return new(code.GetString()!, text, PositiveInteger(json, "generation"), PositiveInteger(json, "incarnation"));
+    }
+
+    private static int PositiveInteger(JsonElement json, string name)
+    {
+        var value = json.GetProperty(name);
+        var raw = value.GetRawText();
+        if (value.ValueKind != JsonValueKind.Number || raw.Length == 0 || raw[0] is < '1' or > '9' ||
+            raw.Any(character => character is < '0' or > '9') ||
+            !int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var result) || result <= 0)
+            throw new FormatException($"Invalid audio track failure {name}.");
+        return result;
+    }
 
     public static bool Negotiated(JsonElement hello, bool acknowledgement = false)
     {
@@ -58,11 +113,15 @@ public static class StreamRecovery
     }
 }
 
+public sealed record AudioTrackFailure(string Code, string Message, int Generation, int Incarnation);
+
 public sealed class RecoveryDeadline
 {
     private long? started;
     public bool Pending => started is not null;
     public void Begin(long now) => started ??= now;
+    public long RemainingMilliseconds(long now) => started is { } first
+        ? (long)Int128.Clamp(10_000 - ((Int128)now - first), 0, 10_000) : 10_000;
     public void Complete(long now)
     {
         Check(now);
@@ -128,7 +187,8 @@ public static class RecoveryAudio
                 if (packet.Pts > start) return allowsPtsReversal ? RecoveryAudioCoverage.Wait : RecoveryAudioCoverage.Lost;
                 end = packet.Pts;
             }
-            if (packet.Pts > end.Value + 21) return allowsPtsReversal ? RecoveryAudioCoverage.Wait : RecoveryAudioCoverage.Lost;
+            if (packet.Pts > end.Value && packet.Pts - end.Value > 21)
+                return allowsPtsReversal ? RecoveryAudioCoverage.Wait : RecoveryAudioCoverage.Lost;
             end = Math.Max(end.Value, End(packet.Pts, packet.Frames));
         }
         return end > key ? RecoveryAudioCoverage.Covered : RecoveryAudioCoverage.Wait;

@@ -19,6 +19,8 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
     private Task? preparation;
     private Task? readinessRead;
     private Task? stderrTask, monitorTask, shutdownTask;
+    private readonly List<Task> keyRequests = [];
+    private bool retiring;
     private Exception? resourceFailure;
     private int started, processId;
     private bool childExited = true;
@@ -38,15 +40,27 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
     protected virtual void ValidateSource() { }
     public virtual bool SupportsStreamRecovery => false;
     private readonly SemaphoreSlim inputGate = new(1, 1);
-    public async ValueTask RequestKeyFrameAsync(CancellationToken token)
+    public ValueTask RequestKeyFrameAsync(CancellationToken token)
     {
         if (!SupportsStreamRecovery) throw new NotSupportedException("This capture backend cannot request hardware sync frames.");
-        await inputGate.WaitAsync(token);
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(retiring, this);
+            keyRequests.RemoveAll(task => task.IsCompleted);
+            var request = Task.Run(() => RequestKeyFrameCoreAsync(token));
+            keyRequests.Add(request);
+            return new(request);
+        }
+    }
+    private async Task RequestKeyFrameCoreAsync(CancellationToken token)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.Token);
+        await inputGate.WaitAsync(linked.Token);
         try
         {
             var child = process ?? throw new InvalidOperationException("Capture worker is not started.");
-            await child.StandardInput.WriteLineAsync("key".AsMemory(), token);
-            await child.StandardInput.FlushAsync(token);
+            await child.StandardInput.WriteLineAsync("key".AsMemory(), linked.Token);
+            await child.StandardInput.FlushAsync(linked.Token);
         }
         finally { inputGate.Release(); }
     }
@@ -311,13 +325,21 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
 
     public ValueTask DisposeAsync()
     {
-        lock (gate) return new(shutdownTask ??= ShutdownAsync());
+        lock (gate)
+        {
+            retiring = true;
+            return new(shutdownTask ??= ShutdownAsync());
+        }
     }
 
     private async Task ShutdownAsync()
     {
         lifetime.Cancel();
-        if (process is null) { job?.Dispose(); lifetime.Dispose(); return; }
+        if (process is null)
+        {
+            await RetireKeyRequestsAsync();
+            job?.Dispose(); lifetime.Dispose(); return;
+        }
         try
         {
             var forcedTermination = false;
@@ -371,6 +393,8 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
         {
             try
             {
+                // Cancellation/child exit must retire real input operations before disposing their handles.
+                await RetireKeyRequestsAsync();
                 childExited = ProcessId == 0 || process.HasExited;
                 process.Dispose();
             }
@@ -381,5 +405,14 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
                 diagnostic($"{Kind} stopped: {Statistics}");
             }
         }
+
+    }
+
+    private async Task RetireKeyRequestsAsync()
+    {
+        Task[] requests;
+        lock (gate) requests = keyRequests.ToArray();
+        try { await Task.WhenAll(requests); }
+        catch (Exception error) { diagnostic($"{Kind} key input retired: {error.Message}"); }
     }
 }

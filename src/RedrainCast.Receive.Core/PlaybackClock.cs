@@ -8,6 +8,9 @@ public sealed class PlaybackClock(Func<long>? milliseconds = null, bool audioExp
     private long anchoredAt;
     private bool audioAttached;
     private bool audioEverPlayed, recoveringAudio;
+    private long audioRecoveryPosition = -1;
+
+    public long? AudioRecoveryPositionUs => Volatile.Read(ref audioRecoveryPosition) is var pts && pts >= 0 ? pts : null;
 
     public long? CurrentUs
     {
@@ -40,6 +43,8 @@ public sealed class PlaybackClock(Func<long>? milliseconds = null, bool audioExp
         ArgumentOutOfRangeException.ThrowIfNegative(ptsUs);
         lock (gate)
         {
+            // Opus source PTS may reverse; recovery must retain the furthest presented audio, not the video clock.
+            Volatile.Write(ref audioRecoveryPosition, Math.Max(audioRecoveryPosition, ptsUs));
             anchor = Math.Max(ptsUs, CurrentUs ?? ptsUs);
             last = anchor; anchoredAt = now(); audioAttached = true;
             audioEverPlayed = true; recoveringAudio = false;

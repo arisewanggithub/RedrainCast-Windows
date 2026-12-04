@@ -58,6 +58,9 @@ public sealed class LocalizationWiringTests
         Assert.DoesNotContain("bitrate.Text =", refresh);
         Assert.Contains("var selectedIndex = orientation.SelectedIndex;", refresh);
         Assert.Contains("orientation.SelectedIndex = selectedIndex;", refresh);
+        Assert.DoesNotContain("mode.ItemsSource =", refresh);
+        Assert.DoesNotContain("mode.SelectedValue =", refresh);
+        Assert.Contains("L(\"QueueLimitValue\"", refresh);
         Assert.DoesNotContain(".Hide()", refresh);
         Assert.Contains("validationKey is null ? \"\" : L(validationKey)", main);
         Assert.Contains("problemMessage = () =>", main);
@@ -72,6 +75,10 @@ public sealed class LocalizationWiringTests
         Assert.Contains("fps.SelectedValue is not int cap || cap != 120", proof);
         Assert.DoesNotContain("fps.SelectedItem = 120;", proof);
         Assert.DoesNotContain("fps.SelectedItem is not int cap", proof);
+        Assert.Contains("Input<ComboBox>(\"CastingModeInput\")", proof);
+        Assert.Contains("foreach (var selectedMode in new[] { 0, 1, 2 })", proof);
+        Assert.Contains("videoQueue.SelectedValue is not 500", proof);
+        Assert.Contains("audioQueue.SelectedValue is not 750", proof);
     }
 
     [Fact]

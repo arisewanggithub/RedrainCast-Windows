@@ -28,7 +28,7 @@ public sealed class DynamicReceiverTests
     {
         var packet = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            protocol = "screencopy", version = 3, name = "Invalid", port = 50432, state = "available", instanceId = identity
+            protocol = "screencopy", version = 4, name = "Invalid", port = 50432, state = "available", instanceId = identity
         });
         Assert.Throws<RedrainCast.Send.Core.ProtocolException>(() =>
             new DiscoveryTable().Observe(packet, IPAddress.Loopback, DateTimeOffset.UtcNow));
@@ -50,8 +50,10 @@ public sealed class DynamicReceiverTests
             using var client = new TcpClient();
             await client.ConnectAsync(IPAddress.Loopback, server.Port, timeout.Token);
             await ReceiveWire.WriteAsync(client.GetStream(), Packet.Control(PacketType.Hello, 0,
-                new { role = "sender", versions = new[] { 3 }, name = "Dynamic port test" }), timeout.Token);
-            Assert.Equal(PacketType.Hello, (await ReceiveWire.ReadAsync(client.GetStream(), timeout.Token)).Type);
+                new { role = "sender", versions = new[] { 4 }, name = "Dynamic port test" }), timeout.Token);
+            var response = await ReceiveWire.ReadAsync(client.GetStream(), timeout.Token);
+            Assert.Equal(PacketType.Reject, response.Type);
+            Assert.Equal("UNSUPPORTED_CONFIG", JsonObject.Text(response.Object(), "code"));
         }
     }
 

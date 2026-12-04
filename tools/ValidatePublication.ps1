@@ -6,6 +6,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $published = (Resolve-Path -LiteralPath $PublishedDirectory).Path
 $sourceRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'NativePackage.ps1')
+Assert-NativePackage -Architecture $Architecture -Directory (Join-Path $published "native\win-$Architecture")
 $sourceIcon = Join-Path $sourceRoot 'assets\package\RedrainCast.ico'
 $publishedIcon = Join-Path $published 'Assets\RedrainCast.ico'
 if ((Get-FileHash -LiteralPath $publishedIcon -Algorithm SHA256).Hash -ne
@@ -77,19 +79,6 @@ foreach ($file in @('RedrainCast.App.exe')) {
 $nativeDirectories = @(Get-ChildItem -LiteralPath (Join-Path $published 'native') -Force)
 if ($nativeDirectories.Count -ne 1 -or $nativeDirectories[0].Name -ne "win-$Architecture") {
     throw 'Publication must contain only the selected native architecture.'
-}
-$nativeFiles = @('avcodec-61.dll', 'avutil-59.dll', 'swresample-5.dll',
-    'FFmpeg-LICENSE.txt', 'FFmpeg-CREDITS.txt', 'config.h', 'config_components.h', 'FFmpeg-build-manifest.json')
-$entries = @(Get-ChildItem -LiteralPath $nativeDirectories[0].FullName -Force)
-if ($entries.Count -ne $nativeFiles.Count -or
-    @($entries | Where-Object { $_.PSIsContainer -or $nativeFiles -notcontains $_.Name }).Count -ne 0) {
-    throw 'Publication contains unexpected native media dependencies; only the decoder/audio runtime is allowed.'
-}
-foreach ($file in $nativeFiles) {
-    if ((Get-FileHash -LiteralPath (Join-Path $nativeDirectories[0].FullName $file) -Algorithm SHA256).Hash -ne
-        (Get-FileHash -LiteralPath (Join-Path $sourceRoot "native\win-$Architecture\$file") -Algorithm SHA256).Hash) {
-        throw "Published native dependency differs from the pinned input: $file"
-    }
 }
 if (Test-Path -LiteralPath (Join-Path $published 'Microsoft.UI.Xaml.dll')) {
     throw 'Windows App SDK must come from the shared framework, not the application payload.'

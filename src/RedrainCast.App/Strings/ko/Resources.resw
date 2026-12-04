@@ -5,10 +5,10 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <!-- Canonical catalog. Preserve indexed placeholders exactly; never translate brand names, codec identifiers, IP addresses, PTS, HWND or protocol identifiers. -->
-  <data name="HomeTagline" xml:space="preserve"><value>화면을 보내고 받으세요.</value></data>
+  <data name="HomeTagline" xml:space="preserve"><value>비디오와 오디오를 보내고 받으세요.</value></data>
   <data name="AppDescription" xml:space="preserve"><value>신뢰할 수 있는 로컬 네트워크에서 화면을 보내고 받으세요.</value><comment>Windows package/Start description. RedrainCast is the unchanged application display name.</comment></data>
   <data name="Settings" xml:space="preserve"><value>설정</value></data>
-  <data name="SendScreen" xml:space="preserve"><value>화면 보내기</value></data>
+  <data name="SendScreen" xml:space="preserve"><value>캐스트 보내기</value></data>
   <data name="SendHint" xml:space="preserve"><value>공유를 시작하려면 주변 수신 장치를 선택하세요.</value></data>
   <data name="ChooseSourceHelp" xml:space="preserve"><value>디스플레이 또는 창 선택</value></data>
   <data name="ShareSource" xml:space="preserve"><value>디스플레이 또는 창 공유</value></data>
@@ -17,7 +17,7 @@
   <data name="AutoUpdating" xml:space="preserve"><value>자동 업데이트 중</value></data>
   <data name="LookingForReceivers" xml:space="preserve"><value>수신 장치를 찾는 중...</value></data>
   <data name="ManualConnect" xml:space="preserve"><value>IP : 포트로 연결</value><comment>IP is a network abbreviation. Preserve the address/port distinction.</comment></data>
-  <data name="ReceiveScreen" xml:space="preserve"><value>화면 받기</value></data>
+  <data name="ReceiveScreen" xml:space="preserve"><value>캐스트 받기</value></data>
   <data name="Starting" xml:space="preserve"><value>시작 중</value><comment>Readiness banner.</comment></data>
   <data name="OpeningListener" xml:space="preserve"><value>연결 수신 대기 기능을 여는 중...</value></data>
   <data name="ConnectThisPC" xml:space="preserve"><value>이 PC에 연결</value></data>
@@ -81,9 +81,9 @@
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>현재 캡처 환경에서는 저장된 코덱을 사용할 수 없습니다. 저장하기 전에 지원되는 코덱을 직접 선택하세요.</value></data>
   <data name="HelpBody" xml:space="preserve"><value>두 장치에서 RedrainCast를 여세요. Windows PC 또는 호환되는 Android 장치를 사용할 수 있습니다. 두 장치를 신뢰할 수 있는 동일한 로컬 네트워크에 연결하세요.
 
-송신 장치에서 주변 수신 장치를 선택하고 보내기를 누르거나, 수신 장치의 현재 IP : 포트를 입력하세요. Windows에서는 공유할 디스플레이 또는 창을 선택하세요.
+송신 장치에서 주변 수신 장치를 선택하고 보내기를 누르거나, 수신 장치의 현재 IP : 포트를 입력하세요. Windows에서 비디오를 공유할 때는 디스플레이 또는 창을 선택하세요.
 
-수신되는 화면 전송은 자동으로 허용됩니다. 이 PC에서는 전체 화면으로 재생됩니다. Enter 또는 F를 누르면 전체 화면 모드가 전환되고, Esc를 누르면 전체 화면이 종료됩니다. 화면 전송을 중지하려면 송신 장치에서 중지하세요.
+수신되는 캐스트는 자동으로 허용됩니다. 이 PC에서는 비디오가 전체 화면으로 재생됩니다. Enter 또는 F를 누르면 전체 화면 모드가 전환되고, Esc를 누르면 전체 화면이 종료됩니다. 캐스트를 중지하려면 송신 장치에서 중지하세요.
 
 이 PC는 전송 중에 수신을 일시 중지하며, 중지를 누르면 수신을 재개합니다.
 
@@ -208,4 +208,37 @@
   <data name="Uncapped" xml:space="preserve"><value>제한 없음</value></data>
   <data name="UncappedDefault" xml:space="preserve"><value>제한 없음 (기본값)</value></data>
   <data name="UncappedFpsUnavailable" xml:space="preserve"><value>이 수신기는 제한 없는 캡처 FPS를 지원하지 않습니다. 수신기를 업데이트하거나 공유 설정에서 양수 FPS 상한을 선택하세요.</value></data>
+  <data name="CastingMode" xml:space="preserve"><value>캐스팅 모드</value></data>
+  <data name="VideoOnly" xml:space="preserve"><value>비디오만</value></data>
+  <data name="AudioOnly" xml:space="preserve"><value>오디오만</value></data>
+  <data name="VideoAndAudio" xml:space="preserve"><value>비디오 및 오디오</value></data>
+  <data name="AudioSourceOutput" xml:space="preserve"><value>오디오 소스: 선택한 창뿐 아니라 PC 출력 오디오.</value></data>
+  <data name="ReceivingAudio" xml:space="preserve"><value>오디오 수신 중</value></data>
+  <data name="AudioOnlyPlaybackHint" xml:space="preserve"><value>오디오 재생 중입니다.</value></data>
+  <data name="PreparingMedia" xml:space="preserve"><value>수신 캐스팅 준비 중...</value></data>
+  <data name="VideoQueueLimit" xml:space="preserve"><value>비디오 대기열 제한</value></data>
+  <data name="AudioQueueLimit" xml:space="preserve"><value>오디오 대기열 제한</value></data>
+  <data name="QueueLimitValue" xml:space="preserve"><value>{0}밀리초</value><comment>{0} UI 언어 형식의 밀리초 시간.</comment></data>
+  <data name="ChooseCastingMode" xml:space="preserve"><value>비디오만, 오디오만 또는 비디오 및 오디오를 선택하세요.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>활성화된 각 트랙에 250, 500, 750 또는 1000밀리초를 선택하세요.</value></data>
+  <data name="MediaModeHelp" xml:space="preserve"><value>설정에서 비디오만, 오디오만 또는 비디오 및 오디오를 선택하세요. 오디오만 모드는 디스플레이나 창이 필요 없으며 재생 중 홈 화면을 유지합니다. 전체 화면 제어는 비디오에 적용됩니다. 오디오 공유는 PC 출력 오디오를 전송하고 로컬 재생을 음소거합니다.</value></data>
+  <data name="TelemetryReports" xml:space="preserve"><value>고급: 세션 보고서</value></data>
+  <data name="TelemetryClear" xml:space="preserve"><value>모든 보고서 삭제</value></data>
+  <data name="TelemetryPrivacy" xml:space="preserve"><value>로컬 송신 세션 메타데이터와 지원되는 경우 수신 텔레메트리를 저장합니다. 부하만으로 송신 실패로 판단하지 않습니다. 미디어, 이름, 주소, 오류 내용은 없습니다. 업로드하지 않습니다. 각 2 MiB, 최대 8개 보고서를 7일간 보관합니다. 저장은 선택한 보고서를 내보냅니다.</value></data>
+  <data name="TelemetryEmpty" xml:space="preserve"><value>선택한 보고서가 없습니다.</value></data>
+  <data name="TelemetrySummary" xml:space="preserve"><value>로컬 원인: {0}
+수신 불완전 플래그 (0 = 완전): {1}
+보관 누락: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
+  <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>기록된 로컬 실패 없음</value></data>
+  <data name="RemoteLiveConsent" xml:space="preserve"><value>원격 실시간 텔레메트리 허용</value></data>
+  <data name="RemoteLiveWarning" xml:space="preserve"><value>암호화 및 인증이 없습니다. 이 PC에 접근할 수 있는 누구나 실시간 텔레메트리를 읽을 수 있습니다. 신뢰할 수 있는 네트워크에서만 사용하고 포트를 전달하지 마세요. 상대 장치의 값은 신뢰할 수 없습니다.</value></data>
+  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>실시간 텔레메트리 주소: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
+  <data name="RemoteLiveInactive" xml:space="preserve"><value>사용 불가 또는 꺼짐</value></data>
+  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>원격 실시간 원격 측정 및 진단 기록 허용</value></data>
+  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>구조화된 세션, 복구 및 시간 기록은 아직 사용할 수 없습니다. 나중에 지원될 때 허용하면 연결 가능한 모든 상대가 인증이나 암호화 없이 읽을 수 있습니다.</value></data>
+  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>사용 가능할 때 진단 기록 허용</value></data>
+  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>이 권한을 유지하려면 저장하세요. 진단 기록은 아직 사용할 수 없습니다.</value></data>
+  <data name="AudioCodec" xml:space="preserve"><value>오디오 코덱</value></data>
+  <data name="AudioBitrate" xml:space="preserve"><value>인코딩된 오디오 비트레이트 (16-512 kbps)</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>AAC 또는 Opus를 선택하고 16~512 kbps의 오디오 비트레이트를 입력하세요(소수점 이하 최대 세 자리).</value></data>
 </root>

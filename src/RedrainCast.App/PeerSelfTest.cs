@@ -184,7 +184,8 @@ public sealed partial class MainWindow
                 _ = PeerWindowProcess(ownedWindow, out var ownerPid);
                 if (ownerPid != Environment.ProcessId || !PeerWindowVisible(ownedWindow) || PeerWindowMinimized(ownedWindow))
                     throw new IOException("Owned synthetic capture window is not visible or is minimized.");
-                settings = new(MaxSize: 640, MaxFps: 20, VideoCodec: "h264", EnableAudio: silentPcm);
+                settings = new(MaxSize: 640, MaxFps: 20, VideoCodec: "h264", EnableAudio: silentPcm,
+                    AudioCodec: silentPcm ? "raw" : settings.AudioCodec);
                 SetSource(MediaDiagnostics.OwnWindow(ownedWindow));
                 var run = StartSendingAsync(target);
                 var proof = durationSeconds == 0 ? "playback" : "sustained";

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using RedrainCast.Protocol;
 using RedrainCast.Send.Core;
 using Xunit;
 
@@ -28,14 +29,14 @@ public sealed class RecoverySenderSetupCancellationTests
         await Wire.WriteAsync(reply, boundary == "reject"
             ? Message.Control(MessageType.Reject, 1, new { code = "BUSY", message = "independent rejection" })
             : Message.Control(MessageType.SessionAccept, 1,
-                new { tracks = new[] { 1 }, mediaToken = new string(boundary == "invalid-acceptance" ? 'X' : 'A', 64) }),
+                new { tracks = new[] { 1 }, mediaToken = new string(boundary == "invalid-acceptance" ? 'X' : 'A', 64),
+                    receiverOptions = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 250)) }),
             limit.Token);
         using var control = new BoundaryControlStream(client.Client, reply.ToArray(), boundary, stop);
         var source = new SetupSource();
-        var type = typeof(SenderSession).Assembly.GetType("RedrainCast.Send.Core.RecoverySender", true)!;
-        var run = (Task)type.GetMethod("RunAsync", BindingFlags.Public | BindingFlags.Static)!.Invoke(null,
-            [new ReceiverEndpoint(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, "Test", false),
-                new CaptureSettings(), source, null, (Action<string>)(_ => { }), 1L, control, stop.Token, null])!;
+        var run = RecoverySender.RunAsync(
+            new(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, "Test", false),
+            new(), source, null, _ => { }, 1L, control, stop.Token);
         try
         {
             if (boundary == "request")

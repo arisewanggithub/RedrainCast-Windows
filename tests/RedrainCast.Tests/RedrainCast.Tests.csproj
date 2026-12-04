@@ -5,6 +5,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="DiagnosticsLoopback\**\*.cs"/>
     <None Include="..\..\src\RedrainCast.App\SendingSelfTest.cs" Link="fixtures\SendingSelfTest.cs.txt" CopyToOutputDirectory="PreserveNewest"/>
     <None Include="..\..\src\RedrainCast.App\Strings\**\Resources.resw" Link="fixtures\Strings\%(RecursiveDir)Resources.resw" CopyToOutputDirectory="PreserveNewest"/>
     <None Include="..\..\src\RedrainCast.App\AppStrings.cs" Link="fixtures\AppStrings.cs.txt" CopyToOutputDirectory="PreserveNewest"/>
@@ -32,7 +33,11 @@
     <None Include="..\..\tools\Test-PackageIdentityLaunch.ps1" Link="fixtures\Test-PackageIdentityLaunch.ps1" CopyToOutputDirectory="PreserveNewest"/>
     <None Include="..\..\src\RedrainCast.App\LayoutSelfTest.cs" Link="fixtures\LayoutSelfTest.cs.txt" CopyToOutputDirectory="PreserveNewest"/>
     <None Update="fixtures\playback-statistics-display-contract.json" CopyToOutputDirectory="PreserveNewest"/>
+    <None Update="fixtures\android-windows-v3\windows-v3-*.hex" CopyToOutputDirectory="PreserveNewest"/>
+    <None Update="fixtures\v3-current-session.json" CopyToOutputDirectory="PreserveNewest"/>
+    <None Include="..\..\protocol\fixtures\session.json" Link="fixtures\v4-session.json" CopyToOutputDirectory="PreserveNewest"/>
     <Compile Include="..\..\src\RedrainCast.App\PeerStabilityProgress.cs" Link="PeerStabilityProgress.cs"/>
+    <Compile Include="..\..\src\RedrainCast.App\AppBuildLabel.cs" Link="AppBuildLabel.cs"/>
     <Compile Include="..\..\src\RedrainCast.App\RecoveryPcmSource.cs" Link="RecoveryPcmSource.cs"/>
     <Compile Include="..\..\src\RedrainCast.App\RecoveryVideoProgress.cs" Link="RecoveryVideoProgress.cs"/>
     <Compile Include="..\..\src\RedrainCast.App\HighFpsProbeControl.cs" Link="HighFpsProbeControl.cs"/>

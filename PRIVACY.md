@@ -35,6 +35,62 @@ paths, but not screen images or audio recordings. Logs remain local unless you
 choose to share them; review and redact identifying information before sharing.
 Explicit developer self-tests write reports only to a caller-specified path.
 
+Normal outgoing casts also save a sender-local session metadata report
+under `RedrainCast\telemetry-reports` when sender queue/proof/source-window
+pressure is observed or startup, capture, receiver failure, watchdog expiry
+or cleanup fails. Pressure alone is not labeled a failed cast. Casts without
+observed pressure or retained failure save no automatic report.
+One report per cast may have initial, post-trigger-window-closed and final
+revisions; early teardown omits the window-closed revision. A bounded serial
+storage worker replaces an older pending revision with the newer one. Report
+finality describes the revision, not complete receiver evidence or cast success.
+When a compatible receiver negotiates `sessionTelemetry`, reports can also
+contain its bounded session metadata; otherwise receiver evidence is marked
+unsupported. Missing or incomplete receiver evidence is not treated as complete.
+Reports contain controlled numeric metadata: requested codec/FPS/bitrate,
+source progress, encoded queue counts/bytes/span, write operations, recovery readiness/epochs, session start,
+first pressure/failure, retained outcome and cleanup status. Receiver metadata
+may include its reported build identity and receiver-side timing and recovery
+observations. First-fault primitive checkpoints retain their original local
+observation times; they are cached observations, not an atomic snapshot or
+proof of a native hang.
+The first failure, later cleanup failure and settled cast outcome remain
+separate evidence. Write observations identify the operation and generation;
+a stale completion cannot erase a newer in-flight operation. Failure origins
+are controlled numeric labels, not arbitrary exception text.
+Local publications use bounded 60-second rolling history, frozen first-trigger
+context and 10-second post-trigger retention. Dropped/coalesced observations
+and final omissions are counted. Missing observations are not inferred.
+A recovery failure whose retirement cannot be verified marks sender cleanup
+unknown; report finality does not imply complete endpoint evidence.
+The app does not intentionally include media, device names, addresses,
+credentials or arbitrary error text in reports. Receiver-supplied values are
+untrusted and cannot be guaranteed to follow that policy.
+The existing store limits each report to 2 MiB, keeps at most eight reports
+for seven days, and enforces expiry when saving or accessing reports. Nothing
+is uploaded. Settings → Advanced: session reports provides a summary,
+user-selected Save export and Clear all reports. Clearing affects the private
+report store, not copies previously exported by the user or diagnostic logs.
+
+When receiving a cast, Windows sends bounded receiver session telemetry to a
+sender that negotiates it, including build identity and timing and recovery
+observations. The sender controls its own retention of that metadata.
+
+Remote live telemetry is off by default. If enabled in sharing settings, the
+app remembers that consent and opens an unauthenticated, unencrypted listener
+on one eligible private network address. Any reachable peer can read current
+sender and negotiated receiver telemetry while a cast is active. Enable it only
+on trusted networks and do not forward the port. Disabling it or closing the
+app closes the listener; network changes also close it until retried.
+
+Existing telemetry consent does not grant access to structured diagnostic
+records. The settings dialog offers a separate explicit confirmation of the
+broader disclosure; saving it retains that permission alongside telemetry
+consent. Structured records are not currently available from the listener.
+Disabling remote live access revokes both permissions and closes the listener.
+If saving the disabled setting fails, the listener is stopped for the current
+run, but the previous saved setting may still apply after restart.
+
 Explicitly enabled developer video traces (`REDRAIN_VIDEO_TRACE=1`) save bounded
 local timestamp/counter/session metadata under `RedrainCast\Logs`.
 They do not contain encoded or decoded media payloads and are disabled by

@@ -88,8 +88,10 @@ public sealed class ReceiverOptionsTests
         var settings = new CaptureSettings(ShowPlaybackStatistics: true);
         Assert.True(CaptureSettings.ReadSaved(JsonSerializer.Serialize(settings)).ShowPlaybackStatistics);
         Assert.False(CaptureSettings.ReadSaved("{}").ShowPlaybackStatistics);
-        Assert.False(JsonSerializer.SerializeToElement(settings.Request("fake")).TryGetProperty("receiverOptions", out _));
-        Assert.True(JsonSerializer.SerializeToElement(settings.Request("fake", new(true)))
+        var options = JsonSerializer.SerializeToElement(settings.Request("fake")).GetProperty("receiverOptions");
+        Assert.False(options.TryGetProperty("playbackStats", out _));
+        Assert.Equal(250, options.GetProperty("videoQueueLimitMs").GetInt32());
+        Assert.True(JsonSerializer.SerializeToElement(settings.Request("fake", new(true, VideoQueueLimitMs: 250)))
             .GetProperty("receiverOptions").GetProperty("playbackStats").GetBoolean());
         Assert.True(CaptureSettings.ParseInput("1920", "8", 60, "auto",
             System.Globalization.CultureInfo.InvariantCulture, showPlaybackStatistics: true).Settings!.ShowPlaybackStatistics);
@@ -101,23 +103,22 @@ public sealed class ReceiverOptionsTests
         Assert.False(((IPlaybackFactory)new UnavailablePlaybackFactory()).ReceiverOptions.PlaybackStats);
     }
 
-    // This wire shape follows current Android ReceiverLink.kt: only rotation/recovery are known capabilities.
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public async Task CurrentAndroidAndLegacySenderWireNeverEnablesAnUnnegotiatedOption(bool android, bool smuggledOption)
+    public async Task SenderWithoutQueueLimitCapabilityIsRejected(bool android, bool smuggledOption)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var factory = new Factory(true);
+        var factory = new Factory(true, recovery: true);
         await using var server = new ReceiverServer("new receiver", factory, _ => { }, 0, IPAddress.Loopback);
         server.Start(false);
         using var client = new TcpClient();
         await client.ConnectAsync(IPAddress.Loopback, server.Port, limit.Token);
         var hello = android
-            ? """{"role":"sender","versions":[3],"name":"RedrainCast","videoRotation":true,"streamRecovery":true,"streamRecoveryVersion":2}"""
-            : """{"role":"sender","versions":[3],"name":"legacy Windows"}""";
+            ? """{"role":"sender","versions":[4],"name":"RedrainCast","videoRotation":true,"streamRecovery":true,"streamRecoveryVersion":2,"videoClockVersion":1}"""
+            : """{"role":"sender","versions":[4],"name":"legacy Windows","streamRecovery":true,"streamRecoveryVersion":2,"videoClockVersion":1}""";
         await Wire.WriteAsync(client.GetStream(), Packet.Control(PacketType.Hello, 0, Json(hello)), limit.Token);
         var response = await Wire.ReadAsync(client.GetStream(), limit.Token);
         Assert.Equal(PacketType.Hello, response.Type);
@@ -126,10 +127,8 @@ public sealed class ReceiverOptionsTests
         request["unknownLegacyField"] = "ignored";
         if (smuggledOption) request["receiverOptions"] = JsonSerializer.SerializeToNode(new { version = 1, playbackStats = true });
         await Wire.WriteAsync(client.GetStream(), Packet.Control(PacketType.SessionRequest, 7, request), limit.Token);
-        Assert.Equal(PacketType.SessionAccept, (await Wire.ReadAsync(client.GetStream(), limit.Token)).Type);
-        Assert.False(factory.Requests.Single().EffectiveOptions.PlaybackStats);
-        await Wire.WriteAsync(client.GetStream(), Packet.Control(PacketType.Stop, 7, new { reason = "wire fixture complete" }), limit.Token);
-        Assert.Equal(PacketType.SessionEnd, (await Wire.ReadAsync(client.GetStream(), limit.Token)).Type);
+        Assert.Equal(PacketType.Reject, (await Wire.ReadAsync(client.GetStream(), limit.Token)).Type);
+        Assert.Empty(factory.Requests);
     }
 
     [Theory]
@@ -152,6 +151,13 @@ public sealed class ReceiverOptionsTests
         var statuses = new ConcurrentQueue<string>();
         var run = new SenderSession().RunAsync(new(IPAddress.Loopback, server.Port, "new", false),
             new(ShowPlaybackStatistics: requested), source, statuses.Enqueue, stop.Token);
+        if (!recovery)
+        {
+            await Assert.ThrowsAsync<NotSupportedException>(() => run);
+            Assert.Empty(factory.Requests);
+            Assert.DoesNotContain("Streaming", statuses);
+            return;
+        }
         while (!statuses.Contains("Streaming"))
         {
             if (run.IsCompleted) await run;
@@ -169,12 +175,12 @@ public sealed class ReceiverOptionsTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task CappedNewSenderOmitsStatisticsExtensionForLegacyAndroidOrWindowsReceiver(bool android)
+    public async Task SenderRejectsReceiverWithoutRequiredQueueLimitSupport(bool android)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(6));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        var source = new Source(false);
+        var source = new Source(true);
         var statuses = new ConcurrentQueue<string>();
         var run = new SenderSession().RunAsync(new(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, "old", false),
             new(MaxFps: 60, ShowPlaybackStatistics: true), source, statuses.Enqueue, default);
@@ -184,31 +190,13 @@ public sealed class ReceiverOptionsTests
         Assert.True(ReceiverOptionProtocol.Capabilities(hello.Object()).PlaybackStats);
         // Legacy Android receivers do not acknowledge the statistics or uncapped-FPS extensions.
         await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0,
-            Json(android ? """{"role":"receiver","versions":[3],"name":"Android"}""" :
-                """{"role":"receiver","versions":[3],"name":"old Windows"}""")), limit.Token);
-        var request = await Wire.ReadAsync(stream, limit.Token);
-        Assert.Equal(PacketType.SessionRequest, request.Type);
-        Assert.Equal(60, request.Object().GetProperty("video").GetProperty("maxFps").GetInt32());
-        Assert.False(request.Object().TryGetProperty("receiverOptions", out _));
+            Json(android
+                ? """{"role":"receiver","versions":[4],"name":"Android","streamRecovery":true,"streamRecoveryVersion":2,"videoClockVersion":1}"""
+                : """{"role":"receiver","versions":[4],"name":"old Windows","streamRecovery":true,"streamRecoveryVersion":2,"videoClockVersion":1}""")), limit.Token);
+        var error = await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(limit.Token));
+        Assert.Contains("queue-limit", error.Message);
         Assert.True(source.Prepared);
         Assert.False(source.Started);
-        Assert.Single(statuses, s => s.StartsWith("Receiver option unavailable:", StringComparison.Ordinal));
-        await Wire.WriteAsync(stream, Packet.Control(PacketType.SessionAccept, request.Session,
-            new { tracks = new[] { 1 }, mediaToken = new string('A', 64) }), limit.Token);
-        using var video = await listener.AcceptTcpClientAsync(limit.Token);
-        var mediaHello = await Wire.ReadAsync(video.GetStream(), limit.Token);
-        Assert.Equal("video", mediaHello.Object().GetProperty("channel").GetString());
-        await Wire.WriteAsync(video.GetStream(), Packet.Control(PacketType.Hello, request.Session, new { channel = "video" }), limit.Token);
-        using var audio = await listener.AcceptTcpClientAsync(limit.Token);
-        await Wire.ReadAsync(audio.GetStream(), limit.Token);
-        await Wire.WriteAsync(audio.GetStream(), Packet.Control(PacketType.Hello, request.Session, new { channel = "audio" }), limit.Token);
-        Assert.Equal(PacketType.StreamConfig, (await Wire.ReadAsync(video.GetStream(), limit.Token)).Type);
-        await Wire.WriteAsync(stream, new(PacketType.StreamReady, request.Session, 1, 1, -1, 0, """{"ok":true}"""u8.ToArray()), limit.Token);
-        Assert.Equal(PacketType.VideoFrame, (await Wire.ReadAsync(video.GetStream(), limit.Token)).Type);
-        await Wire.WriteAsync(stream, Packet.Control(PacketType.Stop, request.Session, new { reason = "fixture complete" }), limit.Token);
-        Assert.Equal(PacketType.SessionEnd, (await Wire.ReadAsync(stream, limit.Token)).Type);
-        await run.WaitAsync(limit.Token);
-        Assert.True(source.Started);
         Assert.True(source.Disposed);
     }
 
@@ -222,13 +210,13 @@ public sealed class ReceiverOptionsTests
     public async Task RawMalformedKnownOptionsRejectAsProtocolNotUnsupportedConfig(bool helloInvalid, string extension)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await using var server = new ReceiverServer("strict receiver", new Factory(true), _ => { }, 0, IPAddress.Loopback);
+        await using var server = new ReceiverServer("strict receiver", new Factory(true, recovery: true), _ => { }, 0, IPAddress.Loopback);
         server.Start(false);
         using var client = new TcpClient();
         await client.ConnectAsync(IPAddress.Loopback, server.Port, limit.Token);
         var hello = helloInvalid
-            ? Json($"{{\"role\":\"sender\",\"versions\":[3],\"name\":\"fixture\",\"receiverOptions\":{extension}}}")
-            : Json("""{"role":"sender","versions":[3],"name":"fixture","receiverOptions":{"version":1,"supported":["playbackStats","futureOption"]}}""");
+            ? Json($"{{\"role\":\"sender\",\"versions\":[4],\"name\":\"fixture\",\"streamRecovery\":true,\"streamRecoveryVersion\":2,\"videoClockVersion\":1,\"receiverOptions\":{extension}}}")
+            : Json("""{"role":"sender","versions":[4],"name":"fixture","streamRecovery":true,"streamRecoveryVersion":2,"videoClockVersion":1,"receiverOptions":{"version":1,"supported":["playbackStats","futureOption"]}}""");
         await RawJsonAsync(client.GetStream(), PacketType.Hello, 0, hello.GetRawText(), limit.Token);
         var reply = await Wire.ReadAsync(client.GetStream(), limit.Token);
         if (!helloInvalid)
@@ -246,25 +234,31 @@ public sealed class ReceiverOptionsTests
     [Theory]
     [InlineData(1, true)]
     [InlineData(2, false)]
-    public async Task FutureCapabilityWireNegotiatesIntersectionOrFallsBackWithoutCastFailure(int revision, bool expected)
+    public async Task FutureCapabilityWireRequiresCurrentQueueLimitRevision(int revision, bool expected)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var factory = new Factory(true);
+        var factory = new Factory(true, recovery: true);
         await using var server = new ReceiverServer("future receiver", factory, _ => { }, 0, IPAddress.Loopback);
         server.Start(false);
         using var client = new TcpClient();
         await client.ConnectAsync(IPAddress.Loopback, server.Port, limit.Token);
         await Wire.WriteAsync(client.GetStream(), Packet.Control(PacketType.Hello, 0, new
         {
-            role = "sender", versions = new[] { 3 }, name = "future sender",
-            receiverOptions = new { version = revision, supported = new[] { "playbackStats", "futureOption" } }
+            role = "sender", versions = new[] { 4 }, name = "future sender",
+            streamRecovery = true, streamRecoveryVersion = 2, audioRecoveryCommitRevision = 1, videoClockVersion = 1,
+            receiverOptions = new { version = revision, supported = new[] { "playbackStats", "videoQueueLimitMs", "futureOption" } }
         }), limit.Token);
         var hello = (await Wire.ReadAsync(client.GetStream(), limit.Token)).Object();
         Assert.Equal(expected, ReceiverOptionProtocol.Capabilities(hello).PlaybackStats);
         var request = JsonSerializer.SerializeToNode(new CaptureSettings().Request("fixture"))!;
-        request["receiverOptions"] = JsonSerializer.SerializeToNode(new { version = revision, playbackStats = true, futureOption = true });
+        request["receiverOptions"] = JsonSerializer.SerializeToNode(new { version = revision, playbackStats = true, videoQueueLimitMs = 250, futureOption = true });
         await Wire.WriteAsync(client.GetStream(), Packet.Control(PacketType.SessionRequest, 7, request), limit.Token);
-        Assert.Equal(PacketType.SessionAccept, (await Wire.ReadAsync(client.GetStream(), limit.Token)).Type);
+        Assert.Equal(expected ? PacketType.SessionAccept : PacketType.Reject, (await Wire.ReadAsync(client.GetStream(), limit.Token)).Type);
+        if (!expected)
+        {
+            Assert.Empty(factory.Requests);
+            return;
+        }
         Assert.Equal(expected, factory.Requests.Single().EffectiveOptions.PlaybackStats);
         await Wire.WriteAsync(client.GetStream(), Packet.Control(PacketType.Stop, 7, new { reason = "future fixture complete" }), limit.Token);
         Assert.Equal(PacketType.SessionEnd, (await Wire.ReadAsync(client.GetStream(), limit.Token)).Type);
@@ -286,6 +280,7 @@ public sealed class ReceiverOptionsTests
     {
         public string Description => "portable typed statistics fixture";
         public bool SupportsStreamRecovery => recovery;
+        public bool SupportsIndependentVideoClock => recovery;
         public ReceiverOptionCapabilities ReceiverOptions => new(supported);
         public ConcurrentQueue<CastRequest> Requests { get; } = new();
         public ValueTask<IPlayback> OpenAsync(CastRequest request, CancellationToken token)
@@ -299,6 +294,8 @@ public sealed class ReceiverOptionsTests
         public bool HasPresentedVideo { get; private set; }
         public long? DecodedRecoveryKeyPtsUs { get; private set; }
         public long? FirstRecoverySourceAudioPtsUs => null;
+        public long? PresentedRecoveryKeyPtsUs { get; private set; }
+        public long? PresentedRecoverySourceAudioPtsUs => null;
         public void SetRecoveryKey(long pts) { }
         public void SetAudioRecoveryCutoff(long pts) { }
         public ValueTask ConfigureAsync(Packet packet, CancellationToken token) => ValueTask.CompletedTask;
@@ -309,9 +306,11 @@ public sealed class ReceiverOptionsTests
         {
             HasPresentedVideo = true;
             DecodedRecoveryKeyPtsUs = packet.PtsUs;
+            if ((packet.Flags & 1) != 0) PresentedRecoveryKeyPtsUs = packet.PtsUs;
             return ValueTask.CompletedTask;
         }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public ValueTask RetireRecoveryTrackAsync(uint track) => ValueTask.CompletedTask;
     }
     private sealed class Source(bool recovery) : IRecoverableVideoSource
     {

@@ -11,6 +11,8 @@
   <Folder Name="/tests/">
     <Project Path="tests/RedrainCast.Tests/RedrainCast.Tests.csproj" />
     <Project Path="tests/RedrainCast.Receive.Tests/RedrainCast.Receive.Tests.csproj" />
+    <Project Path="tests/RedrainCast.Receive.Video.Tests/RedrainCast.Receive.Video.Tests.csproj" />
     <Project Path="tests/RedrainCast.Send.Tests/RedrainCast.Send.Tests.csproj" />
+    <Project Path="tests/RedrainCast.Tests/DiagnosticsLoopback/DiagnosticsLoopback.csproj" />
   </Folder>
 </Solution>

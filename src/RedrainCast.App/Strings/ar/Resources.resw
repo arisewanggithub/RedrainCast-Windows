@@ -5,10 +5,10 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <!-- Canonical catalog. Preserve indexed placeholders exactly; never translate brand names, codec identifiers, IP addresses, PTS, HWND or protocol identifiers. -->
-  <data name="HomeTagline" xml:space="preserve"><value>أرسل الشاشات واستقبلها.</value></data>
+  <data name="HomeTagline" xml:space="preserve"><value>أرسل الفيديو والصوت واستقبلهما.</value></data>
   <data name="AppDescription" xml:space="preserve"><value>أرسل الشاشات واستقبلها عبر الشبكات المحلية الموثوقة.</value><comment>Windows package/Start description. RedrainCast is the unchanged application display name.</comment></data>
   <data name="Settings" xml:space="preserve"><value>الإعدادات</value></data>
-  <data name="SendScreen" xml:space="preserve"><value>إرسال الشاشة</value></data>
+  <data name="SendScreen" xml:space="preserve"><value>إرسال بث</value></data>
   <data name="SendHint" xml:space="preserve"><value>اختر جهاز استقبال قريبًا لبدء المشاركة.</value></data>
   <data name="ChooseSourceHelp" xml:space="preserve"><value>اختر شاشة أو نافذة</value></data>
   <data name="ShareSource" xml:space="preserve"><value>مشاركة شاشة أو نافذة</value></data>
@@ -17,7 +17,7 @@
   <data name="AutoUpdating" xml:space="preserve"><value>يُحدَّث تلقائيًا</value></data>
   <data name="LookingForReceivers" xml:space="preserve"><value>جارٍ البحث عن أجهزة استقبال...</value></data>
   <data name="ManualConnect" xml:space="preserve"><value>الاتصال عبر عنوان IP : المنفذ</value><comment>IP is a network abbreviation. Preserve the address/port distinction.</comment></data>
-  <data name="ReceiveScreen" xml:space="preserve"><value>استقبال الشاشة</value></data>
+  <data name="ReceiveScreen" xml:space="preserve"><value>استقبال بث</value></data>
   <data name="Starting" xml:space="preserve"><value>جارٍ البدء</value><comment>Readiness banner.</comment></data>
   <data name="OpeningListener" xml:space="preserve"><value>جارٍ فتح منفذ الاستماع...</value></data>
   <data name="ConnectThisPC" xml:space="preserve"><value>الاتصال بهذا الكمبيوتر</value></data>
@@ -81,9 +81,9 @@
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>برنامج الترميز المحفوظ غير متاح في سياق الالتقاط الحالي. اختر برنامج ترميز مدعومًا بشكل صريح قبل الحفظ.</value></data>
   <data name="HelpBody" xml:space="preserve"><value>افتح RedrainCast على كلا الجهازين: أجهزة كمبيوتر تعمل بنظام Windows أو أجهزة Android متوافقة. أبقهما على الشبكة المحلية الموثوقة نفسها.
 
-على جهاز الإرسال، اختر جهاز استقبال قريبًا واضغط «إرسال»، أو أدخل عنوان IP الحالي للمُستقبِل : المنفذ. على Windows، اختر شاشة أو نافذة لمشاركتها.
+على جهاز الإرسال، اختر جهاز استقبال قريبًا واضغط «إرسال»، أو أدخل عنوان IP الحالي للمُستقبِل : المنفذ. للفيديو على Windows، اختر شاشة أو نافذة لمشاركتها.
 
-تُقبل عمليات البث الواردة تلقائيًا. على هذا الكمبيوتر، يبدأ التشغيل بملء الشاشة؛ يبدّل المفتاح Enter أو F وضع ملء الشاشة، ويخرج منه المفتاح Esc. أوقف البث من جهاز الإرسال.
+تُقبل عمليات البث الواردة تلقائيًا. على هذا الكمبيوتر، يبدأ تشغيل الفيديو بملء الشاشة؛ يبدّل المفتاح Enter أو F وضع ملء الشاشة، ويخرج منه المفتاح Esc. أوقف البث من جهاز الإرسال.
 
 يتوقف الاستقبال على هذا الكمبيوتر مؤقتًا أثناء الإرسال، ويُستأنف بعد الضغط على «إيقاف».
 
@@ -208,4 +208,37 @@
   <data name="Uncapped" xml:space="preserve"><value>بلا حد أقصى</value></data>
   <data name="UncappedDefault" xml:space="preserve"><value>بلا حد أقصى (افتراضي)</value></data>
   <data name="UncappedFpsUnavailable" xml:space="preserve"><value>لا يدعم هذا المستقبل الالتقاط بلا حد أقصى لمعدل الإطارات. حدّث المستقبل أو اختر حدًا موجبًا في إعدادات المشاركة.</value></data>
+  <data name="CastingMode" xml:space="preserve"><value>وضع البث</value></data>
+  <data name="VideoOnly" xml:space="preserve"><value>فيديو فقط</value></data>
+  <data name="AudioOnly" xml:space="preserve"><value>صوت فقط</value></data>
+  <data name="VideoAndAudio" xml:space="preserve"><value>فيديو وصوت</value></data>
+  <data name="AudioSourceOutput" xml:space="preserve"><value>مصدر الصوت: خرج صوت الكمبيوتر، وليس النافذة المحددة فقط.</value></data>
+  <data name="ReceivingAudio" xml:space="preserve"><value>جارٍ استقبال الصوت</value></data>
+  <data name="AudioOnlyPlaybackHint" xml:space="preserve"><value>جارٍ تشغيل الصوت.</value></data>
+  <data name="PreparingMedia" xml:space="preserve"><value>جارٍ تجهيز البث الوارد...</value></data>
+  <data name="VideoQueueLimit" xml:space="preserve"><value>حد قائمة انتظار الفيديو</value></data>
+  <data name="AudioQueueLimit" xml:space="preserve"><value>حد قائمة انتظار الصوت</value></data>
+  <data name="QueueLimitValue" xml:space="preserve"><value>{0} مللي ثانية</value><comment>{0} مدة بالمللي ثانية بتنسيق لغة الواجهة.</comment></data>
+  <data name="ChooseCastingMode" xml:space="preserve"><value>اختر فيديو فقط أو صوت فقط أو فيديو وصوت.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>اختر 250 أو 500 أو 750 أو 1000 مللي ثانية لكل مسار مفعّل.</value></data>
+  <data name="MediaModeHelp" xml:space="preserve"><value>في الإعدادات، اختر فيديو فقط أو صوت فقط أو فيديو وصوت. لا يتطلب الصوت فقط شاشة أو نافذة ويبقى في الشاشة الرئيسية أثناء التشغيل. تنطبق عناصر التحكم بملء الشاشة على الفيديو. ترسل مشاركة الصوت خرج صوت الكمبيوتر وتكتم التشغيل المحلي.</value></data>
+  <data name="TelemetryReports" xml:space="preserve"><value>متقدم: تقارير الجلسة</value></data>
+  <data name="TelemetryClear" xml:space="preserve"><value>مسح جميع التقارير</value></data>
+  <data name="TelemetryPrivacy" xml:space="preserve"><value>بيانات جلسة المرسل المحلية وبيانات الاستقبال عند دعمها. الضغط وحده لا يعني فشل البث. لا وسائط أو أسماء أو عناوين أو نص أخطاء. لا يتم رفع شيء. حتى 8 تقارير، 2 MiB لكل تقرير، لمدة 7 أيام. الحفظ يصدر التقرير المحدد.</value></data>
+  <data name="TelemetryEmpty" xml:space="preserve"><value>لم يتم تحديد تقرير.</value></data>
+  <data name="TelemetrySummary" xml:space="preserve"><value>السبب المحلي: {0}
+علامات نقص بيانات الاستقبال (0 = مكتملة): {1}
+محذوفات الاحتفاظ: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
+  <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>لا يوجد فشل محلي محفوظ</value></data>
+  <data name="RemoteLiveConsent" xml:space="preserve"><value>السماح بالقياس المباشر عن بُعد</value></data>
+  <data name="RemoteLiveWarning" xml:space="preserve"><value>الاتصال غير مشفر ولا يتطلب مصادقة. يمكن لأي شخص يصل إلى هذا الجهاز قراءة القياس المباشر. استخدم شبكة موثوقة فقط ولا تعِد توجيه المنفذ. قيم الطرف الآخر غير موثوقة.</value></data>
+  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>عنوان القياس المباشر: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
+  <data name="RemoteLiveInactive" xml:space="preserve"><value>غير متاح أو متوقف</value></data>
+  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>السماح بالقياس المباشر عن بُعد وسجلات التشخيص</value></data>
+  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>سجلات الجلسة والاسترداد والتوقيت المنظمة غير متاحة بعد. إذا أصبحت مدعومة لاحقًا، فسيسمح تفعيلها لأي طرف يمكنه الوصول بقراءتها دون مصادقة أو تشفير.</value></data>
+  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>السماح بسجلات التشخيص عند توفرها</value></data>
+  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>احفظ للاحتفاظ بهذا الإذن. سجلات التشخيص غير متاحة بعد.</value></data>
+  <data name="AudioCodec" xml:space="preserve"><value>ترميز الصوت</value></data>
+  <data name="AudioBitrate" xml:space="preserve"><value>معدل بت الصوت المشفّر (16-512 kbps)</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>اختر AAC أو Opus وأدخل معدل بت صوت من 16 إلى 512 kbps (حتى ثلاث خانات عشرية).</value></data>
 </root>

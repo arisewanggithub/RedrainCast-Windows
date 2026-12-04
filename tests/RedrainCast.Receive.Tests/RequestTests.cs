@@ -7,17 +7,18 @@ namespace RedrainCast.Receive.Tests;
 
 public sealed class RequestTests
 {
-    internal static object Settings(bool audio = true, string audioCodec = "raw", object? transport = null) =>
-        transport is null ? new
+    internal static object Settings(bool audio = true, string audioCodec = "raw", object? transport = null)
+    {
+        var settings = JsonSerializer.SerializeToNode(new
         {
             video = Video(), receiverOrientation = "auto",
             audio = new { enabled = audio, codec = audioCodec, encoder = "", bitrate = 192000, source = "output", codecOptions = "" }
-        } : (object)new
-        {
-            video = Video(), receiverOrientation = "auto",
-            audio = new { enabled = audio, codec = audioCodec, encoder = "", bitrate = 192000, source = "output", codecOptions = "" },
-            mediaTransport = transport
-        };
+        })!.AsObject();
+        settings["receiverOptions"] = RedrainCast.Protocol.ReceiverOptionProtocol.WireValue(new(false, 250, audio ? 250 : null));
+        if (audio) settings["videoClock"] = RedrainCast.Protocol.TrackNegotiation.IndependentVideoClock;
+        if (transport is not null) settings["mediaTransport"] = JsonSerializer.SerializeToNode(transport);
+        return settings;
+    }
 
     private static object Video() => new
     {
@@ -26,7 +27,10 @@ public sealed class RequestTests
     };
 
     internal static CastRequest Request(bool audio = true, string codec = "raw") =>
-        CastRequest.Parse(JsonObject.Parse(JsonSerializer.SerializeToUtf8Bytes(Settings(audio, codec))));
+        Parse(JsonObject.Parse(JsonSerializer.SerializeToUtf8Bytes(Settings(audio, codec))));
+
+    internal static CastRequest Parse(JsonElement root) =>
+        CastRequest.Parse(root, RedrainCast.Protocol.ReceiverOptionCapabilities.Implemented, independentVideoClock: true);
 
     [Theory]
     [InlineData("h264")]
@@ -35,7 +39,7 @@ public sealed class RequestTests
     public void RecognizesSenderVideoCodecs(string codec)
     {
         var bytes = JsonSerializer.Serialize(Settings()).Replace("\"h264\"", $"\"{codec}\"", StringComparison.Ordinal);
-        var request = CastRequest.Parse(JsonObject.Parse(Encoding.UTF8.GetBytes(bytes)));
+        var request = Parse(JsonObject.Parse(Encoding.UTF8.GetBytes(bytes)));
         Assert.Equal(codec, request.VideoCodec);
         Assert.Equal(new[] { 1u, 2u }, request.Tracks);
     }
@@ -66,14 +70,14 @@ public sealed class RequestTests
     {
         var text = JsonSerializer.Serialize(Settings()).Replace(oldText, newText, StringComparison.Ordinal);
         Assert.Throws<ProtocolException>(() =>
-            CastRequest.Parse(JsonObject.Parse(Encoding.UTF8.GetBytes(text))));
+            Parse(JsonObject.Parse(Encoding.UTF8.GetBytes(text))));
     }
 
     [Fact]
     public void OptionalOrientationAndUnknownIdentityFieldsRemainCompatible()
     {
         var text = JsonSerializer.Serialize(Settings(false)).Replace("\"receiverOrientation\":\"auto\",", "", StringComparison.Ordinal);
-        var request = CastRequest.Parse(JsonObject.Parse(Encoding.UTF8.GetBytes(text)));
+        var request = Parse(JsonObject.Parse(Encoding.UTF8.GetBytes(text)));
         Assert.Equal("auto", request.ReceiverOrientation);
         Assert.Null(request.AudioCodec);
         Assert.Single(request.Tracks);
@@ -87,7 +91,7 @@ public sealed class RequestTests
     {
         var settings = JsonSerializer.SerializeToNode(Settings(false))!;
         settings["receiverOrientation"] = orientation;
-        var request = CastRequest.Parse(JsonObject.Parse(JsonSerializer.SerializeToUtf8Bytes(settings)));
+        var request = Parse(JsonObject.Parse(JsonSerializer.SerializeToUtf8Bytes(settings)));
         Assert.Equal(expected, request.Presentation);
         Assert.Equal(60, request.VideoProcessingFramesPerSecond);
     }
@@ -127,7 +131,7 @@ public sealed class RequestTests
         using var transport = JsonDocument.Parse(value);
         root["mediaTransport"] = transport.RootElement;
         var error = Assert.Throws<ProtocolException>(() =>
-            CastRequest.Parse(JsonObject.Parse(JsonSerializer.SerializeToUtf8Bytes(root))));
+            Parse(JsonObject.Parse(JsonSerializer.SerializeToUtf8Bytes(root))));
         Assert.Equal("UNSUPPORTED_CONFIG", error.Code);
     }
 }

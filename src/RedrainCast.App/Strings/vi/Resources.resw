@@ -5,10 +5,10 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <!-- Canonical catalog. Preserve indexed placeholders exactly; never translate brand names, codec identifiers, IP addresses, PTS, HWND or protocol identifiers. -->
-  <data name="HomeTagline" xml:space="preserve"><value>Gửi và nhận màn hình.</value></data>
+  <data name="HomeTagline" xml:space="preserve"><value>Gửi và nhận video và âm thanh.</value></data>
   <data name="AppDescription" xml:space="preserve"><value>Gửi và nhận màn hình trên mạng cục bộ đáng tin cậy.</value><comment>Windows package/Start description. RedrainCast is the unchanged application display name.</comment></data>
   <data name="Settings" xml:space="preserve"><value>Cài đặt</value></data>
-  <data name="SendScreen" xml:space="preserve"><value>Gửi màn hình</value></data>
+  <data name="SendScreen" xml:space="preserve"><value>Gửi luồng truyền</value></data>
   <data name="SendHint" xml:space="preserve"><value>Chọn một thiết bị nhận ở gần để bắt đầu chia sẻ.</value></data>
   <data name="ChooseSourceHelp" xml:space="preserve"><value>Chọn màn hình hoặc cửa sổ</value></data>
   <data name="ShareSource" xml:space="preserve"><value>Chia sẻ màn hình hoặc cửa sổ</value></data>
@@ -17,7 +17,7 @@
   <data name="AutoUpdating" xml:space="preserve"><value>Tự động cập nhật</value></data>
   <data name="LookingForReceivers" xml:space="preserve"><value>Đang tìm thiết bị nhận...</value></data>
   <data name="ManualConnect" xml:space="preserve"><value>Kết nối bằng IP : Cổng</value><comment>IP is a network abbreviation. Preserve the address/port distinction.</comment></data>
-  <data name="ReceiveScreen" xml:space="preserve"><value>Nhận màn hình</value></data>
+  <data name="ReceiveScreen" xml:space="preserve"><value>Nhận luồng truyền</value></data>
   <data name="Starting" xml:space="preserve"><value>ĐANG KHỞI ĐỘNG</value><comment>Readiness banner.</comment></data>
   <data name="OpeningListener" xml:space="preserve"><value>Đang mở trình lắng nghe kết nối...</value></data>
   <data name="ConnectThisPC" xml:space="preserve"><value>Kết nối với PC này</value></data>
@@ -81,9 +81,9 @@
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>Bộ mã hóa đã lưu không khả dụng trong ngữ cảnh thu hình này. Hãy chọn lại một bộ mã hóa được hỗ trợ trước khi lưu.</value></data>
   <data name="HelpBody" xml:space="preserve"><value>Mở RedrainCast trên cả hai thiết bị: PC Windows hoặc thiết bị Android tương thích. Đảm bảo cả hai cùng kết nối với một mạng cục bộ đáng tin cậy.
 
-Trên thiết bị gửi, chọn một thiết bị nhận ở gần rồi nhấn Gửi, hoặc nhập IP : Cổng hiện tại của thiết bị nhận. Trên Windows, chọn màn hình hoặc cửa sổ để chia sẻ.
+Trên thiết bị gửi, chọn một thiết bị nhận ở gần rồi nhấn Gửi, hoặc nhập IP : Cổng hiện tại của thiết bị nhận. Với video trên Windows, chọn màn hình hoặc cửa sổ để chia sẻ.
 
-Luồng truyền màn hình đến được chấp nhận tự động. Trên PC này, nội dung phát sẽ mở toàn màn hình; nhấn Enter hoặc F để bật/tắt chế độ toàn màn hình và Esc để thoát chế độ này. Dừng truyền màn hình từ thiết bị gửi.
+Luồng truyền đến được chấp nhận tự động. Trên PC này, video sẽ mở toàn màn hình; nhấn Enter hoặc F để bật/tắt chế độ toàn màn hình và Esc để thoát chế độ này. Dừng truyền từ thiết bị gửi.
 
 PC này tạm dừng nhận trong khi gửi và tiếp tục nhận sau khi nhấn Dừng.
 
@@ -208,4 +208,37 @@ Bản xem trước trực tiếp chỉ chạy tại máy và chỉ khi trình ch
   <data name="Uncapped" xml:space="preserve"><value>Không giới hạn</value></data>
   <data name="UncappedDefault" xml:space="preserve"><value>Không giới hạn (mặc định)</value></data>
   <data name="UncappedFpsUnavailable" xml:space="preserve"><value>Bộ nhận này không hỗ trợ FPS chụp không giới hạn. Hãy cập nhật bộ nhận hoặc chọn giới hạn FPS dương trong cài đặt chia sẻ.</value></data>
+  <data name="CastingMode" xml:space="preserve"><value>Chế độ truyền</value></data>
+  <data name="VideoOnly" xml:space="preserve"><value>Chỉ video</value></data>
+  <data name="AudioOnly" xml:space="preserve"><value>Chỉ âm thanh</value></data>
+  <data name="VideoAndAudio" xml:space="preserve"><value>Video và âm thanh</value></data>
+  <data name="AudioSourceOutput" xml:space="preserve"><value>Nguồn âm thanh: đầu ra âm thanh PC, không chỉ cửa sổ đã chọn.</value></data>
+  <data name="ReceivingAudio" xml:space="preserve"><value>Đang nhận âm thanh</value></data>
+  <data name="AudioOnlyPlaybackHint" xml:space="preserve"><value>Đang phát âm thanh.</value></data>
+  <data name="PreparingMedia" xml:space="preserve"><value>Đang chuẩn bị luồng truyền đến...</value></data>
+  <data name="VideoQueueLimit" xml:space="preserve"><value>Giới hạn hàng đợi video</value></data>
+  <data name="AudioQueueLimit" xml:space="preserve"><value>Giới hạn hàng đợi âm thanh</value></data>
+  <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} thời lượng mili giây theo định dạng ngôn ngữ giao diện.</comment></data>
+  <data name="ChooseCastingMode" xml:space="preserve"><value>Chọn chỉ video, chỉ âm thanh hoặc video và âm thanh.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Chọn 250, 500, 750 hoặc 1000 ms cho mỗi kênh được bật.</value></data>
+  <data name="MediaModeHelp" xml:space="preserve"><value>Trong Cài đặt, chọn chỉ video, chỉ âm thanh hoặc video và âm thanh. Chỉ âm thanh không cần màn hình hoặc cửa sổ và giữ trang chủ khi phát. Điều khiển toàn màn hình áp dụng cho video. Chia sẻ âm thanh gửi đầu ra âm thanh PC và tắt tiếng phát cục bộ.</value></data>
+  <data name="TelemetryReports" xml:space="preserve"><value>Nâng cao: báo cáo phiên</value></data>
+  <data name="TelemetryClear" xml:space="preserve"><value>Xóa tất cả báo cáo</value></data>
+  <data name="TelemetryPrivacy" xml:space="preserve"><value>Siêu dữ liệu phiên cục bộ của bên gửi và đo lường bên nhận khi được hỗ trợ. Chỉ có áp lực không có nghĩa là truyền thất bại. Không có nội dung, tên, địa chỉ hoặc văn bản lỗi. Không tải lên. Tối đa 8 báo cáo, mỗi báo cáo 2 MiB, trong 7 ngày. Lưu xuất báo cáo đã chọn.</value></data>
+  <data name="TelemetryEmpty" xml:space="preserve"><value>Chưa chọn báo cáo.</value></data>
+  <data name="TelemetrySummary" xml:space="preserve"><value>Nguyên nhân cục bộ: {0}
+Cờ không đầy đủ của bên nhận (0 = đầy đủ): {1}
+Số mục bỏ qua khi lưu: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
+  <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Không có lỗi cục bộ được lưu</value></data>
+  <data name="RemoteLiveConsent" xml:space="preserve"><value>Cho phép đo lường trực tiếp từ xa</value></data>
+  <data name="RemoteLiveWarning" xml:space="preserve"><value>Không mã hóa hoặc xác thực. Bất kỳ ai có thể truy cập PC này đều có thể đọc dữ liệu đo lường trực tiếp. Chỉ dùng mạng tin cậy và không chuyển tiếp cổng. Giá trị từ thiết bị khác không đáng tin cậy.</value></data>
+  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Địa chỉ đo lường trực tiếp: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
+  <data name="RemoteLiveInactive" xml:space="preserve"><value>Không khả dụng hoặc đã tắt</value></data>
+  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Cho phép đo từ xa trực tiếp và bản ghi chẩn đoán</value></data>
+  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Bản ghi có cấu trúc về phiên, khôi phục và thời gian chưa khả dụng. Nếu được hỗ trợ sau này, việc cho phép sẽ để mọi thiết bị có thể kết nối đọc chúng mà không cần xác thực hoặc mã hóa.</value></data>
+  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Cho phép bản ghi chẩn đoán khi khả dụng</value></data>
+  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Lưu để giữ quyền này. Bản ghi chẩn đoán chưa khả dụng.</value></data>
+  <data name="AudioCodec" xml:space="preserve"><value>Bộ mã hóa âm thanh</value></data>
+  <data name="AudioBitrate" xml:space="preserve"><value>Tốc độ bit âm thanh mã hóa (16-512 kbps)</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Chọn AAC hoặc Opus và nhập tốc độ bit âm thanh từ 16 đến 512 kbps (tối đa ba chữ số thập phân).</value></data>
 </root>

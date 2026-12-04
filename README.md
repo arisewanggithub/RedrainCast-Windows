@@ -17,8 +17,10 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
   Other occupied receivers still show Busy; there is no separate session bar.
 - Choose a display or window using the Windows system capture picker. Windows owns
   the selection UI and its confirmation button; choosing a source does **not**
-  send a cast. Sharing still starts only with **Send**, and Cancel keeps the
-  previous source. The returned native item is retained and public SDK handle
+  send a cast. If **Send** or **Connect by IP** is used without an available
+  source, the picker opens before sending; cancelling it does not start a cast.
+  When choosing a source separately, Cancel keeps the previous source. The
+  returned native item is retained and public SDK handle
   getters provide its exact HWND/HMONITOR, never a title/size match. Existing
   source-monitor color/HDR checks and the isolated capture worker remain in use.
   Original-item closure cancels preparation/sending; source availability and
@@ -57,10 +59,18 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
 - Incoming/outgoing setup races have one atomic winner; additional sessions
   cannot evict an active cast. This app excludes its own listener from discovery.
 - Settings retain maximum dimensions, FPS, bitrate, codec, orientation and audio.
+  Video and Audio controls are grouped by track. Disabling a track hides its
+  controls without clearing its saved preferences. Audio offers PCM, AAC or Opus,
+  with Opus selected by default. AAC and Opus default to 192 kbps; accepted
+  encoded audio bitrates are 16-512 kbps. PCM hides the encoded bitrate control.
+  Windows encodes AAC/Opus at 48 kHz stereo. An unavailable or incompatible
+  selected encoder fails explicitly; there is no silent codec fallback.
   Maximum capture FPS uses a dropdown with **Uncapped (default)**, 15, 24, 25,
   30, 48, 50, 60, 90 and 120.
   Existing saved custom caps remain selectable. This is the sender's capture limit,
   not a guaranteed capture, decode or display rate.
+  Video bitrate offers 1 through 30 Mbps in a dropdown; previously saved custom
+  values remain selectable.
   Capture targets and active sessions are not persisted.
 - Narrow windows stack the two panels; light, dark and high-contrast themes
   follow Windows. Starting a cast brings its inline session controls into view.
@@ -68,6 +78,8 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
   Compatible receivers display a compact, noninteractive video overlay. Unsupported
   receivers keep casting normally; the sender's active row explains why no overlay
   is available. The saved checkbox is not cleared by an unsupported destination.
+  Audio-only casts do not show playback statistics; the saved video preference is
+  retained. A Windows receiver provides a Stop button on its audio-only status card.
   The receiver uses a native, translucent, click-through statistics panel, separate
   from the home-page scroll area: four rate KPIs, right-aligned video/audio values,
   a five-column connections table, and a session footer. Text is 16 DIP normally
@@ -80,6 +92,97 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
   playback-epoch/generation totals, not recent percentages. Compact mode combines the clock
   caveats into one line without removing the source-PTS, sign, 1-Hz peak or latency
   qualifications.
+- Session reports contain bounded local sender lifecycle, failure and pressure
+  metadata, plus receiver telemetry when negotiated with a compatible receiver.
+  The Windows receiver offers the same telemetry capability when requested;
+  Android interoperability for this integration is not yet verified.
+  An opt-in LAN listener exposes a limited current-cast telemetry view; it is
+  unauthenticated. Android's integrated collector negotiates telemetry separately
+  from paired capture; end-to-end collection with Windows remains unverified.
+  Existing telemetry consent does not grant structured diagnostic records; a
+  separate confirmation can save that permission, but records are not yet available.
+  The paired live diagnostics proxy remains incomplete and unadvertised; the
+  legacy paired control/listener prototype is loopback-only. The optional sender authority
+  admits ordinary casts only and defaults to null in the host; the old nonce
+  factory is ignored. Live `Offered` remains unavailable: timer-bound safety is
+  unproved, and live watchdog, arbitration and device interoperability remain
+  unresolved. The 18 authority and 8 evidence isolated direct-smoke tests do not
+  establish host integration, readiness or interoperability.
+  See [live telemetry](docs/live-telemetry.md) and [privacy](PRIVACY.md) for
+  limitations, consent, retention and export details.
+
+### SCPY protocol status
+
+The development protocol is SCPY v4 only. Discovery advertises version 4,
+HELLO offers exactly `[4]`, and control and media packets use v4 framing.
+Older v3 builds are rejected; there is no version negotiation or fallback.
+Dual-track sessions require negotiated stream-recovery v2 and independent
+video-clock v1. Enabled tracks require negotiated receiver queue limits.
+Single-track sessions do not select the dual-track video-clock mode.
+Protocol selection is not a testing switch: ordinary casts also use v4.
+Deliberate lane replacement and fault-injection tests remain explicit test
+operations, not automatic test activation in the app.
+
+### SCPY v4 track lifecycle
+
+V4 retains the 40-byte header and existing message types. It separates source
+configuration generation from a positive signed-int32 lane
+incarnation allocated per session and enabled track. Replacement lanes require
+strictly newer incarnations without wrapping. Media HELLO carries
+`role`, `channel`, `token` and `incarnation`; its ACK echoes `channel` and
+`incarnation`. Every STREAM_CONFIG and STREAM_READY carries `incarnation`;
+READY must match session, track, source generation and lane incarnation.
+Recovery STATUS proofs carry the same lane identity. A source generation replay
+cannot change its configuration.
+
+Recoverable media transport and native playback faults retire the affected lane,
+not the healthy sibling or control connection. Native ownership must actually
+settle before replacement construction. Blocked cleanup retains that track's
+native slot until genuine success; a cleanup exception (including canceled cleanup) or actual join timeout
+quarantines it permanently. Invalid protocol/control identity remains fatal.
+Video completion requires protected-key decode and native presentation. The
+current audio presentation clock includes estimates that are not yet qualified
+as a conservative native-presented-source proof. Existing initial and unprofiled
+RAW audio COMPLETE and deadline clearing represent legacy lifecycle progress,
+not qualified source presentation or acoustic proof; their wire behavior is unchanged.
+READY-only synthetic receivers do not establish presentation proof.
+
+Both V4 control HELLOs require `audioRecoveryCommitRevision:1`. The first
+compressed audio configuration preserves initial codec preSkip. Every compressed
+retry or replacement instead declares `audioRecovery:"deferred-v1"`, suppresses
+initial preSkip, and omits the cutoff. Its READY contains a fresh 128-bit nonce.
+The protocol defines an ordered `AUDIO_RECOVERY_COMMIT` binding the incarnation,
+nonce and canonical nonnegative `recoveryPtsUs`. Compressed recovery currently
+fails the audio track with `AUDIO_FAILED`: encoder-to-source and decoder-to-source
+mapping have not been established. Initial playback remains available; this
+limitation is not a guarantee of reliable compressed recovery or physical playback.
+RAW
+source packets starting before the sender's release floor are discarded whole,
+not partially forwarded.
+
+Each enabled track requires negotiated
+`receiverOptions` v1 queue limits (250, 500, 750 or 1000 ms). The receiver echoes
+the exact selections in `SESSION_ACCEPT` before media attachment. Disabled-track
+selections, missing support and malformed values fail explicitly.
+Limits bound waiting encoded packet-start PTS spans independently, including
+reordered timestamps; packets already in codec work do not count toward that
+span. Separate byte/packet safety budgets still include retained input.
+
+Audio-only requires `audioOnlyVersion:1` acknowledgement and accepts track 2
+without video capture or configuration. Only enabled media lanes attach.
+The current dual-track implementation requires recovery v2 plus negotiated
+`videoClockVersion:1`, selecting `videoClock:{"version":1,"mode":"independent"}`.
+Each track starts after its own READY and recovers under its own generation and
+deadline; another track's pending startup or recovery is not a media barrier.
+The video timeline anchors at the first decoder input, before decode latency,
+and does not depend on audio. Single-track requests omit the video-clock selection.
+
+Portable tests establish bounded managed protocol, queue and synthetic output
+behavior. They are not proof of end-to-end Android interoperability, physical
+presentation, native hardware recovery or diagnostics integration. Android has
+implemented V4 sender and receiver behavior; its latest coordinated source and
+local test results must not be confused with a published or deployed build.
+Direct bilateral/device validation is excluded from this migration.
 
 ### Sender audio scheduling
 
@@ -89,6 +192,18 @@ Capture resources, MMCSS registration and COM initialization are released on
 that same thread before shutdown completes. Scheduling setup or cleanup failures
 are surfaced as audio failures. PCM format, timestamps and transport are unchanged;
 audio scheduling is independent of video scheduling.
+Virtual process-loopback capture is not tied to one physical endpoint and can
+return a constant device position. That value is diagnostic only, never
+fabricated into a device clock. Capture preserves the supplied QPC timestamp and
+validates native discontinuity/timestamp-error flags; backwards timestamps fail
+the audio lane. For encoded process-loopback audio, timestamps are anchored to
+the first captured packet and advance by captured sample count, as on Android.
+They do not track later capture-clock skew and cannot prove that Windows did not
+omit samples without flagging them. Other encoded sources retain bounded phase
+slew and the 5 ms residual audio/video clock-tracking bound. Sources providing
+actual frame positions retain exact missing/overlapping-frame checks; sources
+without positions or validated capture flags retain the 1 ms adjacent timestamp
+guard. Failures include measured clock/position values.
 
 ### Sender video scheduling
 
@@ -203,17 +318,49 @@ I/O-completion/kernel/driver internals are outside this guarantee. MMCSS is a
 scheduling preference, not a zero-delay or latency guarantee. Sender scheduling
 is unchanged by this receiver-only change.
 
-Video decode publishes a latest-frame mailbox without waiting for presentation.
-The render owner consumes swap-chain readiness once and immediately attempts
-the latest pending frame, prioritizing cancellation/publication and retaining
-rejected-present tokens. Redraw, occlusion, recovery and disposal preserve their
-ownership rules. D3D11 immediate-context operations are serialized separately
-from presentation waits. Audio PCM conversion and WASAPI work no longer hold
-the PCM state lock; see [receiver audio locking](docs/receiver-audio-locking.md).
+Video decode uses one paced pending-picture mailbox. Catch-up replaces a held
+picture only with another already-due picture; an overdue picture receives no
+additional grace delay. During DXGI occlusion, pending pictures coalesce without
+blocking decode or retiring the renderer's protected recovery picture. Visible
+presentation and generation reset restore normal pacing. Video deadlines use
+their own source-PTS timeline. Audio recovery trims against its explicit cutoff
+and observed played-audio source floor, never advancing video or a detached
+clock. Recovered audio does not wait for video time before its first write.
+Redraw, recovery and disposal
+preserve their ownership rules. D3D11 immediate-context operations are serialized
+separately from presentation waits. Audio PCM conversion and WASAPI work no longer
+hold the PCM FIFO lock. Health and diagnostic callbacks lease their output and
+regulator while running outside producer/control gates. Diagnostic formatting
+uses copied state outside playback/device gates, and endpoint enumeration runs
+outside the device gate. Short device clock/refill transactions and retirement
+joins remain necessary; see
+[receiver audio locking](docs/receiver-audio-locking.md).
+
+Receiver queue statistics use incremental ownership/byte accounting and an
+ordered PTS index rather than per-mutation queue snapshots/scans. Admission timers
+and space notifications are created only when congestion actually requires
+waiting. Production independent-budget queues use separate track guards and
+space notifications; legacy aggregate-budget queues retain shared accounting.
+Session/control liveness, per-track recovery deadlines and native health
+observations run independently. Each track has at most one outstanding native
+health observation; retirement joins it even if cancellation cannot stop the
+native call. Retired-epoch health failures do not terminate a replacement, and
+fatal control delivery never waits for playback diagnostic getters. Audio
+statistics are published by the refill worker for lock-free UI reads.
+Watchdog activity is operation-local, receive counters are track-local,
+and their diagnostic text is formatted from snapshots rather than on every
+payload read.
 
 ### Optional bounded receiver diagnostics
 
-Diagnostics remain disabled unless `REDRAIN_VIDEO_TRACE=1`. Optional process-only
+Optional frame tracing remains disabled unless `REDRAIN_VIDEO_TRACE=1`. This does
+not disable normal lifecycle/watchdog diagnostics or negotiated telemetry: those
+paths still capture bounded counters and immutable metadata on producing threads;
+they are not literally free. Production playback UI notifications do not wait
+for UI execution or log I/O: at most 32 are pending, with omissions counted in
+`uiDiagnosticOmitted` and summarized when the UI resumes. Ordered trace output
+retains its separate awaited sink, so a trace dump cannot flood that notification
+queue. Optional process-only
 `REDRAIN_VIDEO_TRACE_SECONDS` selects 1-600 seconds (default 30).
 `REDRAIN_VIDEO_TRACE_STAGES=1` enables stage metadata;
 `REDRAIN_VIDEO_TRACE_READINESS=1` and `REDRAIN_VIDEO_TRACE_READS=1` additionally
@@ -232,10 +379,10 @@ and application-based Windows Firewall rules. TCP listener ports are OS-assigned
 UDP 27183 remains the sender's known discovery listening port. Do not expose
 either to the internet. Network access does not grant remote mouse/keyboard control.
 
-An optional protocol-v3 `instanceId` UUID identifies a receiver across port
+An optional protocol-v4 `instanceId` UUID identifies a receiver across port
 changes. New peers replace old advertisements from that instance on the same IP,
 and each app filters its own identity without hiding other local app instances.
-Legacy advertisements without an ID remain supported and expire normally.
+V4 advertisements without an ID remain supported and expire normally.
 This identifier is not authentication.
 
 The receive engine accepts uncapped (0) or 1–240 FPS requests for hardware H.264, HEVC and AV1, with
@@ -245,6 +392,24 @@ There is no software video or codec fallback. Hardware support is device/driver
 dependent. Enabled outgoing audio suppresses local playback and restores owned
 mute changes on normal Stop/close/handled failures. A crash or force kill cannot
 guarantee mute restoration.
+
+Outgoing audio and video use separate queue/recovery gates. Native audio setup
+and failed-audio cleanup run outside those gates; cleanup joins setup/capture
+before restoring owned mute changes, without stopping healthy video. Brief shared
+lifecycle/CONFIG accounting and complete-frame control-stream serialization
+remain; the application is not globally lock-free. Queue diagnostic accounting
+is incremental; status descriptions are detached under their lane gate, then
+formatted and delivered after release. Actual observation/worker retirement
+fences are retained.
+Receiver media admission waits for queue space for at most 500 ms, including
+V4 recovery lanes. A transient arrival burst does not enlarge the configured
+queue budget or trigger recovery by itself. Each retry rechecks the lane's
+generation/epoch before insertion; retirement and cancellation discard the
+pending admission. Only a final capacity rejection records queue-pressure
+telemetry and requests affected-track recovery.
+Video keyframe IPC no longer occupies the common heartbeat, and failed video
+capture has its own cancellation/retirement path. Actual source/keyframe work
+must finish before its resources are released.
 
 Receiver admission is not a throughput certification: actual codec, negotiated SDR
 or HDR10 profile, raster and hardware decoding/processing must configure successfully,
@@ -284,35 +449,34 @@ configuration and repeated synthetic pictures do not certify sustained capture
 or arbitrary codec/resolution throughput, nor require a 60 Hz display to present
 90/120 distinct pictures per second.
 
-### Additive receiver options (protocol v3)
+### Additive receiver options (SCPY v4)
 
-This session-only extension does not change framing, message types, three TCP
-channels, media tokens, media flags, generation rules, media quality, permissions
+This session-only extension does not change framing, message types, enabled TCP
+lanes, media tokens, media flags, generation rules, media quality, permissions
 or remote input. It cannot change OS preferences or execute commands.
 
-An implementing sender offers this optional HELLO member:
-`"receiverOptions":{"version":1,"supported":["playbackStats"]}`.
-The receiver acknowledges only the intersection of that offer and its playback
-factory's implemented options, with the same shape. An empty intersection omits
-the member entirely. Foundation/unavailable factories advertise nothing; the
-Windows video host implements `playbackStats`.
+The sender offers `receiverOptions` v1 with `playbackStats`,
+`videoQueueLimitMs` and `audioQueueLimitMs`. The receiver acknowledges the
+intersection of that offer and its implemented options. Queue-limit support is
+required for every enabled track; `playbackStats` remains optional. The Windows
+receiver supports both queue limits, while playback-statistics support depends on
+the playback factory.
 
-Only a checked setting **and** a mutual acknowledgement produce the optional
-SESSION_REQUEST member:
-`"receiverOptions":{"version":1,"playbackStats":true}`.
-Otherwise the request omits the extension entirely, including when a legacy
-receiver did not acknowledge it. The receiver defaults to off for each new
-session and applies only negotiated options. Recovery rebuilds retain the same
-immutable request; Stop, failure and detach clear the overlay and rate baseline.
-The sender's persisted setting is `ShowPlaybackStatistics` (strict JSON Boolean,
-default `false`); it is not automatically serialized into a session request.
+The SESSION_REQUEST includes a queue-limit selection for each enabled track and
+omits selections for disabled tracks. A checked setting and mutual acknowledgement
+also include `playbackStats:true`; otherwise statistics remain off. The receiver
+must echo the exact selection in SESSION_ACCEPT. Missing queue support, selections
+or an exact echo fail the session instead of falling back to a legacy cast.
+Recovery rebuilds retain the same immutable request; Stop, failure and detach
+clear the overlay and rate baseline. The sender's persisted setting is
+`ShowPlaybackStatistics` (strict JSON Boolean, default `false`).
 
 Revision 1 is additive: future stable names and typed request members can be
 added without changing it. Unknown supported names and unknown optional request
 members are ignored, never activated or treated as authority to change other
 configuration. An unknown positive revision is well-formed but negotiates no
-options; its request options are ignored after validating known fields. A breaking
-schema must use a new revision and fall back when no common revision exists.
+options; queue selections without negotiated support are rejected. Without a
+common revision providing the required queue limits, casting fails closed.
 Known malformed fields remain `PROTOCOL` errors, even without negotiation or
 under a future revision. `version` must be a positive exact signed-int32 JSON
 integer (`1.0`, strings, overflow and zero are invalid); `playbackStats` must be
@@ -322,24 +486,10 @@ characters; supported arrays contain at most 16 unique non-control-character
 strings. Duplicate envelopes/members/names are rejected. Existing required-field
 and transport-override validation remains in force.
 
-| Sender → receiver | Negotiation / request | Result / evidence |
-|---|---|---|
-| New Windows → new Windows, checked | Mutual `playbackStats`; explicit request | On; portable three-socket tests, both legacy-session and recovery paths |
-| New Windows → new Windows, unchecked | Capability may be mutual; request extension absent | Off; same portable tests |
-| Legacy Windows/current Android sender → new Windows | No option offer; no option acknowledgement | Normal cast, off; raw TCP fixtures, including an unnegotiated option that cannot activate |
-| New Windows → legacy Windows/Android receiver, checked, positive FPS cap selected | No option acknowledgement; entire statistics request extension absent | Normal streaming and Stop; raw TCP legacy receiver fixtures, persistent nonfatal notice |
-| Future peer, revision 1 with unknown name/member | Known intersection only | Known statistics work; unknown option ignored; raw TCP and parser tests |
-| Future peer, unknown revision | No common option schema | Legacy cast accepted, off; raw TCP and parser tests |
-| Malformed known fields / duplicate / oversized envelope | Reject `PROTOCOL` | Strict parser and raw TCP rejection tests |
+Android compatibility evidence is source inspection and Windows-hosted wire
+fixtures, not physical-phone validation.
 
-Android evidence is **source inspection plus Windows-hosted wire fixtures**, not
-physical-phone validation. Inspected current Android `ReceiverLink.kt` offers
-rotation/recovery and validates their known types while ignoring other HELLO
-members; `ReceiverServer.kt` echoes only those capabilities. `Configuration.kt`
-at the time accepted FPS 1–240, ignored unrelated request members, and explicitly denied
-`mediaTransport`. No Android source, phone or ADB was modified or exercised.
-
-#### Uncapped capture FPS (optional wire-v3 extension)
+#### Uncapped capture FPS (optional SCPY v4 capability)
 
 Control sender HELLO may offer `"uncappedFps":true`. The Windows receiver always
 advertises `"uncappedFps":true` in its control HELLO, even if the sender omitted
@@ -351,8 +501,9 @@ over-range, fractional/exponent, string/coerced and duplicate values are rejecte
 Senders must send zero only when the receiver explicitly acknowledges true;
 otherwise they must report an update/select-cap error, not silently choose 60.
 The Windows sender offers this capability and defaults to zero for new settings;
-existing saved positive caps remain unchanged. A legacy receiver requires the user
-to update it or select a positive cap before any SESSION_REQUEST is sent.
+existing saved positive caps remain unchanged. A receiver without this capability
+requires the user to select a positive cap before any SESSION_REQUEST is sent;
+the receiver must still support the required track contract.
 Both normal and recovery sessions use the same capability gate. Windows capture
 pacing is disabled at zero, but encoder credits, bounded surfaces and transport
 backpressure remain active. Media Foundation and D3D11 receive a positive nominal
@@ -486,12 +637,13 @@ and WinUI presenter, including non-key pictures, a second configuration generati
 reset to zero, fullscreen, Stop and return to READY. It uses only generated video;
 it does not claim that a physical Android cast has been tested.
 
-### Optional independent track recovery v2
+### Independent track recovery v2
 
 Both control HELLOs must explicitly acknowledge Boolean `streamRecovery:true`
 and integer `streamRecoveryVersion:2`. An unsupported offer does not negotiate
 recovery; an explicit true acknowledgement with a missing or incompatible
-revision is rejected. There is no shared-reset v1 fallback.
+revision is rejected. Dual-track casting requires recovery v2; single-track
+casting can proceed without it. There is no shared-reset v1 fallback.
 
 Recovery uses session-scoped STATUS packets with header track/generation zero,
 PTS -1 and flags zero. The JSON includes `state`, `message`, a track (1 video,
@@ -504,24 +656,32 @@ matching duplicate proofs are idempotent.
 
 Video and audio have independent bounded queues, generations, workers and
 first-unresolved ten-second deadlines. Pressure or reconstruction on one track
-does not intentionally reset or gate the healthy track. The initial all-track
-READY barrier applies only once; subsequent recovery waits only for the affected
-track. Retrying, configuration, READY and proof receipt do not extend a pending
+does not intentionally reset or gate the healthy track. Initial startup and
+subsequent recovery wait only for the affected track's READY, never an all-track
+barrier. Retrying, configuration, READY and proof receipt do not extend a pending
 deadline. A started transport frame completes before another frame or Stop;
 failed writes retire the transport.
 For v2, a receiver-initiated Stop allows up to 22 seconds after its STOP frame
 is written for started media/control writes (each bounded to ten seconds) and
-SESSION_END to finish. Legacy sessions retain their two-second acknowledgement
+SESSION_END to finish. Sessions without recovery retain their two-second acknowledgement
 bound. This does not extend any media recovery deadline.
 
 Video resumes from a verified fresh random-access picture with matching codec
 configuration; decoded KEY and COMPLETE prove the exact sent key. A valid proof
 is not rejected merely because decoding or transport delayed its receipt. Audio
-recovery uses the original source timeline and an explicit `recoveryPtsUs`, with
-unchanged negotiated format, ordered compressed preroll and sample-frame PCM
-trimming. Audio COMPLETE proves actual current-generation source audio written
-to the output, not silence or a queued packet. Temporary A/V mismatch is not
+recovery uses the original source timeline and the committed source cutoff, with
+unchanged negotiated format and sample-frame PCM trimming. The existing audio
+COMPLETE indicates legacy current-lane lifecycle progress; its estimated clock
+does not prove native-presented source audio. Compressed deferred recovery fails
+closed rather than treating that legacy indication as qualified proof. Any future
+negotiated qualified profile needs a separate proof state and deadline, satisfied
+only by established decoder, resampler, source, write and native-presentation
+evidence. No such profile is currently enabled. Temporary A/V mismatch is not
 itself a reason to reset either track.
+V4 isolates recoverable media/native faults to the matching lane; invalid
+protocol/control identities remain fatal. Deliberate fault injection remains a
+test operation. Local scheduling and ownership tests do not establish native
+hardware behavior or bilateral interoperability.
 Resampling may consume tiny source intervals without producing an output frame;
 those intervals are retired without inventing output spans or failing playback.
 
@@ -583,7 +743,7 @@ mastering/content peaks. Source closure, unavailable displays, and HDR-active
 state changes remain errors requiring restart rather than silently switching
 native sharing to SDR.
 
-HDR is an optional version-1 extension of wire version 3. Discovery carries
+HDR is an optional version-1 capability of SCPY wire version 4. Discovery carries
 `receiveCapabilities`: complete codec/profile/color tuples, current
 `nativeHdrAvailable` (Boolean or unknown), and verified `hdrToSdr` capability.
 The connection HELLO rechecks support, the request and acceptance agree on an exact
@@ -920,15 +1080,16 @@ Use `receiver-stop` with a separate fresh directory for the opposite Stop direct
 An acknowledged receiver Stop may precede shared-file visibility; the sender still
 requires the actual sixty-frame playback report within the existing test deadline.
 
-Custom TCP is the only media transport. Outgoing audio uses raw stereo PCM;
-receiving AAC/Opus audio remains supported. There is no transport selector,
+Custom TCP is the only media transport. Outgoing audio uses PCM, AAC or Opus;
+receiving PCM/AAC/Opus audio remains supported. There is no transport selector,
 alternate transport backend or MP4 muxer. Old settings selecting an unsupported
 transport report an explicit load error; open Settings and save to replace them.
 Legacy TCP settings retain their existing sharing values.
 
-Each cast opens three TCP connections to the same OS-assigned receiver port:
-control (bidirectional), video and audio (sender to receiver). The audio connection
-stays idle when audio is disabled. Media configuration travels on its matching
+SCPY v4 uses a control TCP connection (bidirectional) and one media
+TCP connection for each enabled track (sender to receiver), all to the same
+OS-assigned receiver port. Disabled tracks do not attach idle sockets.
+Media configuration travels on its matching
 media connection; readiness, heartbeat and Stop acknowledgements stay on control.
 Independent socket readers/writers keep a blocked video transfer from directly
 blocking audio or control. All connections still share available network bandwidth.
@@ -938,13 +1099,17 @@ The control connection negotiates the session first. `SESSION_ACCEPT` includes
 a random 256-bit `mediaToken`. Control remains responsive while media connections
 attach, so a receiver Stop cancels setup and is acknowledged before cleanup.
 Each media connection starts with a `HELLO` using
-the accepted session ID and `{ role: "media", channel: "video" | "audio", token }`.
-The receiver acknowledges the matching channel before media starts, rejects
-unknown/duplicate attachments, and waits for both media connections. Losing any
-connection retires the whole session; stopping closes all three. The token pairs
+the accepted session ID and
+`{ role: "media", channel: "video" | "audio", token, incarnation }`.
+The ACK identifies both channel and incarnation before media starts. Unknown
+sessions and stale/equal lane incarnations are rejected; a newer incarnation
+replaces only its own track. Enabled tracks must start independently, without
+waiting for a sibling's configuration or readiness. Control loss or Stop ends
+the session; complete track-local retry and retirement behavior remains under
+validation. The token pairs
 sockets only: it is not user authentication and traffic remains unencrypted.
 This replaces the previous single-connection layout without a legacy fallback;
-both peers must use this layout even though SCPY framing remains version 3.
+both peers must use SCPY v4 framing and lane identity.
 An attachment matching a session that is stopping is rejected with
 `SESSION_ENDED` and that session's ID. Only this rejection may be treated as
 normal cleanup after an acknowledged receiver Stop; malformed replies, unrelated
@@ -956,8 +1121,8 @@ successfully send SESSION_END; SESSION_END alone is not Stop proof, and independ
 control or acknowledgement failures are never suppressed.
 
 Discovery is IPv4; manual destinations also support IPv6.
-Android interoperability requires a companion implementing this three-connection
-layout and protocol-v3 framing, not
+Android interoperability requires a companion implementing the agreed enabled-lane
+layout and SCPY v4 framing, not
 Miracast, Google Cast or an arbitrary smart TV receiver.
 
 ## Diagnosing a failed cast
@@ -1069,6 +1234,10 @@ both app and worker publication from initiating a restore; publication validatio
 and the requirement for a new/empty output directory are unchanged.
 
 ## Build and test
+
+Debug builds display a `-Debug-<build timestamp>` version suffix using the build
+machine's local time. The timestamp identifies the build, not the
+time the app was launched; Release version labels and package identities are unchanged.
 
 ### Official MSIX releases and Actions storage
 
@@ -1345,10 +1514,20 @@ It registers a unique temporary external-content identity, verifies the launched
 process's package identity, runs the isolated startup test and removes only that
 temporary registration. It never replaces the installed production app, changes
 development policy, or installs a signing certificate.
-The pinned native preparation script downloads the FFmpeg 7.1.3 decoder/audio
-runtime in a user-local cache, along with its LGPL license, credits, configuration
-and build provenance. No native compiler or network-transport library is needed.
-It does not install drivers or change system PATH.
+The native preparation script downloads immutable `redraincast-ffmpeg-7.1.3-r3`
+ARM64/x64 archives into a user-local cache. `tools\NativePackage.ps1` pins the
+downloaded archive SHA256 and every extracted runtime/notice file. The package
+includes AAC/libopus encoders as well as the existing decoders and swresample.
+Its LGPL license, credits, libopus 1.5.2 BSD notice, generated configurations and
+build manifest (including libopus source/license hashes) are retained through
+build, publication and MSIX packaging. Publication and extracted-MSIX validation
+check the immutable file pins, not just another local copy.
+Existing nonempty native directories are never overwritten: preserve stale
+inputs and prepare in a clean checkout. Old or modified native inputs fail
+publication even if filenames match. Run `tests\tools\Test-NativePackage.ps1`
+for offline guard tests; pass `-ArchiveDirectory <cache>` to also validate both
+actual downloaded ZIPs. No native compiler or network-transport library is needed.
+Preparation does not install drivers or change system PATH.
 
 ```powershell
 .\tools\Publish.ps1 -Architecture arm64

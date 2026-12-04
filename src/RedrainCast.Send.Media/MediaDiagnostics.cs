@@ -156,8 +156,11 @@ public static class MediaDiagnostics
             var hello = await Wire.ReadAsync(stream, cancellationToken);
             if (hello.Type != MessageType.Hello) throw new ProtocolException("Self-test expected HELLO.");
             await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0,
-                JsonData.Object(("role", "receiver"), ("versions", JsonData.Value(new[] { 3 })), ("name", "Local diagnostic receiver"),
-                    ("uncappedFps", true))), cancellationToken);
+                JsonData.Object(("role", "receiver"), ("versions", JsonData.Value(new[] { 4 })), ("name", "Local diagnostic receiver"),
+                    ("uncappedFps", true), ("streamRecovery", true), ("streamRecoveryVersion", StreamRecovery.Version),
+                    ("audioRecoveryCommitRevision", StreamRecovery.AudioCommitRevision),
+                    ("videoClockVersion", TrackNegotiation.Version),
+                    ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue))), cancellationToken);
             var request = await Wire.ReadAsync(stream, cancellationToken);
             if (request.Type != MessageType.SessionRequest ||
                 request.Json().GetProperty("audio").GetProperty("enabled").GetBoolean() != settings.EnableAudio ||
@@ -165,30 +168,43 @@ public static class MediaDiagnostics
                 request.Json().GetProperty("video").GetProperty("maxFps").GetInt32() != settings.MaxFps)
                 throw new ProtocolException("Self-test received a different codec/audio request.");
             var session = request.Session;
+            var options = ReceiverOptionProtocol.Parse(request.Json(), ReceiverOptionCapabilities.Implemented);
+            ReceiverOptionProtocol.RequireTracks(options, video: true, audio: settings.EnableAudio);
             var mediaToken = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
             await Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, session,
                 JsonData.Object(("tracks", JsonData.Value(settings.EnableAudio ? new[] { 1, 2 } : [1])),
-                    ("mediaToken", mediaToken))), cancellationToken);
+                    ("mediaToken", mediaToken), ("receiverOptions", ReceiverOptionProtocol.WireValue(options)))), cancellationToken);
             var streams = new List<NetworkStream> { stream };
-            foreach (var channel in new[] { "video", "audio" })
+            var laneTracks = new List<uint> { 0 };
+            var laneIncarnations = new Dictionary<uint, int>();
+            var sourceGenerations = new Dictionary<uint, uint>();
+            var proven = new HashSet<uint>();
+            for (var laneIndex = 0; laneIndex < (settings.EnableAudio ? 2 : 1); laneIndex++)
             {
                 var mediaPeer = await listener.AcceptTcpClientAsync(cancellationToken);
                 mediaPeers.Add(mediaPeer);
                 var media = mediaPeer.GetStream();
                 var association = await Wire.ReadAsync(media, cancellationToken);
+                var associationJson = association.Json();
+                var channel = StrictJson.String(associationJson, "channel", 16);
+                var track = channel switch { "video" => 1u, "audio" => 2u, _ => 0u };
+                var incarnation = StrictJson.Integer(associationJson, "incarnation");
                 if (association.Type != MessageType.Hello || association.Session != session ||
-                    StrictJson.String(association.Json(), "role", 16) != "media" ||
-                    StrictJson.String(association.Json(), "channel", 16) != channel ||
-                    StrictJson.String(association.Json(), "token", 64) != mediaToken)
+                    StrictJson.String(associationJson, "role", 16) != "media" ||
+                    track == 0 || !settings.EnableAudio && track == 2 ||
+                    laneIncarnations.ContainsKey(track) || incarnation <= 0 ||
+                    StrictJson.String(associationJson, "token", 64) != mediaToken)
                     throw new ProtocolException("Self-test received an invalid media association.");
+                laneIncarnations.Add(track, incarnation);
                 await Wire.WriteAsync(media, Message.Control(MessageType.Hello, session,
-                    JsonData.Object(("channel", channel))), cancellationToken);
+                    JsonData.Object(("channel", channel), ("incarnation", incarnation))), cancellationToken);
                 streams.Add(media);
+                laneTracks.Add(track);
             }
             foreach (var lane in streams) pendingReads.Add(Wire.ReadAsync(lane, reads.Token).AsTask());
             var configured = 0;
-            var expected = settings.EnableAudio ? 6 : 2;
             byte[] configuration = [];
+            AudioPacketFormat? audioFormat = null;
             var count = 0;
             var audioCount = 0;
             long lastPts = -1;
@@ -208,44 +224,75 @@ public static class MediaDiagnostics
                 }
                 pendingReads[lane] = Wire.ReadAsync(streams[lane], reads.Token).AsTask();
                 if (message.Session != session) throw new ProtocolException("Self-test session changed.");
+                if (laneTracks[lane] == 0
+                    ? message.Type is MessageType.StreamConfig or MessageType.VideoFrame or MessageType.AudioPacket
+                    : message.Track != laneTracks[lane] ||
+                      message.Type is not (MessageType.StreamConfig or MessageType.VideoFrame or MessageType.AudioPacket))
+                    throw new ProtocolException("Self-test received a message on the wrong lane.");
                 switch (message.Type)
                 {
                     case MessageType.StreamConfig:
                         var bit = 1 << (int)message.Track;
-                        if ((configured & bit) != 0) throw new ProtocolException("Self-test saw a second configuration.");
                         var config = message.Json();
+                        if (message.Generation == 0 || !laneIncarnations.TryGetValue(message.Track, out var currentIncarnation) ||
+                            StrictJson.Integer(config, "incarnation") != currentIncarnation ||
+                            sourceGenerations.TryGetValue(message.Track, out var priorGeneration) &&
+                            message.Generation <= priorGeneration)
+                            throw new ProtocolException("Self-test received stale or mismatched lane configuration.");
+                        sourceGenerations[message.Track] = message.Generation;
+                        proven.Remove(message.Track);
                         if (message.Track == 1)
                         {
                             configuration = Convert.FromBase64String(config.GetProperty("csd")[0].GetString()!);
                             VideoBitstream.ValidateConfiguration(settings.VideoCodec, configuration,
                                 config.GetProperty("width").GetInt32(), config.GetProperty("height").GetInt32());
                         }
-                        else if (message.Track != 2 || !settings.EnableAudio || config.GetProperty("codec").GetString() != "raw" ||
-                                 config.GetProperty("sampleRate").GetInt32() != 48000 || config.GetProperty("channels").GetInt32() != 2 ||
-                                 config.GetProperty("sampleFormat").GetString() != "s16le")
-                            throw new ProtocolException("Self-test audio configuration differs from raw stereo 48 kHz PCM.");
-                        await Wire.WriteAsync(stream, new(MessageType.StreamReady, session, message.Track, 1, -1, 0,
-                            """{"ok":true}"""u8.ToArray()), cancellationToken);
+                        else
+                        {
+                            if (message.Track != 2 || !settings.EnableAudio)
+                                throw new ProtocolException("Self-test received an unexpected audio configuration.");
+                            var sourceConfig = JsonNode.Parse(message.Payload)!.AsObject();
+                            sourceConfig.Remove("recoveryPtsUs");
+                            audioFormat = AudioPacketFormat.Parse(StrictJson.Parse(JsonData.Bytes(sourceConfig)), settings.AudioCodec);
+                        }
+                        await Wire.WriteAsync(stream, new(MessageType.StreamReady, session, message.Track,
+                            message.Generation, -1, 0, JsonData.Bytes(JsonData.Object(
+                                ("ok", true), ("incarnation", currentIncarnation)))), cancellationToken);
                         configured |= bit;
                         break;
                     case MessageType.VideoFrame:
-                        if (configured != expected || message.PtsUs < lastPts ||
-                            count == 0 && !VideoBitstream.IsKeyFrame(settings.VideoCodec, message.Payload, configuration))
+                        if ((configured & 2) == 0 || message.Track != 1 ||
+                            message.Generation != sourceGenerations[1] || message.PtsUs < 0 || message.PtsUs < lastPts ||
+                            !proven.Contains(1) && !VideoBitstream.IsKeyFrame(settings.VideoCodec, message.Payload, configuration))
                             throw new ProtocolException("Self-test saw media before readiness, reversed PTS or no initial IDR.");
                         VideoBitstream.ValidateFrame(settings.VideoCodec, message.Payload, configuration);
+                        if ((message.Flags == 1) != VideoBitstream.IsKeyFrame(settings.VideoCodec, message.Payload, configuration) ||
+                            message.Flags > 1)
+                            throw new ProtocolException("Self-test video random-access flags differ from the encoded frame.");
                         if (firstVideoPts < 0) firstVideoPts = message.PtsUs;
+                        if (firstAudioPts >= 0 && Math.Abs(firstAudioPts - firstVideoPts) > 10_000_000)
+                            throw new ProtocolException("Audio/video timestamps do not share the expected monotonic source clock.");
+                        if (proven.Add(1))
+                        {
+                            await SendProofAsync(StreamRecovery.Key, message);
+                            await SendProofAsync(StreamRecovery.Complete, message);
+                        }
                         lastPts = message.PtsUs;
                         count++;
                         if (count >= 10 && (!settings.EnableAudio || audioCount >= 10)) stop.Cancel();
                         break;
                     case MessageType.AudioPacket:
-                        if (configured != expected || !settings.EnableAudio || message.Payload.Length % 4 != 0 ||
+                        if ((configured & 4) == 0 || message.Track != 2 ||
+                            message.Generation != sourceGenerations[2] ||
+                            !settings.EnableAudio || message.PtsUs < 0 ||
                             message.PtsUs < lastAudioPts)
-                            throw new ProtocolException("Self-test saw invalid or premature PCM audio.");
+                            throw new ProtocolException("Self-test saw invalid or premature audio.");
+                        _ = (audioFormat ?? throw new ProtocolException("Self-test audio format is missing.")).Frames(message.Payload);
                         lastAudioPts = message.PtsUs;
                         if (firstAudioPts < 0) firstAudioPts = message.PtsUs;
                         if (firstVideoPts >= 0 && Math.Abs(firstAudioPts - firstVideoPts) > 10_000_000)
                             throw new ProtocolException("Audio/video timestamps do not share the expected monotonic source clock.");
+                        if (proven.Add(2)) await SendProofAsync(StreamRecovery.Complete, message);
                         audioCount++;
                         if (count >= 10 && audioCount >= 10) stop.Cancel();
                         break;
@@ -264,6 +311,15 @@ public static class MediaDiagnostics
                         throw new IOException($"Self-test sender error: {message.Json()}");
                     default:
                         throw new ProtocolException($"Unexpected self-test message: {message.Type}.");
+                }
+
+                async Task SendProofAsync(string proofState, Message media)
+                {
+                    var body = JsonData.Object(("state", proofState), ("message", "Synthetic loopback admission"),
+                        ("track", media.Track), ("generation", media.Generation),
+                        ("incarnation", laneIncarnations[media.Track]),
+                        (media.Track == 1 ? "keyPtsUs" : "audioPtsUs", StreamRecovery.Timestamp(media.PtsUs)));
+                    await Wire.WriteAsync(stream, Message.Control(MessageType.Status, session, body), cancellationToken);
                 }
 
             }
@@ -290,8 +346,16 @@ public static class MediaDiagnostics
         public ValueTask DisposeAsync() => source.DisposeAsync();
     }
 
-    internal sealed class GeneratedVideo(CaptureSettings settings, int width = 640, int height = 360, bool checkGpuBudget = false) : IVideoSource
+    internal sealed class GeneratedVideo(CaptureSettings settings, int width = 640, int height = 360, bool checkGpuBudget = false) : IRecoverableVideoSource
     {
+        private int keyRequested;
+        public bool SupportsStreamRecovery => true;
+        public ValueTask RequestKeyFrameAsync(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Interlocked.Exchange(ref keyRequested, 1);
+            return ValueTask.CompletedTask;
+        }
         public string EncoderName => "Diagnostic hardware source";
         public int Width => width;
         public int Height => height;
@@ -323,6 +387,7 @@ public static class MediaDiagnostics
                     using var surface = surfaces.TryRent();
                     if (surface is not null)
                     {
+                        if (Interlocked.Exchange(ref keyRequested, 0) != 0) encoder.RequestKeyFrame();
                         context.ClearRenderTargetView(target, new Color4((frame++ % 30) / 30f, 0.3f, 0.7f, 1));
                         processor.ConvertInto(texture, Width, Height, surface.Texture);
                         encoder.Submit(surface, now);
@@ -336,11 +401,11 @@ public static class MediaDiagnostics
 
     public static async Task<string> AudioVideoProbeAsync(string codec, CancellationToken token, int fps = 60)
     {
-        var settings = new CaptureSettings(MaxSize: 640, MaxFps: fps, EnableAudio: true, VideoCodec: codec);
+        var settings = new CaptureSettings(MaxSize: 640, MaxFps: fps, EnableAudio: true, VideoCodec: codec, AudioCodec: "raw");
         await using var video = new GeneratedVideo(settings);
         await using var audio = new ProbeAudio();
         var count = await LoopbackAsync(video, settings, _ => { }, token, audio);
-        return $"{codec} configured at {FrameRateDescription(fps)}: {count} real hardware video access units plus at least 10 real WASAPI PCM packets through localhost; both-track readiness and Stop acknowledged. Diagnostic intentionally does not mute any output, record content or contact LAN peers.";
+        return $"{codec} configured at {FrameRateDescription(fps)}: {count} real hardware video access units plus at least 10 real WASAPI PCM packets through localhost; both-track readiness and Stop acknowledged. Loopback recovery proofs are synthetic admission acknowledgements, not decoded or played output. Diagnostic intentionally does not mute any output, record content or contact LAN peers.";
     }
 
     public static async Task<string> SelfTestAsync(CancellationToken cancellationToken, int fps = 60, string codec = "h264",

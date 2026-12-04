@@ -1,5 +1,6 @@
 using Xunit;
 using RedrainCast.Core;
+using RedrainCast.App;
 
 namespace RedrainCast.Tests;
 
@@ -37,6 +38,20 @@ public sealed class ReleaseUiCopyTests
         Assert.Equal("RedrainCast · {0}", EnglishCatalog.Get("Version"));
         Assert.Contains("var displayedVersion = L(\"Version\", AppVersion.Current().Label)", source);
         Assert.DoesNotContain("RedrainCast Preview", source);
+    }
+
+    [Theory]
+    [InlineData("2026-12-04T11:54:46", "2026-12-04_11-54-46")]
+    [InlineData("2026-07-04T00:01:02", "2026-07-04_00-01-02")]
+    public void DebugLabelPreservesBuildLocalTime(string timestamp, string displayedTime)
+    {
+        Assert.Equal($"v0.1.20-Debug-{displayedTime}", AppBuildLabel.Debug("v0.1.20", timestamp));
+    }
+
+    [Fact]
+    public void DebugLabelRejectsInvalidBuildTimestamp()
+    {
+        Assert.Throws<FormatException>(() => AppBuildLabel.Debug("v0.1.20", "not-a-timestamp"));
     }
 
     [Fact]
