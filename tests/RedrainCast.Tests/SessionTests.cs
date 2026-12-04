@@ -107,7 +107,8 @@ public sealed class SessionTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var stream = client.GetStream();
         await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0,
-            new { role = "sender", versions = new[] { 4 }, name = "Other" }), deadline.Token);
+            new { role = "sender", versions = new[] { 4 }, name = "Other",
+                audioRecoveryCommitRevision = 1 }), deadline.Token);
         var response = await Wire.ReadAsync(stream, deadline.Token);
         Assert.Equal(PacketType.Reject, response.Type);
         Assert.Equal("UNSUPPORTED_CONFIG", JsonObject.Text(response.Object(), "code"));

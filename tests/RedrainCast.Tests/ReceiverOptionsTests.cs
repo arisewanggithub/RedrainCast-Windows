@@ -117,8 +117,8 @@ public sealed class ReceiverOptionsTests
         using var client = new TcpClient();
         await client.ConnectAsync(IPAddress.Loopback, server.Port, limit.Token);
         var hello = android
-            ? """{"role":"sender","versions":[4],"name":"RedrainCast","videoRotation":true,"streamRecovery":true,"streamRecoveryVersion":2,"videoClockVersion":1}"""
-            : """{"role":"sender","versions":[4],"name":"legacy Windows","streamRecovery":true,"streamRecoveryVersion":2,"videoClockVersion":1}""";
+            ? """{"role":"sender","versions":[4],"name":"RedrainCast","videoRotation":true,"streamRecovery":true,"streamRecoveryVersion":2,"audioRecoveryCommitRevision":1,"videoClockVersion":1}"""
+            : """{"role":"sender","versions":[4],"name":"legacy Windows","streamRecovery":true,"streamRecoveryVersion":2,"audioRecoveryCommitRevision":1,"videoClockVersion":1}""";
         await Wire.WriteAsync(client.GetStream(), Packet.Control(PacketType.Hello, 0, Json(hello)), limit.Token);
         var response = await Wire.ReadAsync(client.GetStream(), limit.Token);
         Assert.Equal(PacketType.Hello, response.Type);
@@ -191,8 +191,8 @@ public sealed class ReceiverOptionsTests
         // Legacy Android receivers do not acknowledge the statistics or uncapped-FPS extensions.
         await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0,
             Json(android
-                ? """{"role":"receiver","versions":[4],"name":"Android","streamRecovery":true,"streamRecoveryVersion":2,"videoClockVersion":1}"""
-                : """{"role":"receiver","versions":[4],"name":"old Windows","streamRecovery":true,"streamRecoveryVersion":2,"videoClockVersion":1}""")), limit.Token);
+                ? """{"role":"receiver","versions":[4],"name":"Android","streamRecovery":true,"streamRecoveryVersion":2,"audioRecoveryCommitRevision":1,"videoClockVersion":1}"""
+                : """{"role":"receiver","versions":[4],"name":"old Windows","streamRecovery":true,"streamRecoveryVersion":2,"audioRecoveryCommitRevision":1,"videoClockVersion":1}""")), limit.Token);
         var error = await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(limit.Token));
         Assert.Contains("queue-limit", error.Message);
         Assert.True(source.Prepared);
@@ -215,8 +215,8 @@ public sealed class ReceiverOptionsTests
         using var client = new TcpClient();
         await client.ConnectAsync(IPAddress.Loopback, server.Port, limit.Token);
         var hello = helloInvalid
-            ? Json($"{{\"role\":\"sender\",\"versions\":[4],\"name\":\"fixture\",\"streamRecovery\":true,\"streamRecoveryVersion\":2,\"videoClockVersion\":1,\"receiverOptions\":{extension}}}")
-            : Json("""{"role":"sender","versions":[4],"name":"fixture","streamRecovery":true,"streamRecoveryVersion":2,"videoClockVersion":1,"receiverOptions":{"version":1,"supported":["playbackStats","futureOption"]}}""");
+            ? Json($"{{\"role\":\"sender\",\"versions\":[4],\"name\":\"fixture\",\"streamRecovery\":true,\"streamRecoveryVersion\":2,\"audioRecoveryCommitRevision\":1,\"videoClockVersion\":1,\"receiverOptions\":{extension}}}")
+            : Json("""{"role":"sender","versions":[4],"name":"fixture","streamRecovery":true,"streamRecoveryVersion":2,"audioRecoveryCommitRevision":1,"videoClockVersion":1,"receiverOptions":{"version":1,"supported":["playbackStats","futureOption"]}}""");
         await RawJsonAsync(client.GetStream(), PacketType.Hello, 0, hello.GetRawText(), limit.Token);
         var reply = await Wire.ReadAsync(client.GetStream(), limit.Token);
         if (!helloInvalid)

@@ -52,7 +52,9 @@ public sealed class ShippingBoundaryTests
         Assert.DoesNotContain("recordingOptions", source);
         Assert.DoesNotContain("RecordRecovery", source);
         Assert.Contains("new RecoveryPlayback(", source);
-        Assert.Contains("(packet, token) => SendAsync(packet, token, playbackForMedia as RecoveryPlayback)", source);
+        Assert.Contains("(packet, token) => SendAsync(packet, token,\n" +
+            "                            packet.Type == PacketType.Error ? null : playbackForMedia as RecoveryPlayback)",
+            source.Replace("\r\n", "\n"));
         Assert.Contains("retirePlayback = () => RetirePlaybackAsync(playbackForMedia);", source);
         Assert.Contains("playbackRetirement = BeginNativeRetirement();", source);
         Assert.Contains("var retiringResources = BeginNativeRetirement();", source);

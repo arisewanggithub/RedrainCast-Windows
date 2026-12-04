@@ -783,55 +783,41 @@ public sealed partial class IndependentRecoveryTests
     }
 
     [Fact]
-    public async Task OpusPrerollPreservesAdmissionOrderDespiteReversedPts()
+    public async Task InitialOpusPreservesAdmissionOrderDespiteReversedPts()
     {
         await using var harness = new Harness("opus");
-        await harness.Configure(1);
         await harness.Configure(2, codec: "opus");
-        harness.Time = 2000;
-        await harness.Present(Video(0));
-        await harness.Configure(2, 2, 100_000, "opus");
-        harness.Native.OnPresent = (packet, _) =>
-        {
-            if (packet.Track == 2) harness.Native.FirstRecoverySourceAudioPtsUs = 100_000;
-            return Task.CompletedTask;
-        };
         var packets = new[]
         {
-            new Packet(PacketType.AudioPacket, 1, 2, 2, 20_000, 0, [0x18, 1]),
-            new Packet(PacketType.AudioPacket, 1, 2, 2, 10_000, 0, [0x18, 2]),
-            new Packet(PacketType.AudioPacket, 1, 2, 2, 70_000, 0, [0x18, 3])
+            new Packet(PacketType.AudioPacket, 1, 2, 1, 20_000, 0, [0x18, 1]),
+            new Packet(PacketType.AudioPacket, 1, 2, 1, 10_000, 0, [0x18, 2]),
+            new Packet(PacketType.AudioPacket, 1, 2, 1, 70_000, 0, [0x18, 3])
         };
         foreach (var packet in packets) await harness.Present(packet);
         Assert.Equal(packets, harness.Native.Presented.Where(packet => packet.Track == 2));
     }
 
-    [Fact]
-    public async Task RetainedOpusPrerollSafetyPressureRetriesOnlyAudioUnderOriginalDeadline()
+    [Theory]
+    [InlineData("aac", false)]
+    [InlineData("aac", true)]
+    [InlineData("opus", false)]
+    [InlineData("opus", true)]
+    public async Task CompressedRestartRejectsLegacyCutoffOrMissingModeWithoutInterruptingVideo(string codec, bool legacyCutoff)
     {
-        await using var harness = new Harness("opus");
+        await using var harness = new Harness(codec);
         await harness.Configure(1);
-        await harness.Configure(2, codec: "opus");
+        await harness.Configure(2, codec: codec);
         await harness.Present(Video(0));
-        harness.Time = 2000;
-        await harness.Configure(2, 2, 500_000, "opus");
-        await harness.Present(new(PacketType.AudioPacket, 1, 2, 2, 421_000, 0, [0x18, 1]));
-        var next = new Packet(PacketType.AudioPacket, 1, 2, 2, 1_000_000, 0, [0x18, 2]);
-        await harness.Present(next);
-        using var requestTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-        while (!harness.Proofs.Any(packet => JsonObject.Text(packet.Object(), "state") == StreamRecovery.Request))
-            await Task.Delay(1, requestTimeout.Token);
-        var request = Assert.Single(harness.Proofs, packet =>
-            JsonObject.Text(packet.Object(), "state") == StreamRecovery.Request).Object();
-        Assert.Equal(2, JsonObject.Number(request, "track"));
+        var config = Configuration(2, 2, 100_000, codec);
+        var json = JsonSerializer.SerializeToNode(config.Object())!;
+        if (!legacyCutoff) json.AsObject().Remove("recoveryPtsUs");
+        else json["audioRecovery"] = "deferred-v1";
+        config = config with { Payload = JsonSerializer.SerializeToUtf8Bytes(json) };
+        Assert.Throws<ProtocolException>(() => harness.Admit(config));
         Assert.DoesNotContain(harness.Native.Presented, packet => packet.Track == 2);
-        await harness.Present(Video(1_000_000, key: false));
+        await harness.Present(Video(20_000, key: false));
         Assert.False(harness.Playback.State.VideoRecovering);
-        harness.Time = 10_000;
-        harness.Playback.CheckHealth();
-        Assert.True(harness.Playback.State.AudioRecovering);
-        Assert.False(harness.Playback.State.VideoRecovering);
-        await harness.AssertHealthyTrackAsync(1, 1_020_000);
+        Assert.Equal(2, harness.Native.Presented.Count(packet => packet.Track == 1));
     }
 
     [Fact]

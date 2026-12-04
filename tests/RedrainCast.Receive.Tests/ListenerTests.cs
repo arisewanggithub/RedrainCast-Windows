@@ -430,7 +430,7 @@ public sealed class ListenerTests
         server.Start(false);
         using var peer = await ConnectAsync(server);
         var payload = System.Text.Encoding.UTF8.GetBytes(
-            "{\"role\":\"sender\",\"versions\":[4],\"name\":\"Malformed\",\"uncappedFps\":" + value + "}");
+            "{\"role\":\"sender\",\"versions\":[4],\"name\":\"Malformed\",\"streamRecovery\":true,\"streamRecoveryVersion\":2,\"audioRecoveryCommitRevision\":1,\"uncappedFps\":" + value + "}");
         // Write raw bytes so malformed JSON reaches the receiver rather than the writer's validator.
         var valid = Packet.Control(PacketType.Hello, 0, new { role = "sender", versions = new[] { 4 }, name = "Malformed" });
         using var bytes = new MemoryStream();

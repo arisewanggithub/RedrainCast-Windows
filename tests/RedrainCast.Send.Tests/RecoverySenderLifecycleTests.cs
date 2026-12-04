@@ -195,7 +195,8 @@ public sealed class RecoverySenderLifecycleTests
     private sealed class Audio : IAudioSource
     {
         public System.Text.Json.Nodes.JsonNode Configuration => JsonData.Object(("codec", "raw"),
-            ("sampleRate", 48000), ("channels", 2), ("sampleFormat", "s16le"));
+            ("sampleRate", 48000), ("channels", 2), ("sampleFormat", "s16le"),
+            ("csd", JsonData.Value(Array.Empty<string>())));
         public void BeginTransmission() { }
         public async IAsyncEnumerable<AudioPacket> ReadPacketsAsync(
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)

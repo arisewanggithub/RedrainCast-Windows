@@ -42,7 +42,17 @@ function Assert-NativePackage {
     }
     foreach ($file in $package.Files.Keys) {
         $path = Join-Path $Directory $file
-        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash -ne $package.Files[$file]) {
+        # MSBuild's Windows PowerShell child may inherit incompatible pwsh module paths.
+        $sha256 = [Security.Cryptography.SHA256]::Create()
+        $stream = $null
+        try {
+            $stream = [IO.File]::OpenRead($path)
+            $hash = [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+        } finally {
+            if ($null -ne $stream) { $stream.Dispose() }
+            $sha256.Dispose()
+        }
+        if ($hash -ne $package.Files[$file]) {
             throw "Native $($package.Version) SHA256 mismatch: $file. Preserve existing inputs and run tools\PrepareNative.ps1 in a clean checkout."
         }
     }

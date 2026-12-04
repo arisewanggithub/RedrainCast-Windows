@@ -50,7 +50,8 @@ public sealed class DynamicReceiverTests
             using var client = new TcpClient();
             await client.ConnectAsync(IPAddress.Loopback, server.Port, timeout.Token);
             await ReceiveWire.WriteAsync(client.GetStream(), Packet.Control(PacketType.Hello, 0,
-                new { role = "sender", versions = new[] { 4 }, name = "Dynamic port test" }), timeout.Token);
+                new { role = "sender", versions = new[] { 4 }, name = "Dynamic port test",
+                    audioRecoveryCommitRevision = 1 }), timeout.Token);
             var response = await ReceiveWire.ReadAsync(client.GetStream(), timeout.Token);
             Assert.Equal(PacketType.Reject, response.Type);
             Assert.Equal("UNSUPPORTED_CONFIG", JsonObject.Text(response.Object(), "code"));

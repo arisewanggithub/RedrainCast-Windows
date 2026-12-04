@@ -125,6 +125,12 @@ public sealed class RecoveryPlaybackV4LaneTests
         public async Task<Packet> Configure(uint track, int incarnation, uint generation = 1, long? cutoff = null)
         {
             var packet = Configuration(track, generation, cutoff, audioCodec ?? "raw", incarnation);
+            if (track == 2 && audioCodec is "aac" or "opus" && (generation > 1 || incarnation > 1))
+            {
+                var json = JsonSerializer.SerializeToNode(packet.Object())!;
+                json["audioRecovery"] = "deferred-v1";
+                packet = packet with { Payload = JsonSerializer.SerializeToUtf8Bytes(json) };
+            }
             Assert.True(Playback.Admit(packet, incarnation));
             Assert.True(Playback.Enqueue(packet));
             Assert.Same(packet, await Queue.TakeAsync(track, default));
@@ -503,10 +509,7 @@ public sealed class RecoveryPlaybackV4LaneTests
         Assert.Equal(freezes, sink.Events.Count(item => item.Event == "freeze"));
         Assert.Equal(2u, h.Playback.State.ActiveAudioGeneration);
         var current = QueueAndTrackTests.Media(300_000, 2, generation: 2) with { Payload = [0xf8, 0xff, 0xfe] };
-        Assert.True(h.Playback.Admit(current, 1));
-        Assert.True(await h.Playback.EnqueueAsync(current, default));
-        Assert.Same(current, await h.Queue.TakeAsync(2, default));
-        h.Queue.Complete(current);
+        Assert.Throws<ProtocolException>(() => h.Playback.Admit(current, 1));
     }
 
     [Theory]
@@ -1339,7 +1342,7 @@ public sealed class RecoveryPlaybackV4LaneTests
     }
 
     [Fact]
-    public async Task SameGenerationAacRestartWaitsForPrerollWithoutBlockingVideo()
+    public async Task SameGenerationAacRestartRejectsPrematureAudioWithoutBlockingVideo()
     {
         await using var h = new Harness(audio: "aac");
         Assert.True(h.Playback.BeginLane(1, 1));
@@ -1348,12 +1351,11 @@ public sealed class RecoveryPlaybackV4LaneTests
         await h.Configure(2, 1);
         await h.Present(QueueAndTrackTests.Media(0, 2), 1);
         Assert.True(h.Playback.BeginLane(2, 2));
-        await h.Configure(2, 2, cutoff: 100_000);
-        await h.Present(QueueAndTrackTests.Media(78_666, 2), 2);
+        await h.Configure(2, 2);
+        Assert.Throws<ProtocolException>(() => h.Playback.Admit(QueueAndTrackTests.Media(78_666, 2), 2));
         Assert.Single(h.Native.Presented);
         await h.Present(Video(100_000), 1);
         Assert.Single(h.Native.Presented, packet => packet.Track == 1);
-        await h.Present(QueueAndTrackTests.Media(100_000, 2), 2);
-        Assert.Equal(3, h.Native.Presented.Count(packet => packet.Track == 2));
+        Assert.Single(h.Native.Presented, packet => packet.Track == 2);
     }
 }

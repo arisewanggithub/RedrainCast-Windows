@@ -1653,6 +1653,9 @@ public sealed class ReceiverServer : IAsyncDisposable
                 }
                 channels = ownedMediaChannels.Where(channel =>
                     channel.mediaTrack == track && channel.mediaIncarnation == incarnation).ToArray();
+                // Unpublish before Abort can wake the reader with a disposal exception.
+                if (mediaChannels[track - 1] is { } current && current.mediaIncarnation == incarnation)
+                    mediaChannels[track - 1] = null;
             }
             foreach (var channel in channels) channel.Abort();
         }
