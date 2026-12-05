@@ -170,13 +170,14 @@ public sealed class VideoRenderWorkerTests
             source.IndexOf("public async ValueTask DisposeAsync()", StringComparison.Ordinal)];
         Assert.Contains("VideoRenderWorker.Run(RenderFrames, () => awake.SetPlaying(false), renderCancellation.Token,", loop);
         Assert.Contains("error => Interlocked.CompareExchange(ref renderFailure, error, null)", loop);
-        Assert.Contains("message => status(message).AsTask().GetAwaiter().GetResult()", loop);
+        Assert.Contains("ThreadDiagnostic, infrastructureFailed:", loop);
         Assert.Contains("while (true)", loop);
         Assert.DoesNotContain("await ", loop);
         Assert.Contains("Volatile.Read(ref renderFailure)", source);
         var dispose = source[source.IndexOf("public async ValueTask DisposeAsync()", StringComparison.Ordinal)..];
-        Assert.True(dispose.IndexOf("await renderTask", StringComparison.Ordinal) <
-            dispose.IndexOf("decoder.Dispose()", StringComparison.Ordinal));
+        var awaitRender = dispose.IndexOf("await ObserveRenderTaskAsync(renderTask, requireReported: true)", StringComparison.Ordinal);
+        var disposeDecoder = dispose.IndexOf("decoder.Dispose()", StringComparison.Ordinal);
+        Assert.True(awaitRender >= 0 && disposeDecoder > awaitRender);
     }
 
     private static void Run(Native native, Action render, Action stop, CancellationToken token = default,

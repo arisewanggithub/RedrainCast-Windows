@@ -32,6 +32,42 @@ public sealed class SourcePickerTests
         Assert.Equal(expected, SourcePickerPolicy.CanSelect(cancelled, closing, role));
 
     [Fact]
+    public void AudioOnlyDoesNotRequireOrOpenAVisualSourceAndCannotEnterFullscreen()
+    {
+        var main = Fixture("MainWindow.xaml");
+        var gate = main[main.IndexOf("private bool CanSend", StringComparison.Ordinal)..
+            main.IndexOf("private void RenderDevices()", StringComparison.Ordinal)];
+        Assert.Contains("(settings.EnableVideo || settings.EnableAudio)", gate);
+        Assert.Contains("private bool HasCaptureSource => source is not null && !source.Closed.IsCancellationRequested", gate);
+        Assert.Contains("if (settings.EnableVideo && !HasCaptureSource)", main);
+        Assert.Contains("await (chooseSource ?? PickSourceAsync)()", main);
+        Assert.Contains("!CanSend || settings.EnableVideo && !HasCaptureSource", main);
+        Assert.Contains("ChooseSource.IsEnabled = SettingsButton.IsEnabled && settings.EnableVideo;", main);
+        Assert.Contains("roles.Role != CastRole.Idle || !settings.EnableVideo", main);
+        Assert.Contains("var selected = selectedSettings.EnableVideo", main);
+        Assert.Contains("await using var outgoingVideo = selected is null ? null :", main);
+        Assert.Contains("video.IsPlaying && !video.IsAudioOnly", main);
+        Assert.Contains("var playing = !video.IsAudioOnly &&", main);
+        Assert.Contains("ReadinessTitle.Text = L(\"ReceivingAudio\")", main);
+        Assert.Contains("ReadinessDetail.Text += \"\\n\" + L(\"StatisticsUnavailable\")", main);
+        Assert.Contains("mode.SelectedIndex == 1 ? \"\\n\" + L(\"StatisticsUnavailable\")", main);
+    }
+
+    [Fact]
+    public void AudioOnlyReceiverExposesLocalStopWithoutStoppingTheListener()
+    {
+        var main = Fixture("MainWindow.xaml");
+        var xaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "MainWindow.xaml"));
+        Assert.Contains("Click=\"StopIncomingAudio_Click\"", xaml);
+        Assert.Contains("StopIncomingAudio.Content = L(\"Stop\")", main);
+        Assert.Contains("StopIncomingAudio.Visibility = role == CastRole.Receiving && video.IsAudioOnly", main);
+        var start = main.IndexOf("private async void StopIncomingAudio_Click", StringComparison.Ordinal);
+        var handler = main[start..main.IndexOf("private async void ChooseSource_Click", start, StringComparison.Ordinal)];
+        Assert.Contains("await current.DisconnectAsync()", handler);
+        Assert.DoesNotContain("StopReceiverAsync", handler);
+    }
+
+    [Fact]
     public void PreviewBudgetIncludesOnlyVisibleAvailableSources()
     {
         var previews = SourcePickerPolicy.VisiblePreviews(Enumerable.Range(0, 40), n => n >= 10, n => n == 11);

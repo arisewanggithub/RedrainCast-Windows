@@ -80,7 +80,8 @@ public sealed class CodecAndAudioTests
     [InlineData("av1", true)]
     public void SettingsPersistAndRequestTheExactCodecAndAudioChoice(string codec, bool audio)
     {
-        var settings = CaptureSettings.ParseInput("1920", "8", 60, "auto", CultureInfo.InvariantCulture, codec, audio).Settings!;
+        var settings = CaptureSettings.ParseInput("1920", "8", 60, "auto", CultureInfo.InvariantCulture, codec, audio).Settings!
+            with { AudioCodec = "raw" };
         Assert.Equal(settings, JsonSerializer.Deserialize<CaptureSettings>(JsonSerializer.Serialize(settings)));
         var request = JsonSerializer.SerializeToElement(settings.Request("Hardware"));
         Assert.Equal(codec, request.GetProperty("video").GetProperty("codec").GetString());

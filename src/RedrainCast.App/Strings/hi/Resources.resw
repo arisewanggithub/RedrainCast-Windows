@@ -5,10 +5,10 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <!-- Canonical catalog. Preserve indexed placeholders exactly; never translate brand names, codec identifiers, IP addresses, PTS, HWND or protocol identifiers. -->
-  <data name="HomeTagline" xml:space="preserve"><value>स्क्रीन भेजें और प्राप्त करें।</value></data>
+  <data name="HomeTagline" xml:space="preserve"><value>वीडियो और ऑडियो भेजें और प्राप्त करें।</value></data>
   <data name="AppDescription" xml:space="preserve"><value>भरोसेमंद स्थानीय नेटवर्क पर स्क्रीन भेजें और प्राप्त करें।</value><comment>Windows package/Start description. RedrainCast is the unchanged application display name.</comment></data>
   <data name="Settings" xml:space="preserve"><value>सेटिंग्स</value></data>
-  <data name="SendScreen" xml:space="preserve"><value>स्क्रीन भेजें</value></data>
+  <data name="SendScreen" xml:space="preserve"><value>कास्ट भेजें</value></data>
   <data name="SendHint" xml:space="preserve"><value>शेयर करना शुरू करने के लिए पास का रिसीवर चुनें।</value></data>
   <data name="ChooseSourceHelp" xml:space="preserve"><value>डिस्प्ले या विंडो चुनें</value></data>
   <data name="ShareSource" xml:space="preserve"><value>डिस्प्ले या विंडो शेयर करें</value></data>
@@ -17,7 +17,7 @@
   <data name="AutoUpdating" xml:space="preserve"><value>अपने-आप अपडेट हो रहा है</value></data>
   <data name="LookingForReceivers" xml:space="preserve"><value>रिसीवर खोजे जा रहे हैं...</value></data>
   <data name="ManualConnect" xml:space="preserve"><value>IP : पोर्ट से कनेक्ट करें</value><comment>IP is a network abbreviation. Preserve the address/port distinction.</comment></data>
-  <data name="ReceiveScreen" xml:space="preserve"><value>स्क्रीन प्राप्त करें</value></data>
+  <data name="ReceiveScreen" xml:space="preserve"><value>कास्ट प्राप्त करें</value></data>
   <data name="Starting" xml:space="preserve"><value>शुरू हो रहा है</value><comment>Readiness banner.</comment></data>
   <data name="OpeningListener" xml:space="preserve"><value>लिसनर खोला जा रहा है...</value></data>
   <data name="ConnectThisPC" xml:space="preserve"><value>इस PC से कनेक्ट करें</value></data>
@@ -81,9 +81,9 @@
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>मौजूदा कैप्चर संदर्भ में सहेजा गया कोडेक उपलब्ध नहीं है। सहेजने से पहले कोई समर्थित कोडेक स्वयं चुनें।</value></data>
   <data name="HelpBody" xml:space="preserve"><value>दोनों डिवाइस पर RedrainCast खोलें: Windows PC या संगत Android डिवाइस। उन्हें एक ही भरोसेमंद स्थानीय नेटवर्क पर रखें।
 
-भेजने वाले डिवाइस पर पास का रिसीवर चुनें और भेजें दबाएँ, या रिसीवर का वर्तमान IP : पोर्ट दर्ज करें। Windows पर शेयर करने के लिए डिस्प्ले या विंडो चुनें।
+भेजने वाले डिवाइस पर पास का रिसीवर चुनें और भेजें दबाएँ, या रिसीवर का वर्तमान IP : पोर्ट दर्ज करें। Windows पर वीडियो साझा करने के लिए डिस्प्ले या विंडो चुनें।
 
-आने वाले कास्ट अपने-आप स्वीकार किए जाते हैं। इस PC पर प्लेबैक पूर्ण स्क्रीन में खुलता है; Enter या F से पूर्ण स्क्रीन चालू या बंद होती है और Esc से उससे बाहर निकलते हैं। कास्ट को भेजने वाले डिवाइस से रोकें।
+आने वाले कास्ट अपने-आप स्वीकार किए जाते हैं। इस PC पर वीडियो प्लेबैक पूर्ण स्क्रीन में खुलता है; Enter या F से पूर्ण स्क्रीन चालू या बंद होती है और Esc से उससे बाहर निकलते हैं। कास्ट को भेजने वाले डिवाइस से रोकें।
 
 यह PC स्क्रीन भेजते समय स्क्रीन प्राप्त करना अस्थायी रूप से रोक देता है और रोकें दबाने के बाद फिर से प्राप्त करने लगता है।
 
@@ -208,4 +208,37 @@
   <data name="Uncapped" xml:space="preserve"><value>असीमित</value></data>
   <data name="UncappedDefault" xml:space="preserve"><value>असीमित (डिफ़ॉल्ट)</value></data>
   <data name="UncappedFpsUnavailable" xml:space="preserve"><value>यह रिसीवर असीमित कैप्चर FPS का समर्थन नहीं करता। रिसीवर अपडेट करें या साझाकरण सेटिंग में सकारात्मक FPS सीमा चुनें।</value></data>
+  <data name="CastingMode" xml:space="preserve"><value>कास्टिंग मोड</value></data>
+  <data name="VideoOnly" xml:space="preserve"><value>केवल वीडियो</value></data>
+  <data name="AudioOnly" xml:space="preserve"><value>केवल ऑडियो</value></data>
+  <data name="VideoAndAudio" xml:space="preserve"><value>वीडियो और ऑडियो</value></data>
+  <data name="AudioSourceOutput" xml:space="preserve"><value>ऑडियो स्रोत: PC का आउटपुट ऑडियो, केवल चुनी गई विंडो का नहीं।</value></data>
+  <data name="ReceivingAudio" xml:space="preserve"><value>ऑडियो प्राप्त हो रहा है</value></data>
+  <data name="AudioOnlyPlaybackHint" xml:space="preserve"><value>ऑडियो चल रहा है।</value></data>
+  <data name="PreparingMedia" xml:space="preserve"><value>आने वाली कास्ट तैयार हो रही है...</value></data>
+  <data name="VideoQueueLimit" xml:space="preserve"><value>वीडियो कतार सीमा</value></data>
+  <data name="AudioQueueLimit" xml:space="preserve"><value>ऑडियो कतार सीमा</value></data>
+  <data name="QueueLimitValue" xml:space="preserve"><value>{0} मिलीसेकंड</value><comment>{0} इंटरफ़ेस भाषा में स्वरूपित मिलीसेकंड अवधि।</comment></data>
+  <data name="ChooseCastingMode" xml:space="preserve"><value>केवल वीडियो, केवल ऑडियो या वीडियो और ऑडियो चुनें।</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>हर चालू ट्रैक के लिए 250, 500, 750 या 1000 मिलीसेकंड चुनें।</value></data>
+  <data name="MediaModeHelp" xml:space="preserve"><value>सेटिंग में केवल वीडियो, केवल ऑडियो या वीडियो और ऑडियो चुनें। केवल ऑडियो के लिए डिस्प्ले या विंडो आवश्यक नहीं है और प्लेबैक के दौरान होम स्क्रीन बनी रहती है। फ़ुलस्क्रीन नियंत्रण वीडियो के लिए हैं। ऑडियो साझा करने से PC का आउटपुट ऑडियो भेजा जाता है और स्थानीय प्लेबैक म्यूट होता है।</value></data>
+  <data name="TelemetryReports" xml:space="preserve"><value>उन्नत: सत्र रिपोर्ट</value></data>
+  <data name="TelemetryClear" xml:space="preserve"><value>सभी रिपोर्ट मिटाएँ</value></data>
+  <data name="TelemetryPrivacy" xml:space="preserve"><value>स्थानीय प्रेषक सत्र मेटाडेटा और समर्थित होने पर रिसीवर टेलीमेट्री। केवल दबाव से प्रसारण विफल नहीं होता। कोई मीडिया, नाम, पता या त्रुटि पाठ नहीं। कुछ भी अपलोड नहीं होता। 7 दिनों तक अधिकतम 8 रिपोर्ट, प्रत्येक 2 MiB। सहेजें चयनित रिपोर्ट निर्यात करता है।</value></data>
+  <data name="TelemetryEmpty" xml:space="preserve"><value>कोई रिपोर्ट चयनित नहीं है।</value></data>
+  <data name="TelemetrySummary" xml:space="preserve"><value>स्थानीय कारण: {0}
+रिसीवर के अपूर्ण फ़्लैग (0 = पूर्ण): {1}
+प्रतिधारण चूक: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
+  <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>कोई स्थानीय विफलता दर्ज नहीं</value></data>
+  <data name="RemoteLiveConsent" xml:space="preserve"><value>दूरस्थ लाइव टेलीमेट्री की अनुमति दें</value></data>
+  <data name="RemoteLiveWarning" xml:space="preserve"><value>न एन्क्रिप्शन है, न प्रमाणीकरण। इस पीसी तक पहुँचने वाला कोई भी व्यक्ति लाइव टेलीमेट्री पढ़ सकता है। केवल विश्वसनीय नेटवर्क उपयोग करें और पोर्ट फ़ॉरवर्ड न करें। दूसरे उपकरण के मान अविश्वसनीय हैं।</value></data>
+  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>लाइव टेलीमेट्री पता: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
+  <data name="RemoteLiveInactive" xml:space="preserve"><value>अनुपलब्ध या बंद</value></data>
+  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>रिमोट लाइव टेलीमेट्री और डायग्नोस्टिक रिकॉर्ड की अनुमति दें</value></data>
+  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>संरचित सत्र, रिकवरी और समय रिकॉर्ड अभी उपलब्ध नहीं हैं। बाद में समर्थन मिलने पर अनुमति देने से कोई भी कनेक्ट कर सकने वाला उपकरण बिना प्रमाणीकरण या एन्क्रिप्शन के उन्हें पढ़ सकेगा।</value></data>
+  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>उपलब्ध होने पर डायग्नोस्टिक रिकॉर्ड की अनुमति दें</value></data>
+  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>इस अनुमति को रखने के लिए सहेजें। डायग्नोस्टिक रिकॉर्ड अभी उपलब्ध नहीं हैं।</value></data>
+  <data name="AudioCodec" xml:space="preserve"><value>ऑडियो कोडेक</value></data>
+  <data name="AudioBitrate" xml:space="preserve"><value>एन्कोडेड ऑडियो बिटरेट (16-512 kbps)</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>AAC या Opus चुनें और 16 से 512 kbps की ऑडियो बिटरेट दर्ज करें (दशमलव के बाद अधिकतम तीन अंक)।</value></data>
 </root>

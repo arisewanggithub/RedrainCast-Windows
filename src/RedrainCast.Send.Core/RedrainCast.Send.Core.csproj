@@ -8,4 +8,7 @@
     <Content Include="ToneMaps\manifest.json" Link="licenses\tone-map-provenance.json"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="SharpZipLib" Version="1.4.2" />
+  </ItemGroup>
 </Project>

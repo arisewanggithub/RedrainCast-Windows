@@ -5,10 +5,10 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <!-- Canonical catalog. Preserve indexed placeholders exactly; never translate brand names, codec identifiers, IP addresses, PTS, HWND or protocol identifiers. -->
-  <data name="HomeTagline" xml:space="preserve"><value>傳送與接收畫面。</value></data>
+  <data name="HomeTagline" xml:space="preserve"><value>傳送與接收視訊和音訊。</value></data>
   <data name="AppDescription" xml:space="preserve"><value>在信任的區域網路上傳送與接收畫面。</value><comment>Windows package/Start description. RedrainCast is the unchanged application display name.</comment></data>
   <data name="Settings" xml:space="preserve"><value>設定</value></data>
-  <data name="SendScreen" xml:space="preserve"><value>傳送畫面</value></data>
+  <data name="SendScreen" xml:space="preserve"><value>傳送投放</value></data>
   <data name="SendHint" xml:space="preserve"><value>選擇附近的接收端，即可開始分享。</value></data>
   <data name="ChooseSourceHelp" xml:space="preserve"><value>選擇顯示器或視窗</value></data>
   <data name="ShareSource" xml:space="preserve"><value>分享顯示器或視窗</value></data>
@@ -17,7 +17,7 @@
   <data name="AutoUpdating" xml:space="preserve"><value>自動更新中</value></data>
   <data name="LookingForReceivers" xml:space="preserve"><value>正在尋找接收端...</value></data>
   <data name="ManualConnect" xml:space="preserve"><value>透過 IP : 連接埠連線</value><comment>IP is a network abbreviation. Preserve the address/port distinction.</comment></data>
-  <data name="ReceiveScreen" xml:space="preserve"><value>接收畫面</value></data>
+  <data name="ReceiveScreen" xml:space="preserve"><value>接收投放</value></data>
   <data name="Starting" xml:space="preserve"><value>正在啟動</value><comment>Readiness banner.</comment></data>
   <data name="OpeningListener" xml:space="preserve"><value>正在開啟接聽程式...</value></data>
   <data name="ConnectThisPC" xml:space="preserve"><value>連線至這部電腦</value></data>
@@ -81,9 +81,9 @@
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>目前的擷取環境無法使用已儲存的編解碼器。儲存前，請明確選取支援的編解碼器。</value></data>
   <data name="HelpBody" xml:space="preserve"><value>在兩部裝置上開啟 RedrainCast：可使用 Windows 電腦或相容的 Android 裝置。請讓兩者保持連線至同一個信任的區域網路。
 
-在傳送端選擇附近的接收端並按「傳送」，或輸入接收端目前的 IP : 連接埠。在 Windows 上，請選擇要分享的顯示器或視窗。
+在傳送端選擇附近的接收端並按「傳送」，或輸入接收端目前的 IP : 連接埠。在 Windows 上分享視訊時，請選擇顯示器或視窗。
 
-收到的投放會自動接受。在這部電腦上，播放會以全螢幕開啟；按 Enter 或 F 可切換全螢幕，按 Esc 可離開全螢幕。請從傳送端停止投放。
+收到的投放會自動接受。在這部電腦上，視訊播放會以全螢幕開啟；按 Enter 或 F 可切換全螢幕，按 Esc 可離開全螢幕。請從傳送端停止投放。
 
 這部電腦會在傳送期間暫停接收，並在按下「停止」後恢復接收。
 
@@ -208,4 +208,37 @@
   <data name="Uncapped" xml:space="preserve"><value>不限影格率</value></data>
   <data name="UncappedDefault" xml:space="preserve"><value>不限影格率（預設）</value></data>
   <data name="UncappedFpsUnavailable" xml:space="preserve"><value>此接收端不支援不限影格率的擷取。請更新接收端，或在分享設定中選擇大於零的影格率上限。</value></data>
+  <data name="CastingMode" xml:space="preserve"><value>投放模式</value></data>
+  <data name="VideoOnly" xml:space="preserve"><value>僅視訊</value></data>
+  <data name="AudioOnly" xml:space="preserve"><value>僅音訊</value></data>
+  <data name="VideoAndAudio" xml:space="preserve"><value>視訊和音訊</value></data>
+  <data name="AudioSourceOutput" xml:space="preserve"><value>音訊來源：電腦輸出音訊，而非僅所選視窗的音訊。</value></data>
+  <data name="ReceivingAudio" xml:space="preserve"><value>正在接收音訊</value></data>
+  <data name="AudioOnlyPlaybackHint" xml:space="preserve"><value>正在播放音訊。</value></data>
+  <data name="PreparingMedia" xml:space="preserve"><value>正在準備接收投放...</value></data>
+  <data name="VideoQueueLimit" xml:space="preserve"><value>視訊佇列時間上限</value></data>
+  <data name="AudioQueueLimit" xml:space="preserve"><value>音訊佇列時間上限</value></data>
+  <data name="QueueLimitValue" xml:space="preserve"><value>{0} 毫秒</value><comment>{0} 使用介面語言格式的佇列時間（毫秒）。</comment></data>
+  <data name="ChooseCastingMode" xml:space="preserve"><value>請選擇僅視訊、僅音訊或視訊和音訊。</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>請為每個啟用的軌道選擇 250、500、750 或 1000 毫秒。</value></data>
+  <data name="MediaModeHelp" xml:space="preserve"><value>在設定中選擇僅視訊、僅音訊或視訊和音訊。僅音訊無需選擇顯示器或視窗，播放時保留在主畫面。全螢幕控制僅適用於視訊。音訊共用傳送電腦輸出音訊並將本機播放靜音。</value></data>
+  <data name="TelemetryReports" xml:space="preserve"><value>進階：工作階段報告</value></data>
+  <data name="TelemetryClear" xml:space="preserve"><value>清除所有報告</value></data>
+  <data name="TelemetryPrivacy" xml:space="preserve"><value>儲存本機傳送端工作階段中繼資料，以及支援時的接收端遙測資料。出現壓力不代表投放失敗。不含媒體、名稱、位址或錯誤文字。不會上傳。最多保留8份報告，每份2 MiB，保留7天。儲存會匯出所選報告。</value></data>
+  <data name="TelemetryEmpty" xml:space="preserve"><value>未選取報告。</value></data>
+  <data name="TelemetrySummary" xml:space="preserve"><value>本機原因：{0}
+接收端不完整旗標（0 = 完整）：{1}
+保留時省略數量：{2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
+  <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>未記錄本機故障</value></data>
+  <data name="RemoteLiveConsent" xml:space="preserve"><value>允許遠端即時遙測</value></data>
+  <data name="RemoteLiveWarning" xml:space="preserve"><value>連線未加密且不驗證身分。任何能存取此電腦的人都可以讀取即時遙測。請僅在可信任網路使用，切勿轉送連接埠。對方提供的數值不可信任。</value></data>
+  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>即時遙測位址：{0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
+  <data name="RemoteLiveInactive" xml:space="preserve"><value>無法使用或已關閉</value></data>
+  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>允許遠端即時遙測和診斷記錄</value></data>
+  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>結構化工作階段、復原和時間記錄目前無法使用。若日後支援，允許後任何可連線的裝置都能在未經驗證或加密的情況下讀取這些記錄。</value></data>
+  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>可用時允許診斷記錄</value></data>
+  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>儲存以保留此權限。診斷記錄目前無法使用。</value></data>
+  <data name="AudioCodec" xml:space="preserve"><value>音訊編解碼器</value></data>
+  <data name="AudioBitrate" xml:space="preserve"><value>編碼音訊位元率（16-512 kbps）</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>請選擇 AAC 或 Opus，並輸入 16 至 512 kbps 的音訊位元率（最多三位小數）。</value></data>
 </root>

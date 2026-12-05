@@ -5,10 +5,10 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <!-- Canonical catalog. Preserve indexed placeholders exactly; never translate brand names, codec identifiers, IP addresses, PTS, HWND or protocol identifiers. -->
-  <data name="HomeTagline" xml:space="preserve"><value>Ekran gönderin ve alın.</value></data>
+  <data name="HomeTagline" xml:space="preserve"><value>Video ve ses gönderin ve alın.</value></data>
   <data name="AppDescription" xml:space="preserve"><value>Güvenilir yerel ağlarda ekran gönderin ve alın.</value><comment>Windows package/Start description. RedrainCast is the unchanged application display name.</comment></data>
   <data name="Settings" xml:space="preserve"><value>Ayarlar</value></data>
-  <data name="SendScreen" xml:space="preserve"><value>Ekran gönder</value></data>
+  <data name="SendScreen" xml:space="preserve"><value>Yayın gönder</value></data>
   <data name="SendHint" xml:space="preserve"><value>Paylaşmaya başlamak için yakındaki bir alıcıyı seçin.</value></data>
   <data name="ChooseSourceHelp" xml:space="preserve"><value>Bir ekran veya pencere seçin</value></data>
   <data name="ShareSource" xml:space="preserve"><value>Bir ekran veya pencere paylaş</value></data>
@@ -17,7 +17,7 @@
   <data name="AutoUpdating" xml:space="preserve"><value>Otomatik güncelleniyor</value></data>
   <data name="LookingForReceivers" xml:space="preserve"><value>Alıcılar aranıyor...</value></data>
   <data name="ManualConnect" xml:space="preserve"><value>IP : Bağlantı noktası ile bağlan</value><comment>IP is a network abbreviation. Preserve the address/port distinction.</comment></data>
-  <data name="ReceiveScreen" xml:space="preserve"><value>Ekran al</value></data>
+  <data name="ReceiveScreen" xml:space="preserve"><value>Yayın al</value></data>
   <data name="Starting" xml:space="preserve"><value>BAŞLATILIYOR</value><comment>Readiness banner.</comment></data>
   <data name="OpeningListener" xml:space="preserve"><value>Dinleyici açılıyor...</value></data>
   <data name="ConnectThisPC" xml:space="preserve"><value>Bu bilgisayara bağlan</value></data>
@@ -81,9 +81,9 @@
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>Kaydedilen codec bileşeni bu yakalama bağlamında kullanılamıyor. Kaydetmeden önce desteklenen bir codec bileşenini kendiniz seçin.</value></data>
   <data name="HelpBody" xml:space="preserve"><value>Her iki cihazda da RedrainCast uygulamasını açın: Windows bilgisayarlar veya uyumlu Android cihazlar. Cihazları aynı güvenilir yerel ağa bağlı tutun.
 
-Gönderende yakındaki bir alıcıyı seçip Gönder düğmesine basın veya alıcının geçerli IP : Bağlantı noktası bilgisini girin. Windows üzerinde paylaşılacak bir ekran veya pencere seçin.
+Gönderende yakındaki bir alıcıyı seçip Gönder düğmesine basın veya alıcının geçerli IP : Bağlantı noktası bilgisini girin. Windows üzerinde video için paylaşılacak bir ekran veya pencere seçin.
 
-Gelen yayınlar otomatik olarak kabul edilir. Bu bilgisayarda oynatma tam ekranda açılır; Enter veya F tam ekran modunu açıp kapatır, Esc ise bu moddan çıkar. Yayını gönderen cihazdan durdurun.
+Gelen yayınlar otomatik olarak kabul edilir. Bu bilgisayarda video oynatma tam ekranda açılır; Enter veya F tam ekran modunu açıp kapatır, Esc ise bu moddan çıkar. Yayını gönderen cihazdan durdurun.
 
 Bu bilgisayar, gönderim sırasında alımı duraklatır ve Durdur düğmesine basıldıktan sonra sürdürür.
 
@@ -208,4 +208,37 @@ Canlı önizlemeler yereldir ve yalnızca bu seçici açıkken çalışır.</val
   <data name="Uncapped" xml:space="preserve"><value>Sınırsız</value></data>
   <data name="UncappedDefault" xml:space="preserve"><value>Sınırsız (varsayılan)</value></data>
   <data name="UncappedFpsUnavailable" xml:space="preserve"><value>Bu alıcı sınırsız yakalama FPS değerini desteklemiyor. Alıcıyı güncelleyin veya paylaşım ayarlarında pozitif bir FPS sınırı seçin.</value></data>
+  <data name="CastingMode" xml:space="preserve"><value>Yayın modu</value></data>
+  <data name="VideoOnly" xml:space="preserve"><value>Yalnızca video</value></data>
+  <data name="AudioOnly" xml:space="preserve"><value>Yalnızca ses</value></data>
+  <data name="VideoAndAudio" xml:space="preserve"><value>Video ve ses</value></data>
+  <data name="AudioSourceOutput" xml:space="preserve"><value>Ses kaynağı: yalnızca seçili pencere değil, bilgisayarın ses çıkışı.</value></data>
+  <data name="ReceivingAudio" xml:space="preserve"><value>Ses alınıyor</value></data>
+  <data name="AudioOnlyPlaybackHint" xml:space="preserve"><value>Ses çalınıyor.</value></data>
+  <data name="PreparingMedia" xml:space="preserve"><value>Gelen yayın hazırlanıyor...</value></data>
+  <data name="VideoQueueLimit" xml:space="preserve"><value>Video kuyruğu sınırı</value></data>
+  <data name="AudioQueueLimit" xml:space="preserve"><value>Ses kuyruğu sınırı</value></data>
+  <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} arayüz dilinde biçimlendirilmiş milisaniye süresi.</comment></data>
+  <data name="ChooseCastingMode" xml:space="preserve"><value>Yalnızca video, yalnızca ses veya video ve ses seçin.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Etkin her parça için 250, 500, 750 veya 1000 ms seçin.</value></data>
+  <data name="MediaModeHelp" xml:space="preserve"><value>Ayarlarda yalnızca video, yalnızca ses veya video ve ses seçin. Yalnızca ses ekran veya pencere gerektirmez ve çalarken ana ekranda kalır. Tam ekran kontrolleri video içindir. Ses paylaşımı bilgisayarın ses çıkışını gönderir ve yerel çalmayı susturur.</value></data>
+  <data name="TelemetryReports" xml:space="preserve"><value>Gelişmiş: oturum raporları</value></data>
+  <data name="TelemetryClear" xml:space="preserve"><value>Tüm raporları temizle</value></data>
+  <data name="TelemetryPrivacy" xml:space="preserve"><value>Yerel gönderici oturum meta verileri ve destekleniyorsa alıcı telemetrisi. Yalnızca baskı, yayın hatası anlamına gelmez. Medya, ad, adres veya hata metni yok. Yükleme yapılmaz. 7 gün boyunca her biri 2 MiB olan en fazla 8 rapor. Kaydet, seçili raporu dışa aktarır.</value></data>
+  <data name="TelemetryEmpty" xml:space="preserve"><value>Rapor seçilmedi.</value></data>
+  <data name="TelemetrySummary" xml:space="preserve"><value>Yerel neden: {0}
+Alıcı eksiklik bayrakları (0 = tam): {1}
+Saklama eksiltmeleri: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
+  <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Kaydedilmiş yerel hata yok</value></data>
+  <data name="RemoteLiveConsent" xml:space="preserve"><value>Uzaktan canlı telemetriye izin ver</value></data>
+  <data name="RemoteLiveWarning" xml:space="preserve"><value>Şifreleme ve kimlik doğrulama yoktur. Bu bilgisayara ulaşabilen herkes canlı telemetriyi okuyabilir. Yalnızca güvenilir ağ kullanın ve bağlantı noktasını yönlendirmeyin. Diğer cihazın değerleri güvenilir değildir.</value></data>
+  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Canlı telemetri adresi: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
+  <data name="RemoteLiveInactive" xml:space="preserve"><value>Kullanılamıyor veya kapalı</value></data>
+  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Uzaktan canlı telemetriye ve tanılama kayıtlarına izin ver</value></data>
+  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Yapılandırılmış oturum, kurtarma ve zamanlama kayıtları henüz kullanılamıyor. Daha sonra desteklenirse izin vermeniz, bağlanabilen herkesin bunları kimlik doğrulama veya şifreleme olmadan okumasına olanak tanır.</value></data>
+  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Kullanılabilir olduğunda tanılama kayıtlarına izin ver</value></data>
+  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Bu izni korumak için kaydedin. Tanılama kayıtları henüz kullanılamıyor.</value></data>
+  <data name="AudioCodec" xml:space="preserve"><value>Ses codec bileşeni</value></data>
+  <data name="AudioBitrate" xml:space="preserve"><value>Kodlanmış ses bit hızı (16-512 kbps)</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>AAC veya Opus seçin ve 16 ile 512 kbps arasında bir ses bit hızı girin (en fazla üç ondalık basamak).</value></data>
 </root>

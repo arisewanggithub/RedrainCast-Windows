@@ -109,8 +109,9 @@ public sealed class DiscoveryTable
         Expire(now);
         if (payload.Length > 1024) throw new ProtocolException("Discovery packet exceeds 1024 bytes.");
         var json = StrictJson.Parse(payload);
-        if (StrictJson.String(json, "protocol", 32) != "screencopy" ||
-            StrictJson.Integer(json, "version") != Wire.Version) return false;
+        if (StrictJson.String(json, "protocol", 32) != "screencopy") return false;
+        var version = StrictJson.Integer(json, "version");
+        if (version != Wire.Version) return false;
         var name = StrictJson.String(json, "name", 80);
         var port = StrictJson.Integer(json, "port");
         var state = StrictJson.String(json, "state", 16);

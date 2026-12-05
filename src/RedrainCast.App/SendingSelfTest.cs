@@ -40,7 +40,7 @@ public sealed partial class MainWindow
                 await ExerciseAsync(cast: false);
                 checks.Add("A manually entered destination exposes inline Cancel during real TCP negotiation and clears after cancellation.");
                 await ExerciseAsync(cast: true);
-                checks.Add("Own-window hardware casting shows inline Casting/Stop and actual encoder details; discovery expiry retains Stop through acknowledged cleanup.");
+                checks.Add("Own-window hardware casting shows inline Casting/Stop and actual encoder details; discovery expiry retains Stop through acknowledged cleanup. Loopback recovery proofs are synthetic admission acknowledgements, not decoded playback.");
                 if (!diagnostics.Any(line => line.Contains("Sender video startup:", StringComparison.Ordinal)) ||
                     !diagnostics.Any(line => line.Contains("Sender session ended:", StringComparison.Ordinal) &&
                         line.Contains("notifications=", StringComparison.Ordinal) && line.Contains("encoder=", StringComparison.Ordinal) &&
@@ -77,7 +77,12 @@ public sealed partial class MainWindow
                 if ((await Wire.ReadAsync(stream, timeout.Token)).Type != MessageType.Hello)
                     throw new InvalidOperationException("Inline UI test expected sender HELLO.");
                 await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0,
-                    JsonData.Object(("role", "receiver"), ("versions", JsonData.Value(new[] { 3 })), ("name", "Inline UI test"))), timeout.Token);
+                    JsonData.Object(("role", "receiver"), ("versions", JsonData.Value(new[] { 4 })),
+                        ("name", "Inline UI test"), ("uncappedFps", true),
+                        ("streamRecovery", true), ("streamRecoveryVersion", StreamRecovery.Version),
+                        ("audioRecoveryCommitRevision", StreamRecovery.AudioCommitRevision),
+                        ("videoClockVersion", TrackNegotiation.Version),
+                        ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue))), timeout.Token);
                 var request = await Wire.ReadAsync(stream, timeout.Token);
                 if (request.Type != MessageType.SessionRequest)
                     throw new InvalidOperationException("Inline UI test expected SESSION_REQUEST.");
@@ -89,10 +94,13 @@ public sealed partial class MainWindow
                     return;
                 }
                 var mediaToken = new string('A', 64);
+                var options = ReceiverOptionProtocol.Parse(request.Json(), ReceiverOptionCapabilities.Implemented);
+                ReceiverOptionProtocol.RequireTracks(options, video: true, audio: false);
                 await Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, request.Session,
-                    JsonData.Object(("tracks", JsonData.Value(new[] { 1 })), ("mediaToken", mediaToken))), timeout.Token);
-                using var videoPeer = await AttachAsync("video");
-                using var audioPeer = await AttachAsync("audio");
+                    JsonData.Object(("tracks", JsonData.Value(new[] { 1 })), ("mediaToken", mediaToken),
+                        ("receiverOptions", ReceiverOptionProtocol.WireValue(options)))), timeout.Token);
+                var (videoPeer, laneIncarnation) = await AttachAsync("video");
+                using var videoPeerLifetime = videoPeer;
                 using var mediaStop = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
                 using var controlWriter = new SemaphoreSlim(1);
                 var videoInput = new InlineVideoReadStream(videoPeer.GetStream());
@@ -118,12 +126,12 @@ public sealed partial class MainWindow
                             case MessageType.Stop:
                                 var reason = StrictJson.String(message.Json(), "reason", 1024);
                                 Interlocked.Exchange(ref stopSeen, 1);
-                                await videoPump.WaitAsync(timeout.Token);
-                                if (!videoEof || encodedFrames == 0 || encodedBytes == 0)
-                                    throw new InvalidOperationException("Inline UI test Stop requires prior encoded frames and frame-boundary media EOF.");
                                 await WriteControlAsync(Message.Control(MessageType.SessionEnd, request.Session,
                                     JsonData.Object(("reason", reason))));
-                                Diagnostic($"Inline peer terminal: stop=true; sessionMatched=true; mediaEofBeforeSessionEnd=true; " +
+                                await videoPump.WaitAsync(timeout.Token);
+                                if (!videoEof || encodedFrames == 0 || encodedBytes == 0)
+                                    throw new InvalidOperationException("Inline UI test Stop requires encoded frames and frame-boundary media EOF after acknowledgement.");
+                                Diagnostic($"Inline peer terminal: stop=true; sessionMatched=true; mediaEofAfterSessionEnd=true; " +
                                     $"sessionEndWritten=true; encodedFrames={encodedFrames}; encodedBytes={encodedBytes}.");
                                 return;
                             default:
@@ -138,19 +146,22 @@ public sealed partial class MainWindow
                     catch (OperationCanceledException) when (mediaStop.IsCancellationRequested) { }
                 }
 
-                async Task<TcpClient> AttachAsync(string channel)
+                async Task<(TcpClient Socket, int Incarnation)> AttachAsync(string channel)
                 {
                     var socket = await listener.AcceptTcpClientAsync(timeout.Token);
                     try
                     {
                         var hello = await Wire.ReadAsync(socket.GetStream(), timeout.Token);
+                        var helloJson = hello.Json();
+                        var incarnation = StrictJson.Integer(helloJson, "incarnation");
                         if (hello.Type != MessageType.Hello || hello.Session != request.Session ||
-                            StrictJson.String(hello.Json(), "channel", 16) != channel ||
-                            StrictJson.String(hello.Json(), "token", 64) != mediaToken)
+                            StrictJson.String(helloJson, "role", 16) != "media" ||
+                            StrictJson.String(helloJson, "channel", 16) != channel ||
+                            StrictJson.String(helloJson, "token", 64) != mediaToken || incarnation <= 0)
                             throw new InvalidOperationException("Invalid inline test media attachment.");
                         await Wire.WriteAsync(socket.GetStream(), Message.Control(MessageType.Hello, request.Session,
-                            JsonData.Object(("channel", channel))), timeout.Token);
-                        return socket;
+                            JsonData.Object(("channel", channel), ("incarnation", incarnation))), timeout.Token);
+                        return (socket, incarnation);
                     }
                     catch { socket.Dispose(); throw; }
                 }
@@ -167,6 +178,9 @@ public sealed partial class MainWindow
                     byte[] configuration = [];
                     long previousPts = -1;
                     var configured = false;
+                    uint currentGeneration = 0;
+                    var currentIncarnation = 0;
+                    var proven = false;
                     while (true)
                     {
                         var boundary = videoInput.BytesRead;
@@ -181,12 +195,15 @@ public sealed partial class MainWindow
                                 $"encodedBytes={encodedBytes}; stopSeen={Volatile.Read(ref stopSeen) != 0}; controlReaderRetained=true.");
                             return;
                         }
-                        if (message.Session != request.Session || message.Track != 1 || message.Generation != 1)
-                            throw new InvalidOperationException("Inline UI test video changed its session, track, or generation.");
+                        if (message.Session != request.Session || message.Track != 1)
+                            throw new InvalidOperationException("Inline UI test video changed its session or track.");
                         if (message.Type == MessageType.StreamConfig)
                         {
-                            if (configured) throw new InvalidOperationException("Inline UI test received duplicate video configuration.");
                             var json = message.Json();
+                            var incarnation = StrictJson.Integer(json, "incarnation");
+                            if (incarnation != laneIncarnation || message.Generation < currentGeneration ||
+                                message.Generation == currentGeneration && incarnation <= currentIncarnation)
+                                throw new InvalidOperationException("Inline UI test received stale lane configuration.");
                             if (StrictJson.String(json, "codec", 16) != settings.VideoCodec ||
                                 !json.TryGetProperty("csd", out var csd) ||
                                 csd.ValueKind != System.Text.Json.JsonValueKind.Array || csd.GetArrayLength() != 1)
@@ -195,19 +212,32 @@ public sealed partial class MainWindow
                             VideoBitstream.ValidateConfiguration(settings.VideoCodec, configuration,
                                 StrictJson.Integer(json, "width"), StrictJson.Integer(json, "height"));
                             configured = true;
-                            await WriteControlAsync(new(MessageType.StreamReady, request.Session, 1, 1, -1, 0,
-                                """{"ok":true}"""u8.ToArray()));
+                            currentGeneration = message.Generation;
+                            currentIncarnation = incarnation;
+                            proven = false;
+                            await WriteControlAsync(new(MessageType.StreamReady, request.Session, 1,
+                                currentGeneration, -1, 0, JsonData.Bytes(JsonData.Object(
+                                    ("ok", true), ("incarnation", currentIncarnation)))));
                         }
                         else if (message.Type != MessageType.VideoFrame)
                             throw new InvalidOperationException($"Unexpected inline test video packet: {message.Type}.");
                         else
                         {
-                            if (!configured || message.PtsUs < previousPts)
+                            if (!configured || message.Generation != currentGeneration || message.PtsUs < previousPts)
                                 throw new InvalidOperationException("Inline UI test video lacks configuration or monotonic timestamps.");
                             VideoBitstream.ValidateFrame(settings.VideoCodec, message.Payload, configuration);
                             var key = VideoBitstream.IsKeyFrame(settings.VideoCodec, message.Payload, configuration);
-                            if (key != (message.Flags == 1) || encodedFrames == 0 && !key)
+                            if (key != (message.Flags == 1) || !proven && !key)
                                 throw new InvalidOperationException("Inline UI test video has invalid random-access flags or first frame.");
+                            if (!proven)
+                            {
+                                foreach (var proofState in new[] { StreamRecovery.Key, StreamRecovery.Complete })
+                                    await WriteControlAsync(Message.Control(MessageType.Status, request.Session,
+                                        JsonData.Object(("state", proofState), ("message", "Synthetic inline admission"),
+                                            ("track", 1), ("generation", currentGeneration), ("incarnation", currentIncarnation),
+                                            ("keyPtsUs", StreamRecovery.Timestamp(message.PtsUs)))));
+                                proven = true;
+                            }
                             previousPts = message.PtsUs;
                             encodedFrames++;
                             encodedBytes += message.Payload.Length;

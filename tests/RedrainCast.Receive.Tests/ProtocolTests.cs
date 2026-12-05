@@ -19,28 +19,59 @@ public sealed class ProtocolTests
     public async Task RotationFlagsRoundTripWithoutChangingPtsOrPayload(uint flags, int degrees)
     {
         var packet = new Packet(PacketType.VideoFrame, 1, 1, 1, 1234567890123, flags, [1, 2, 3]);
-        using var stream = new MemoryStream();
-        await Wire.WriteAsync(stream, packet);
-        stream.Position = 0;
-        var result = await Wire.ReadAsync(stream);
-        Assert.Equal(degrees, result.VideoRotationDegrees);
-        Assert.Equal(flags, result.Flags);
-        Assert.Equal(packet.PtsUs, result.PtsUs);
+        foreach (var version in new[] { Wire.Version })
+        {
+            using var stream = new MemoryStream();
+            await Wire.WriteAsync(stream, packet, version: version);
+            stream.Position = 0;
+            var result = await Wire.ReadAsync(stream, version: version);
+            Assert.Equal(degrees, result.VideoRotationDegrees);
+            Assert.Equal(flags, result.Flags);
+            Assert.Equal(packet.PtsUs, result.PtsUs);
+            Assert.Equal(packet.Payload, result.Payload);
+        }
+    }
+
+    [Fact]
+    public async Task HeaderIsExactlyBigEndianV4()
+    {
+        var packet = new Packet(PacketType.VideoFrame, 0x0102030405060708, 1, 2, 0x1112131415161718, 1, [0xAA]);
+        using var output = new MemoryStream();
+        await Wire.WriteAsync(output, packet, version: Wire.Version);
+        Assert.Equal("53435059000400080000000100000001010203040506070800000001000000021112131415161718AA",
+            Convert.ToHexString(output.ToArray()));
+        output.Position = 0;
+        var result = await Wire.ReadAsync(output, version: Wire.Version);
+        Assert.Equal(packet with { Payload = result.Payload }, result);
         Assert.Equal(packet.Payload, result.Payload);
     }
 
     [Fact]
-    public async Task HeaderIsExactlyBigEndianV3()
+    public async Task AudioRecoveryCommitUsesTrackedV4AudioHeader()
     {
-        var packet = new Packet(PacketType.VideoFrame, 0x0102030405060708, 1, 2, 0x1112131415161718, 1, [0xAA]);
+        var packet = new Packet(PacketType.AudioRecoveryCommit, 5, 2, 3, -1, 0,
+            """{"incarnation":1,"readyNonce":"0123456789abcdef0123456789abcdef","recoveryPtsUs":"42"}"""u8.ToArray());
         using var output = new MemoryStream();
         await Wire.WriteAsync(output, packet);
-        Assert.Equal("53435059000300080000000100000001010203040506070800000001000000021112131415161718AA",
-            Convert.ToHexString(output.ToArray()));
+        Assert.Equal(16, BinaryPrimitives.ReadUInt16BigEndian(output.ToArray().AsSpan(6)));
         output.Position = 0;
         var result = await Wire.ReadAsync(output);
         Assert.Equal(packet with { Payload = result.Payload }, result);
         Assert.Equal(packet.Payload, result.Payload);
+    }
+
+    [Theory]
+    [InlineData("1.0")]
+    [InlineData("1e0")]
+    [InlineData("true")]
+    [InlineData("\"1\"")]
+    [InlineData("2")]
+    public void InvalidHelloCommitRevisionReportsVersion(string value)
+    {
+        var packet = new Packet(PacketType.Hello, 0, 0, 0, -1, 0,
+            Encoding.UTF8.GetBytes($"{{\"audioRecoveryCommitRevision\":{value}}}"));
+        var error = Assert.Throws<ProtocolException>(() => packet.Object());
+        Assert.Equal("VERSION", error.Code);
     }
 
     [Fact]
@@ -77,6 +108,9 @@ public sealed class ProtocolTests
     [InlineData(9, 1, 0, 1, 1, 0, 0)]
     [InlineData(8, 1, 8, 1, 1, 0, 0)]
     [InlineData(9, 1, 1, 2, 1, 0, 0)]
+    [InlineData(16, 2, 0, 1, 1, -1, 0)]
+    [InlineData(16, 2, 1, 2, 1, -1, 0)]
+    [InlineData(16, 2, 0, 2, 1, 0, 0)]
     [InlineData(1, 1, 2, 0, 0, -1, 0)]
     [InlineData(8, 1, 0, 1, 0, 0, 0)]
     [InlineData(8, 1, 0, 1, 1, -1, 0)]
@@ -87,7 +121,7 @@ public sealed class ProtocolTests
     {
         var header = new byte[40];
         "SCPY"u8.CopyTo(header);
-        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4), 3);
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4), Wire.Version);
         BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(6), (ushort)type);
         BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(8), length);
         BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(12), flags);
@@ -96,7 +130,9 @@ public sealed class ProtocolTests
         BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(28), generation);
         BinaryPrimitives.WriteInt64BigEndian(header.AsSpan(32), pts);
         using var input = new MemoryStream(header);
-        await Assert.ThrowsAsync<ProtocolException>(async () => await Wire.ReadAsync(input));
+        var error = await Assert.ThrowsAsync<ProtocolException>(
+            async () => await Wire.ReadAsync(input, version: Wire.Version));
+        Assert.Equal("PROTOCOL", error.Code);
     }
 
     [Theory]

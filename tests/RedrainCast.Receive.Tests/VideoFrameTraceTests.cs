@@ -9,6 +9,45 @@ namespace RedrainCast.Receive.Tests;
 public sealed class VideoFrameTraceTests
 {
     [Fact]
+    public async Task StopFreezesConcurrentProducersAndPreservesOrderedSnapshot()
+    {
+        var detached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishCopy = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var buffer = new VideoTraceBuffer(true, capacity: 3, durationTicks: 10,
+            snapshotDetached: () => { detached.TrySetResult(); finishCopy.Task.GetAwaiter().GetResult(); });
+        buffer.Add("receive", 7, 1, 0, 100);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = Enumerable.Range(0, 3)
+            .Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+        var producers = started.Select((signal, index) => Task.Run(async () =>
+        {
+            buffer.Add("decode", 7, 1, index, 101);
+            signal.TrySetResult();
+            await release.Task;
+            buffer.Add("present", 7, 1, index, 102);
+        })).ToArray();
+        try
+        {
+            await Task.WhenAll(started.Select(signal => signal.Task)).WaitAsync(TimeSpan.FromSeconds(10));
+            var stopping = Task.Run(() => buffer.Stop("duration", 110));
+            await detached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            release.TrySetResult();
+            await Task.WhenAll(producers).WaitAsync(TimeSpan.FromSeconds(10));
+            finishCopy.TrySetResult();
+            var snapshot = Assert.IsType<VideoTraceSnapshot>(await stopping.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Equal(new long[] { 1, 2, 3 }, snapshot.Events.Select(item => item.Sequence));
+            Assert.Equal(1, snapshot.Counts["receive"]);
+            Assert.Equal(3, snapshot.Counts["decode"]);
+            Assert.False(snapshot.Counts.ContainsKey("present"));
+            Assert.Equal(1, snapshot.Dropped);
+            Assert.True(snapshot.Overflow);
+            Assert.False(snapshot.Complete);
+            Assert.Null(buffer.Stop("again", 111));
+        }
+        finally { release.TrySetResult(); finishCopy.TrySetResult(); }
+    }
+
+    [Fact]
     public void ReadDiagnosticsRequireMasterAndDetailedOptInAndHaveBoundedCapacity()
     {
         Assert.False(VideoTraceSettings.Parse(null, null, "1", "1", "1").Reads);
@@ -27,6 +66,44 @@ public sealed class VideoFrameTraceTests
         Assert.Equal(2, snapshot.Events.Length);
         Assert.Equal(1, snapshot.Dropped);
         Assert.False(snapshot.Complete);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("eof \"quoted\" \\ \u2603")]
+    public void ReadObservationMetadataIsFrozenAndSerializesExactlyLikeExistingReason(string? outcome)
+    {
+        var buffer = new VideoTraceBuffer(true, capacity: 2, durationTicks: 10);
+        buffer.Add("receive", 7, 2, 90, 100);
+        var observation = new VideoReadObservation("read_end", 101, long.MaxValue, 2, 90,
+            4096, 3, 5, outcome);
+        var expectedReason = JsonSerializer.Serialize(new
+        {
+            readId = observation.ReadId, bytes = observation.Bytes, asyncReads = observation.AsyncReads,
+            syncReads = observation.SyncReads, outcome = observation.Outcome
+        });
+        var metadata = (observation.ReadId, observation.Bytes, observation.AsyncReads,
+            observation.SyncReads, observation.Outcome);
+        buffer.Add(observation.Stage, 7, observation.Generation, observation.PtsUs, observation.Qpc,
+            readMetadata: metadata);
+        metadata = (0, 0, 0, 0, "changed");
+        observation = observation with { Qpc = 109, ReadId = 0, Outcome = "changed" };
+        buffer.Add("read_end", 7, 2, 91, 102, readMetadata: metadata);
+        var snapshot = Assert.IsType<VideoTraceSnapshot>(buffer.Stop("duration", 110));
+        var item = snapshot.Events[1];
+        Assert.Null(item.Reason);
+        Assert.True(item.ReadMetadata.HasValue);
+        Assert.Equal(2, item.Sequence);
+        Assert.Equal(101, item.Qpc);
+        Assert.Equal(90, item.PtsUs);
+        Assert.Equal(1, snapshot.Dropped);
+        Assert.False(snapshot.Complete);
+        Assert.Equal(2, snapshot.Counts["read_end"]);
+        var legacy = item with { Reason = expectedReason, ReadMetadata = null };
+        var json = VideoTraceJson.Event(snapshot, item);
+        Assert.Equal(VideoTraceJson.Event(snapshot, legacy), json);
+        using var parsed = JsonDocument.Parse(json);
+        Assert.Equal(expectedReason, parsed.RootElement.GetProperty("reason").GetString());
     }
 
     [Theory]

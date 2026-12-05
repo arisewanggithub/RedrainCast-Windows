@@ -4,10 +4,12 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$artifact = 'redraincast-ffmpeg-windows-decoders'
-$version = '7.1.3-r2'
+. (Join-Path $PSScriptRoot 'NativePackage.ps1')
+$package = Get-NativePackage -Architecture $Architecture
+$artifact = $package.Artifact
+$version = $package.Version
 $tag = "redraincast-ffmpeg-$version"
-$hash = if ($Architecture -eq 'arm64') { '817530BB40B5C8E7DDDE830FDF70279BA3B9E1093853741422597194BAAAFF6C' } else { '408D878CCA7A9C839CB4F588D406F69D4FA5C51DEECDA295EEAE21246E62272B' }
+$hash = $package.ArchiveHash
 New-Item -ItemType Directory -Path $CacheDirectory -Force | Out-Null
 $archive = Join-Path $CacheDirectory "$artifact-$Architecture-$version.zip"
 if (-not (Test-Path -LiteralPath $archive)) {
@@ -32,15 +34,16 @@ New-Item -ItemType Directory -Path $extract | Out-Null
 try {
     [IO.Compression.ZipFile]::ExtractToDirectory($archive, $extract)
     New-Item -ItemType Directory -Path $native -Force | Out-Null
-    foreach ($file in @('avcodec-61.dll', 'avutil-59.dll', 'swresample-5.dll',
-        'FFmpeg-LICENSE.txt', 'FFmpeg-CREDITS.txt', 'config.h', 'config_components.h')) {
+    Move-Item -LiteralPath (Join-Path $extract 'manifest.json') -Destination (Join-Path $extract 'FFmpeg-build-manifest.json')
+    Assert-NativePackage -Architecture $Architecture -Directory $extract
+    foreach ($file in $package.Files.Keys) {
         Copy-Item -LiteralPath (Join-Path $extract $file) -Destination $native
     }
-    Copy-Item -LiteralPath (Join-Path $extract 'manifest.json') -Destination (Join-Path $native 'FFmpeg-build-manifest.json')
+    Assert-NativePackage -Architecture $Architecture -Directory $native
 } finally {
     $owned = (Resolve-Path -LiteralPath $extract).Path
     if ((Split-Path -Parent $owned) -ne (Resolve-Path -LiteralPath $CacheDirectory).Path -or
         (Split-Path -Leaf $owned) -notmatch '^decoder-extract-[a-f0-9]{32}$') { throw 'Refusing unsafe extraction cleanup.' }
     Remove-Item -LiteralPath $owned -Recurse -Force
 }
-Write-Output "Prepared checksum-pinned FFmpeg decoder/audio runtime for $Architecture."
+Write-Output "Prepared checksum-pinned FFmpeg $version media runtime for $Architecture."

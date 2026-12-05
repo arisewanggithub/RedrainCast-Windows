@@ -69,7 +69,7 @@
                             <Button x:Name="ChooseSource" Click="ChooseSource_Click" HorizontalAlignment="Stretch"
                                     HorizontalContentAlignment="Left" ToolTipService.ToolTip="{Binding ChooseSourceHelp, Source={StaticResource Strings}}">
                                 <StackPanel Spacing="4">
-                                    <TextBlock Text="{Binding ShareSource, Source={StaticResource Strings}}" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="ShareSourceTitle" Text="{Binding ShareSource, Source={StaticResource Strings}}" FontWeight="SemiBold"/>
                                     <TextBlock x:Name="SourceLabel" Text="{Binding ChooseSource, Source={StaticResource Strings}}" TextWrapping="Wrap" FontSize="12"/>
                                 </StackPanel>
                             </Button>
@@ -125,6 +125,8 @@
                                     <TextBlock x:Name="ReadinessTitle" Text="{Binding Starting, Source={StaticResource Strings}}" FontSize="30" FontWeight="Bold"
                                                AutomationProperties.LiveSetting="Polite"/>
                                     <TextBlock x:Name="ReadinessDetail" Text="{Binding OpeningListener, Source={StaticResource Strings}}" TextWrapping="Wrap"/>
+                                    <Button x:Name="StopIncomingAudio" Click="StopIncomingAudio_Click"
+                                            HorizontalAlignment="Left" Visibility="Collapsed"/>
                                 </StackPanel>
                                 </Grid>
                             </Border>
@@ -163,7 +165,7 @@
                 </Grid>
             <Grid Grid.Row="3">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <TextBlock x:Name="VersionText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock x:Name="VersionText" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                 <HyperlinkButton x:Name="ConnectionHelp" Grid.Column="1" Content="{Binding ConnectionHelp, Source={StaticResource Strings}}" Click="Help_Click"/>
             </Grid>
             </Grid>

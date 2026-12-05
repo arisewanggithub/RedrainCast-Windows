@@ -18,18 +18,8 @@ elseif (-not [IO.Path]::IsPathRooted($OutputDirectory)) { $OutputDirectory = Joi
 if ((Test-Path -LiteralPath $OutputDirectory) -and @(Get-ChildItem -LiteralPath $OutputDirectory -Force).Count -ne 0) {
     throw 'Publish requires a new or empty output directory; existing work is preserved.'
 }
-$nativeFiles = @('avcodec-61.dll', 'avutil-59.dll', 'swresample-5.dll',
-    'FFmpeg-LICENSE.txt', 'FFmpeg-CREDITS.txt', 'config.h', 'config_components.h', 'FFmpeg-build-manifest.json')
-foreach ($file in $nativeFiles) {
-    if (-not (Test-Path -LiteralPath (Join-Path $root "native\$rid\$file"))) {
-        throw "Missing pinned media dependency: $file. Run tools\PrepareNative.ps1 -Architecture $Architecture first."
-    }
-}
-$nativeEntries = @(Get-ChildItem -LiteralPath (Join-Path $root "native\$rid") -Force)
-if ($nativeEntries.Count -ne $nativeFiles.Count -or
-    @($nativeEntries | Where-Object { $_.PSIsContainer -or $nativeFiles -notcontains $_.Name }).Count -ne 0) {
-    throw 'Native inputs must contain only the pinned decoder/audio runtime and its notices.'
-}
+. (Join-Path $PSScriptRoot 'NativePackage.ps1')
+Assert-NativePackage -Architecture $Architecture -Directory (Join-Path $root "native\$rid")
 $restoreArguments = @()
 & powershell.exe -NoProfile -STA -File (Join-Path $PSScriptRoot 'Generate-BrandAssets.ps1') -Verify
 if ($LASTEXITCODE -ne 0) { throw 'Brand assets failed validation before publication.' }

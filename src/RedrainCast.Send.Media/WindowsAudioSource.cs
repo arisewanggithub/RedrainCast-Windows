@@ -14,9 +14,22 @@ public sealed class WindowsAudioSource : IAudioSource
     private Exception? failure;
     private Exception? shutdownFailure;
     private Task? worker;
+    private readonly FFmpegAudioEncoder? encoder;
+    private readonly CaptureAudioEpoch? captureEvidence;
     private bool started, disposed;
-    public JsonNode Configuration => JsonData.Object(("codec", "raw"), ("sampleRate", 48000), ("channels", 2),
+    public JsonNode Configuration => encoder?.Configuration.DeepClone() ?? JsonData.Object(("codec", "raw"), ("sampleRate", 48000), ("channels", 2),
         ("csd", JsonData.Value(Array.Empty<string>())), ("sampleFormat", "s16le"));
+
+    public WindowsAudioSource(string codec = "raw", int bitrate = 128000) : this(codec, bitrate, false) { }
+
+    internal WindowsAudioSource(string codec, int bitrate, bool collectCaptureEvidence)
+    {
+        if (codec is not ("raw" or "aac" or "opus")) throw new ArgumentException("Choose PCM, AAC or Opus.", nameof(codec));
+        if (collectCaptureEvidence && codec == "raw")
+            throw new ArgumentException("Diagnostic framing requires a compressed encoder.", nameof(codec));
+        if (collectCaptureEvidence) captureEvidence = new();
+        if (codec != "raw") encoder = new(codec, bitrate, collectCaptureEvidence, processLoopbackSampleClock: true);
+    }
 
     public void BeginTransmission()
     {
@@ -39,7 +52,12 @@ public sealed class WindowsAudioSource : IAudioSource
         worker = CaptureAsync(queue, signals.Writer, linked.Token);
         try
         {
-            await foreach (var _ in signals.Reader.ReadAllAsync(linked.Token)) yield return queue.Dequeue();
+            await foreach (var _ in signals.Reader.ReadAllAsync(linked.Token))
+            {
+                var packet = queue.Dequeue();
+                if (encoder is null) yield return packet;
+                else foreach (var encoded in encoder.Encode(packet)) yield return encoded;
+            }
             await worker;
         }
         finally { linked.Cancel(); await worker; }
@@ -55,7 +73,11 @@ public sealed class WindowsAudioSource : IAudioSource
                 caught => Interlocked.CompareExchange(ref shutdownFailure, caught, null)).ConfigureAwait(false);
         }
         catch (Exception caught) { error = caught; }
-        finally { signals.TryComplete(error); }
+        finally
+        {
+            captureEvidence?.Retire(error is null ? "capture stopped" : "capture failed");
+            signals.TryComplete(error);
+        }
 
         void Capture(CancellationToken token)
         {
@@ -90,8 +112,9 @@ public sealed class WindowsAudioSource : IAudioSource
                     while (AudioInterop.PacketSize(capture) > 0)
                     {
                         token.ThrowIfCancellationRequested();
-                        var packet = AudioInterop.ReadPacket(capture, first);
-                        if (packet.PtsUs < previousPts) throw new IOException("AUDIO_FAILED: capture clock moved backwards.");
+                        var packet = AudioInterop.ReadProcessLoopbackPacket(capture, first, captureEvidence);
+                        if (packet.PtsUs < previousPts)
+                            throw new IOException($"AUDIO_FAILED: process loopback capture clock moved backwards: previousPtsUs={previousPts}, ptsUs={packet.PtsUs}.");
                         previousPts = packet.PtsUs;
                         first = false;
                         queue.Enqueue(packet);
@@ -120,6 +143,7 @@ public sealed class WindowsAudioSource : IAudioSource
     {
         if (disposed) return;
         disposed = true;
+        captureEvidence?.Retire("source disposed");
         lifetime.Cancel();
         var failures = new List<Exception>();
         try { if (worker != null) await worker; }
@@ -127,7 +151,7 @@ public sealed class WindowsAudioSource : IAudioSource
         if (Volatile.Read(ref shutdownFailure) is { } stopFailure) failures.Add(stopFailure);
         try { mute?.Dispose(); }
         catch (Exception error) { failures.Add(error); }
-        finally { lifetime.Dispose(); }
+        finally { encoder?.Dispose(); lifetime.Dispose(); }
         if (failures.Count > 0) throw new AggregateException("Audio shutdown/restoration failed; check Windows mute settings.", failures);
     }
 

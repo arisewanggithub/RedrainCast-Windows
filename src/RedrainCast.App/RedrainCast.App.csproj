@@ -53,6 +53,19 @@
     <Content Include="..\..\assets\package\Cast50.png" Link="Assets\Cast50.png"/>
     <Content Include="..\..\assets\package\Cast150.png" Link="Assets\Cast150.png"/>
   </ItemGroup>
+  <Target Name="SetDebugBuildTimestamp" BeforeTargets="GetAssemblyAttributes" Condition="'$(Configuration)' == 'Debug'">
+    <ItemGroup>
+      <AssemblyMetadata Include="DebugBuildTimestamp">
+        <Value>$([System.DateTime]::Now.ToString('O').Substring(0, 19))</Value>
+      </AssemblyMetadata>
+    </ItemGroup>
+  </Target>
+  <Target Name="ValidateNativeAppRuntime" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -File &quot;$(MSBuildProjectDirectory)\..\..\tools\Assert-NativeAppRuntime.ps1&quot; -Architecture $(WindowsArchitecture) -Directory &quot;$(MSBuildProjectDirectory)\..\..\native\$(WindowsRuntimeIdentifier)&quot;"/>
+  </Target>
+  <Target Name="ValidateBuiltNativeAppRuntime" AfterTargets="CopyFilesToOutputDirectory" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -File &quot;$(MSBuildProjectDirectory)\..\..\tools\Assert-NativeAppRuntime.ps1&quot; -Architecture $(WindowsArchitecture) -Directory &quot;$(TargetDir)native\$(WindowsRuntimeIdentifier)&quot;"/>
+  </Target>
   <Target Name="UseValidatedPublicationForPackage" BeforeTargets="_ComputeAppxPackagePayload"
           Condition="'$(BuildStorePackage)' == 'true'">
     <Error Condition="'$(PublishedPackageDirectory)' == '' Or !Exists('$(PublishedPackageDirectory)\RedrainCast.App.exe')"

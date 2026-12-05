@@ -77,18 +77,28 @@ public sealed class HdrDiagnosticWiringTests
     public void UiRequestsNeverWaitForNativeWorkAndDisposalDetachesBeforeDisposingWake()
     {
         var playback = Source("VideoPlayback");
-        var begin = playback.IndexOf("public void Resize(", StringComparison.Ordinal);
-        var end = playback.IndexOf("public void FailDisplay(", begin, StringComparison.Ordinal);
+        int RequireAnchor(string anchor, int start = 0)
+        {
+            var index = playback.IndexOf(anchor, start, StringComparison.Ordinal);
+            Assert.True(index >= 0, $"Missing playback wiring anchor: {anchor}");
+            return index;
+        }
+        var begin = RequireAnchor("public void Resize(");
+        var end = RequireAnchor("public void FailDisplay(", begin);
         Assert.DoesNotContain("lock (", playback[begin..end]);
-        Assert.Contains("            }\n            if (first) status(", playback.Replace("\r\n", "\n"));
-        var cancel = playback.IndexOf("renderCancellation.Cancel();", StringComparison.Ordinal);
-        var awaitRender = playback.IndexOf("await renderTask;", cancel, StringComparison.Ordinal);
-        var detach = playback.IndexOf("await detach();", awaitRender, StringComparison.Ordinal);
-        var disposeGate = playback.IndexOf("lock (decoderGate)", detach, StringComparison.Ordinal);
-        var renderGate = playback.IndexOf("lock (renderGate)", disposeGate, StringComparison.Ordinal);
-        var disposeWake = playback.IndexOf("renderWake.Dispose();", disposeGate, StringComparison.Ordinal);
-        Assert.True(cancel >= 0 && awaitRender > cancel && detach > awaitRender &&
-            disposeGate > detach && renderGate > disposeGate && disposeWake > renderGate);
+        Assert.Contains("            }\n            if (first) diagnosticStatus(", playback.Replace("\r\n", "\n"));
+        var disposal = RequireAnchor("public async ValueTask DisposeAsync()");
+        var cancel = RequireAnchor("Retire(() => renderCancellation.Cancel(),", disposal);
+        var awaitRender = RequireAnchor("await ObserveRenderTaskAsync(renderTask, requireReported: true);", cancel);
+        var detach = RequireAnchor("await detach();", awaitRender);
+        var disposeGate = RequireAnchor("lock (decoderGate)", detach);
+        var renderGate = RequireAnchor("lock (renderGate)", disposeGate);
+        var disposeWake = RequireAnchor("Retire(() => renderWake.Dispose(),", renderGate);
+        Assert.True(cancel > disposal && awaitRender > cancel && detach > awaitRender &&
+            disposeGate > detach && renderGate > disposeGate && disposeWake > renderGate,
+            "Native cancellation and render retirement must precede detach, ordered locks and wake disposal.");
+        Assert.DoesNotContain("lock (", playback[cancel..detach]);
+        Assert.Contains("catch (Exception error) { Failed(error, 1, resource); }", playback[disposal..cancel]);
     }
 
     [Fact]

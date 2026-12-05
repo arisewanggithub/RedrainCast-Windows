@@ -77,6 +77,8 @@ Copy-Item -LiteralPath $packages[0].FullName -Destination $package
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $stage = Join-Path $output 'staging'
 [IO.Compression.ZipFile]::ExtractToDirectory($package, $stage)
+. (Join-Path $PSScriptRoot 'NativePackage.ps1')
+Assert-NativePackage -Architecture $Architecture -Directory (Join-Path $stage "native\win-$Architecture")
 if ($signing -and -not (Test-Path -LiteralPath (Join-Path $stage 'AppxSignature.p7x') -PathType Leaf)) {
     throw 'Signing was requested but the SDK package has no signature.'
 }

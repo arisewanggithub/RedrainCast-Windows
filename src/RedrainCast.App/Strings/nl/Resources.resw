@@ -5,10 +5,10 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <!-- Canonical catalog. Preserve indexed placeholders exactly; never translate brand names, codec identifiers, IP addresses, PTS, HWND or protocol identifiers. -->
-  <data name="HomeTagline" xml:space="preserve"><value>Schermen verzenden en ontvangen.</value></data>
+  <data name="HomeTagline" xml:space="preserve"><value>Video en audio verzenden en ontvangen.</value></data>
   <data name="AppDescription" xml:space="preserve"><value>Schermen verzenden en ontvangen op vertrouwde lokale netwerken.</value><comment>Windows package/Start description. RedrainCast is the unchanged application display name.</comment></data>
   <data name="Settings" xml:space="preserve"><value>Instellingen</value></data>
-  <data name="SendScreen" xml:space="preserve"><value>Scherm verzenden</value></data>
+  <data name="SendScreen" xml:space="preserve"><value>Cast verzenden</value></data>
   <data name="SendHint" xml:space="preserve"><value>Kies een ontvanger in de buurt om te beginnen met delen.</value></data>
   <data name="ChooseSourceHelp" xml:space="preserve"><value>Kies een beeldscherm of venster</value></data>
   <data name="ShareSource" xml:space="preserve"><value>Deel een beeldscherm of venster</value></data>
@@ -17,7 +17,7 @@
   <data name="AutoUpdating" xml:space="preserve"><value>Wordt automatisch bijgewerkt</value></data>
   <data name="LookingForReceivers" xml:space="preserve"><value>Ontvangers zoeken...</value></data>
   <data name="ManualConnect" xml:space="preserve"><value>Verbinden via IP : Poort</value><comment>IP is a network abbreviation. Preserve the address/port distinction.</comment></data>
-  <data name="ReceiveScreen" xml:space="preserve"><value>Scherm ontvangen</value></data>
+  <data name="ReceiveScreen" xml:space="preserve"><value>Cast ontvangen</value></data>
   <data name="Starting" xml:space="preserve"><value>WORDT GESTART</value><comment>Readiness banner.</comment></data>
   <data name="OpeningListener" xml:space="preserve"><value>Luisterverbinding openen...</value></data>
   <data name="ConnectThisPC" xml:space="preserve"><value>Verbinden met deze pc</value></data>
@@ -81,9 +81,9 @@
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>De opgeslagen codec is niet beschikbaar in de huidige opnamecontext. Selecteer expliciet een ondersteunde codec voordat u opslaat.</value></data>
   <data name="HelpBody" xml:space="preserve"><value>Open RedrainCast op beide apparaten: Windows-pc's of compatibele Android-apparaten. Zorg dat ze op hetzelfde vertrouwde lokale netwerk zijn aangesloten.
 
-Kies op de zender een ontvanger in de buurt en druk op Verzenden, of voer het huidige IP : Poort van de ontvanger in. Kies op Windows een beeldscherm of venster om te delen.
+Kies op de zender een ontvanger in de buurt en druk op Verzenden, of voer het huidige IP : Poort van de ontvanger in. Kies voor video op Windows een beeldscherm of venster om te delen.
 
-Inkomende streams worden automatisch geaccepteerd. Op deze pc start het afspelen op volledig scherm; met Enter of F schakelt u volledig scherm in of uit en met Esc verlaat u het. Stop de stream vanaf de zender.
+Inkomende streams worden automatisch geaccepteerd. Op deze pc start videoweergave op volledig scherm; met Enter of F schakelt u volledig scherm in of uit en met Esc verlaat u het. Stop de stream vanaf de zender.
 
 Deze pc pauzeert het ontvangen tijdens het verzenden en hervat het na Stoppen.
 
@@ -208,4 +208,37 @@ Livevoorbeelden blijven lokaal en zijn alleen actief zolang dit keuzevenster ope
   <data name="Uncapped" xml:space="preserve"><value>Onbeperkt</value></data>
   <data name="UncappedDefault" xml:space="preserve"><value>Onbeperkt (standaard)</value></data>
   <data name="UncappedFpsUnavailable" xml:space="preserve"><value>Deze ontvanger ondersteunt geen onbeperkte opname-FPS. Werk de ontvanger bij of kies een positieve FPS-limiet in de deelinstellingen.</value></data>
+  <data name="CastingMode" xml:space="preserve"><value>Castmodus</value></data>
+  <data name="VideoOnly" xml:space="preserve"><value>Alleen video</value></data>
+  <data name="AudioOnly" xml:space="preserve"><value>Alleen audio</value></data>
+  <data name="VideoAndAudio" xml:space="preserve"><value>Video en audio</value></data>
+  <data name="AudioSourceOutput" xml:space="preserve"><value>Audiobron: pc-audiouitvoer, niet alleen het geselecteerde venster.</value></data>
+  <data name="ReceivingAudio" xml:space="preserve"><value>Audio ontvangen</value></data>
+  <data name="AudioOnlyPlaybackHint" xml:space="preserve"><value>Audio wordt afgespeeld.</value></data>
+  <data name="PreparingMedia" xml:space="preserve"><value>Inkomende cast voorbereiden...</value></data>
+  <data name="VideoQueueLimit" xml:space="preserve"><value>Limiet videowachtrij</value></data>
+  <data name="AudioQueueLimit" xml:space="preserve"><value>Limiet audiowachtrij</value></data>
+  <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} duur in milliseconden in de taalnotatie van de interface.</comment></data>
+  <data name="ChooseCastingMode" xml:space="preserve"><value>Kies alleen video, alleen audio of video en audio.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Kies 250, 500, 750 of 1000 ms voor elk ingeschakeld spoor.</value></data>
+  <data name="MediaModeHelp" xml:space="preserve"><value>Kies in Instellingen alleen video, alleen audio of video en audio. Alleen audio vereist geen scherm of venster en blijft tijdens afspelen op de startpagina. Volledig-schermbediening geldt voor video. Audio delen verstuurt pc-audiouitvoer en dempt lokale weergave.</value></data>
+  <data name="TelemetryReports" xml:space="preserve"><value>Geavanceerd: sessierapporten</value></data>
+  <data name="TelemetryClear" xml:space="preserve"><value>Alle rapporten wissen</value></data>
+  <data name="TelemetryPrivacy" xml:space="preserve"><value>Lokale sessiemetadata van de zender en, indien ondersteund, ontvangertelemetrie. Druk alleen betekent geen uitzendfout. Geen media, namen, adressen of fouttekst. Geen uploads. Maximaal 8 rapporten van 2 MiB, gedurende 7 dagen. Opslaan exporteert het geselecteerde rapport.</value></data>
+  <data name="TelemetryEmpty" xml:space="preserve"><value>Geen rapport geselecteerd.</value></data>
+  <data name="TelemetrySummary" xml:space="preserve"><value>Lokale oorzaak: {0}
+Ontvanger-onvolledigheidsvlaggen (0 = volledig): {1}
+Bewaarweglatingen: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
+  <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Geen bewaarde lokale fout</value></data>
+  <data name="RemoteLiveConsent" xml:space="preserve"><value>Live-telemetrie op afstand toestaan</value></data>
+  <data name="RemoteLiveWarning" xml:space="preserve"><value>Onversleuteld en zonder authenticatie. Iedereen die deze pc kan bereiken, kan live-telemetrie lezen. Gebruik alleen een vertrouwd netwerk en stuur de poort nooit door. Waarden van andere apparaten zijn niet betrouwbaar.</value></data>
+  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Live-telemetrie-eindpunt: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
+  <data name="RemoteLiveInactive" xml:space="preserve"><value>Niet beschikbaar of uit</value></data>
+  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Externe live-telemetrie en diagnostische gegevens toestaan</value></data>
+  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Gestructureerde sessie-, herstel- en timinggegevens zijn nog niet beschikbaar. Als ze later worden ondersteund, kan elke bereikbare partij ze na toestemming zonder verificatie of versleuteling lezen.</value></data>
+  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Diagnostische gegevens toestaan zodra beschikbaar</value></data>
+  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Sla op om deze toestemming te bewaren. Diagnostische gegevens zijn nog niet beschikbaar.</value></data>
+  <data name="AudioCodec" xml:space="preserve"><value>Audiocodec</value></data>
+  <data name="AudioBitrate" xml:space="preserve"><value>Gecodeerde audiobitrate (16-512 kbps)</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Kies AAC of Opus en voer een audiobitrate van 16 tot 512 kbps in (maximaal drie decimalen).</value></data>
 </root>

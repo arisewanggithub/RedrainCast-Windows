@@ -16,7 +16,7 @@ public sealed class JsonSerializationTests
     [Fact]
     public void DefaultSettingsRetainExactNamesOrderAndDefaults()
     {
-        const string expected = """{"MaxSize":1920,"MaxFps":0,"VideoBitrate":8000000,"EnableAudio":false,"ReceiverOrientation":"auto","VideoCodec":"h264","ShowPlaybackStatistics":false}""";
+        const string expected = """{"MaxSize":1920,"MaxFps":0,"VideoBitrate":8000000,"EnableAudio":false,"ReceiverOrientation":"auto","VideoCodec":"h264","ShowPlaybackStatistics":false,"EnableVideo":true,"VideoQueueLimitMs":250,"AudioQueueLimitMs":250,"AudioCodec":"opus","AudioBitrate":192000}""";
         Assert.Equal(expected, SettingsJson(new()));
         Assert.Equal(new CaptureSettings(), CaptureSettings.ReadSaved("{}"));
         Assert.Equal(new CaptureSettings(), CaptureSettings.ReadSaved(expected));
@@ -78,15 +78,16 @@ public sealed class JsonSerializationTests
     [Fact]
     public void SessionRequestRetainsNullCropDefaultAudioAndConditionalReceiverOptions()
     {
-        const string expected = """{"video":{"codec":"h264","encoder":"Hardware","bitrate":8000000,"maxSize":1920,"maxFps":0,"displayId":0,"orientation":"0","crop":null,"codecOptions":""},"receiverOrientation":"auto","audio":{"enabled":false,"codec":"raw","encoder":"","bitrate":1536000,"source":"output","codecOptions":""}}""";
+        const string expected = """{"video":{"enabled":true,"codec":"h264","encoder":"Hardware","bitrate":8000000,"maxSize":1920,"maxFps":0,"displayId":0,"orientation":"0","crop":null,"codecOptions":""},"receiverOrientation":"auto","audio":{"enabled":false,"codec":"raw","encoder":"","bitrate":1536000,"source":"output","codecOptions":""},"receiverOptions":{"version":1,"videoQueueLimitMs":250}}""";
         var settings = new CaptureSettings();
         Assert.Equal(expected, JsonData.Text(settings.Request("Hardware")));
-        Assert.Equal(expected, JsonData.Text(settings.Request("Hardware", ReceiverOptions.None)));
-        var requested = settings.Request("Hardware", new(true));
-        Assert.Equal(expected[..^1] + ""","receiverOptions":{"version":1,"playbackStats":true}}""", JsonData.Text(requested));
-        Assert.Equal(new ReceiverOptions(true), ReceiverOptionProtocol.Parse(
+        Assert.Throws<FormatException>(() => settings.Request("Hardware", ReceiverOptions.None));
+        var requested = settings.Request("Hardware", new(true, 250));
+        Assert.Equal(expected.Replace("\"version\":1,\"videoQueueLimitMs\":250",
+            "\"version\":1,\"playbackStats\":true,\"videoQueueLimitMs\":250", StringComparison.Ordinal), JsonData.Text(requested));
+        Assert.Equal(new ReceiverOptions(true, 250), ReceiverOptionProtocol.Parse(
             StrictJson.Parse(JsonData.Bytes(requested)), ReceiverOptionCapabilities.Implemented));
-        Assert.Equal("""{"version":1,"supported":["playbackStats"]}""",
+        Assert.Equal("""{"version":1,"supported":["playbackStats","videoQueueLimitMs","audioQueueLimitMs"]}""",
             JsonData.Text(ReceiverOptionCapabilities.Implemented.WireValue));
         Assert.Equal("""{"version":1,"supported":[]}""",
             JsonData.Text(ReceiverOptionCapabilities.None.WireValue));
@@ -95,7 +96,7 @@ public sealed class JsonSerializationTests
     [Fact]
     public void DiscoveryRetainsExactShapeAndOmitsOnlyAbsentInstanceId()
     {
-        const string expected = """{"protocol":"screencopy","version":3,"name":"TV","port":27184,"state":"available"}""";
+        const string expected = """{"protocol":"screencopy","version":4,"name":"TV","port":27184,"state":"available"}""";
         Assert.Equal(expected, Encoding.UTF8.GetString(Receiver.Discovery.Advertisement("TV", 27184, false)));
         Assert.Equal(expected.Replace("available", "busy")[..^1] + ""","instanceId":""}""",
             Encoding.UTF8.GetString(Receiver.Discovery.Advertisement("TV", 27184, true, "")));
@@ -104,10 +105,10 @@ public sealed class JsonSerializationTests
     [Fact]
     public async Task ControlAndStreamTreesKeepWireEnvelopeAndBytes()
     {
-        var hello = JsonData.Object(("role", "sender"), ("versions", JsonData.Value(new[] { 3 })), ("name", "Windows"));
+        var hello = JsonData.Object(("role", "sender"), ("versions", JsonData.Value(new[] { 4 })), ("name", "Windows"));
         var sender = Message.Control(MessageType.Hello, 0, hello);
         var receiver = Receiver.Packet.Control(Receiver.PacketType.Hello, 0, hello);
-        Assert.Equal("""{"role":"sender","versions":[3],"name":"Windows"}""", Encoding.UTF8.GetString(sender.Payload));
+        Assert.Equal("""{"role":"sender","versions":[4],"name":"Windows"}""", Encoding.UTF8.GetString(sender.Payload));
         Assert.Equal(sender.Payload, receiver.Payload);
         Assert.Equal(-1, sender.PtsUs);
         Assert.Equal(0u, sender.Track);

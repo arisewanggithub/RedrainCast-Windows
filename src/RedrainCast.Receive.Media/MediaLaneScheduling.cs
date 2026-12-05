@@ -5,6 +5,17 @@ namespace RedrainCast.Receive.Media;
 internal sealed partial class MediaLaneScheduling : IDisposable
 {
     internal static bool IsEnabled(string? setting) => setting != "0";
+    internal static IDisposable? EnterReader(uint track, bool videoEnabled, bool audioEnabled, Func<IDisposable> registerAudio,
+        Action<string> diagnostic) => track switch
+    {
+        1 when videoEnabled => new MediaLaneScheduling("video_read", "Playback",
+            () => new RedrainCast.Media.MediaThreadScheduling(RedrainCast.Media.MediaThreadTask.Playback, null), diagnostic),
+        2 when audioEnabled => new MediaLaneScheduling("audio_read", "Audio", registerAudio, diagnostic),
+        // Mandatory idle sockets still own affine readers, but have no native media task.
+        1 or 2 => null,
+        _ => throw new InvalidOperationException("Unknown media reader lane.")
+    };
+
     private readonly string lane;
     private readonly Action<string> diagnostic;
     private readonly Func<uint> currentThread;

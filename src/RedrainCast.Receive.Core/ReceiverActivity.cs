@@ -2,41 +2,73 @@ namespace RedrainCast.Receive.Core;
 
 public enum ReceiverOperation { Read, Admission, Video, Audio, Write }
 
-public sealed class ReceiverActivity(Func<long>? nowMs = null)
+public sealed class ReceiverActivity
 {
-    private sealed class Operation
+    private readonly record struct Detail(string? Text, PacketType Type = default, uint Track = 0,
+        uint Generation = 0, int Bytes = 0, int Received = -1)
     {
-        internal bool Active;
-        internal long StartedAt, ProgressAt, MaximumMs, Completed;
-        internal string Detail = "idle", MaximumDetail = "none";
+        public override string ToString() => Text ?? (Received >= 0
+            ? $"{Type} track={Track} generation={Generation} payload={Received}/{Bytes}"
+            : Track == 0 ? $"{Type} generation={Generation} bytes={Bytes}"
+            : $"{Type} track={Track} generation={Generation} bytes={Bytes}");
     }
 
-    private readonly object gate = new();
-    private readonly Func<long> now = nowMs ?? (() => Environment.TickCount64);
+    private sealed class Operation
+    {
+        internal readonly object Gate = new();
+        internal bool Active;
+        internal long StartedAt, ProgressAt, MaximumMs, Completed;
+        internal Detail Detail = new("idle"), MaximumDetail = new("none");
+    }
+
+    private readonly record struct OperationSnapshot(bool Active, long StartedAt, long ProgressAt,
+        long MaximumMs, long Completed, Detail Detail, Detail MaximumDetail);
+    private readonly record struct SlowOperation(ReceiverOperation Kind, long ElapsedMs, Detail Detail);
+    private readonly record struct TransportProbe(long AtMs, long NoProgressMs, string Snapshot);
+    private readonly object historyGate = new();
+    private readonly Func<long> now;
     private readonly Operation[] operations = Enumerable.Range(0, 5).Select(_ => new Operation()).ToArray();
-    private readonly Queue<string> recentSlowOperations = new();
-    private readonly Queue<string> transportProbes = new();
+    private readonly Queue<SlowOperation> recentSlowOperations = new();
+    private readonly Queue<TransportProbe> transportProbes = new();
+    public Action<Packet, int, int> PayloadProgress { get; }
+
+    public ReceiverActivity(Func<long>? nowMs = null)
+    {
+        now = nowMs ?? (() => Environment.TickCount64);
+        PayloadProgress = (packet, received, total) => Progress(ReceiverOperation.Read,
+            new Detail(null, packet.Type, packet.Track, packet.Generation, total, received));
+    }
 
     public long ReadNoProgressMs
     {
-        get { lock (gate) return operations[(int)ReceiverOperation.Read].Active
-            ? now() - operations[(int)ReceiverOperation.Read].ProgressAt : 0; }
+        get
+        {
+            var operation = operations[(int)ReceiverOperation.Read];
+            lock (operation.Gate) return operation.Active ? now() - operation.ProgressAt : 0;
+        }
     }
 
     public void RecordTransport(string snapshot)
     {
-        lock (gate)
+        var probe = new TransportProbe(now(), ReadNoProgressMs, snapshot);
+        lock (historyGate)
         {
-            transportProbes.Enqueue($"atMs={now()} readNoProgressMs={ReadNoProgressMs} {snapshot}");
+            transportProbes.Enqueue(probe);
             while (transportProbes.Count > 8) transportProbes.Dequeue();
         }
     }
 
-    public void Begin(ReceiverOperation kind, string detail)
+    public void Begin(ReceiverOperation kind, string detail) => Begin(kind, new Detail(detail));
+
+    public void Begin(ReceiverOperation kind, Packet packet, bool includeTrack = false) =>
+        Begin(kind, new Detail(null, packet.Type, includeTrack ? packet.Track : 0,
+            packet.Generation, packet.Payload.Length));
+
+    private void Begin(ReceiverOperation kind, Detail detail)
     {
-        lock (gate)
+        var operation = operations[(int)kind];
+        lock (operation.Gate)
         {
-            var operation = operations[(int)kind];
             if (operation.Active) throw new InvalidOperationException($"Receiver {kind} operation is already active.");
             operation.Active = true;
             operation.StartedAt = operation.ProgressAt = now();
@@ -44,11 +76,13 @@ public sealed class ReceiverActivity(Func<long>? nowMs = null)
         }
     }
 
-    public void Progress(ReceiverOperation kind, string detail)
+    public void Progress(ReceiverOperation kind, string detail) => Progress(kind, new Detail(detail));
+
+    private void Progress(ReceiverOperation kind, Detail detail)
     {
-        lock (gate)
+        var operation = operations[(int)kind];
+        lock (operation.Gate)
         {
-            var operation = operations[(int)kind];
             if (!operation.Active) throw new InvalidOperationException($"Receiver {kind} operation is not active.");
             operation.ProgressAt = now();
             operation.Detail = detail;
@@ -57,9 +91,10 @@ public sealed class ReceiverActivity(Func<long>? nowMs = null)
 
     public void Complete(ReceiverOperation kind)
     {
-        lock (gate)
+        var operation = operations[(int)kind];
+        SlowOperation? slow = null;
+        lock (operation.Gate)
         {
-            var operation = operations[(int)kind];
             if (!operation.Active) throw new InvalidOperationException($"Receiver {kind} operation is not active.");
             var elapsed = now() - operation.StartedAt;
             if (elapsed > operation.MaximumMs)
@@ -67,31 +102,45 @@ public sealed class ReceiverActivity(Func<long>? nowMs = null)
                 operation.MaximumMs = elapsed;
                 operation.MaximumDetail = operation.Detail;
             }
-            if (elapsed >= 100)
-            {
-                recentSlowOperations.Enqueue($"{kind} {elapsed}ms {operation.Detail}");
-                while (recentSlowOperations.Count > 8) recentSlowOperations.Dequeue();
-            }
+            if (elapsed >= 100) slow = new(kind, elapsed, operation.Detail);
             operation.Active = false;
             operation.Completed++;
         }
+        if (slow is { } completed)
+            lock (historyGate)
+            {
+                recentSlowOperations.Enqueue(completed);
+                while (recentSlowOperations.Count > 8) recentSlowOperations.Dequeue();
+            }
     }
 
     public string Diagnostics
     {
         get
         {
-            lock (gate)
+            var snapshots = operations.Select(operation =>
             {
-                var at = now();
-                return "activity " + string.Join("; ", operations.Select((operation, index) =>
-                    $"{(ReceiverOperation)index}={(operation.Active ? operation.Detail : "idle")} " +
+                lock (operation.Gate)
+                    return new OperationSnapshot(operation.Active, operation.StartedAt, operation.ProgressAt,
+                        operation.MaximumMs, operation.Completed, operation.Detail, operation.MaximumDetail);
+            }).ToArray();
+            var at = now();
+            SlowOperation[] slow;
+            TransportProbe[] probes;
+            lock (historyGate)
+            {
+                slow = recentSlowOperations.ToArray();
+                probes = transportProbes.ToArray();
+            }
+            return "activity " + string.Join("; ", snapshots.Select((operation, index) =>
+                    $"{(ReceiverOperation)index}={(operation.Active ? operation.Detail.ToString() : "idle")} " +
                     $"ageMs={(operation.Active ? at - operation.StartedAt : 0)} " +
                     $"noProgressMs={(operation.Active ? at - operation.ProgressAt : 0)} " +
                     $"completed={operation.Completed} maxMs={operation.MaximumMs} maxDetail={operation.MaximumDetail}")) +
-                    "; recentSlow=[" + string.Join(" | ", recentSlowOperations) + "]" +
-                    "; transportStalls=[" + string.Join(" | ", transportProbes) + "]";
-            }
+                    "; recentSlow=[" + string.Join(" | ", slow.Select(item =>
+                        $"{item.Kind} {item.ElapsedMs}ms {item.Detail}")) + "]" +
+                    "; transportStalls=[" + string.Join(" | ", probes.Select(item =>
+                        $"atMs={item.AtMs} readNoProgressMs={item.NoProgressMs} {item.Snapshot}")) + "]";
         }
     }
 }

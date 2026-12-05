@@ -1,3 +1,7 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using RedrainCast.Protocol;
+using RedrainCast.Send.Core;
 using RedrainCast.Send.Media;
 using RedrainCast.Media;
 using Xunit;
@@ -6,6 +10,211 @@ namespace RedrainCast.Send.Tests;
 
 public sealed class AudioCaptureThreadTests
 {
+    [Fact]
+    public unsafe void DiagnosticCaptureRetainsTheNativeSubmicrosecondAnchorWithoutClaimingContinuity()
+    {
+        var table = stackalloc nint[6];
+        table[3] = (nint)(delegate* unmanaged[Stdcall]<nint, nint*, uint*, uint*, ulong*, ulong*, int>)&GetCaptureBuffer;
+        table[4] = (nint)(delegate* unmanaged[Stdcall]<nint, uint, int>)&ReleaseCaptureBuffer;
+        var state = new CaptureBuffer { Table = table, Frames = 2, Position = 0, Qpc = 50_000_007, Flags = 3 };
+        var capture = new AudioCom((nint)(&state));
+        var epoch = new CaptureAudioEpoch();
+        var packet = AudioInterop.ReadProcessLoopbackPacket(capture, true, epoch);
+        var evidence = Assert.IsType<CaptureAudioEvidence>(packet.CaptureEvidence);
+        Assert.Equal(5_000_000, packet.PtsUs);
+        Assert.Equal(CaptureAudioEvidenceStatus.Unverified, evidence.Status);
+        Assert.Equal(5_000_021, evidence.TimestampUs(1));
+        Assert.Null(packet.PcmFramePosition);
+        Assert.Equal(1, state.Releases);
+        epoch.Retire("capture stopped");
+        Assert.Throws<IOException>(() => evidence.TimestampUs(0));
+    }
+
+    [Fact]
+    public unsafe void DiagnosticCaptureFailureRetiresEarlierEvidence()
+    {
+        var table = stackalloc nint[6];
+        table[3] = (nint)(delegate* unmanaged[Stdcall]<nint, nint*, uint*, uint*, ulong*, ulong*, int>)&GetCaptureBuffer;
+        table[4] = (nint)(delegate* unmanaged[Stdcall]<nint, uint, int>)&ReleaseCaptureBuffer;
+        var state = new CaptureBuffer { Table = table, Frames = 2, Qpc = 50_000_000, Flags = 2 };
+        var capture = new AudioCom((nint)(&state));
+        var epoch = new CaptureAudioEpoch();
+        var packet = AudioInterop.ReadProcessLoopbackPacket(capture, true, epoch);
+        state.Flags = 3;
+        Assert.Throws<IOException>(() => AudioInterop.ReadProcessLoopbackPacket(capture, false, epoch));
+        Assert.Equal(2, state.Releases);
+        Assert.Throws<IOException>(() => packet.CaptureEvidence!.TimestampUs(0));
+    }
+
+    [Fact]
+    public void DiagnosticCaptureEvidenceReachesTheRealEncoderFramer()
+    {
+        var epoch = new CaptureAudioEpoch();
+        using var encoder = new FFmpegAudioEncoder("opus", 192000, true);
+        CaptureAudioEvidence? observed = null;
+        encoder.CaptureFrameObserved = evidence => observed = evidence;
+        var packet = new AudioPacket(new byte[960 * 4], 5_000_000)
+        {
+            PcmDiscontinuityChecked = true,
+            CaptureEvidence = epoch.Observe(50_000_007, 960, 0, true)
+        };
+        _ = encoder.Encode(packet);
+        Assert.NotNull(observed);
+        Assert.Equal(CaptureAudioEvidenceStatus.Unverified, observed.Status);
+        Assert.Equal(5_000_021, observed.TimestampUs(1));
+        Assert.Throws<IOException>(() => observed.TimestampUs(960));
+    }
+
+    [Theory]
+    [InlineData(-1800)]
+    [InlineData(1800)]
+    public unsafe void ProcessLoopbackRepeatedZeroPositionsPreservePcmAndQpcVariation(int jitterUs)
+    {
+        var table = stackalloc nint[6];
+        table[3] = (nint)(delegate* unmanaged[Stdcall]<nint, nint*, uint*, uint*, ulong*, ulong*, int>)&GetCaptureBuffer;
+        table[4] = (nint)(delegate* unmanaged[Stdcall]<nint, uint, int>)&ReleaseCaptureBuffer;
+        var data = stackalloc byte[480 * 4];
+        new Span<byte>(data, 480 * 4).Fill(17);
+        var state = new CaptureBuffer
+        {
+            Table = table, Data = data, Frames = 480, Position = 0, Qpc = 50_000_000, Flags = 1
+        };
+        var capture = new AudioCom((nint)(&state));
+        var first = AudioInterop.ReadProcessLoopbackPacket(capture, first: true);
+        Assert.Equal(5_000_000, first.PtsUs);
+        Assert.Null(first.PcmFramePosition);
+        Assert.True(first.PcmDiscontinuityChecked);
+        Assert.All(first.Data, value => Assert.Equal((byte)17, value));
+        state.Qpc = (ulong)((5_010_000L + jitterUs) * 10);
+        state.Flags = 0;
+        var second = AudioInterop.ReadProcessLoopbackPacket(capture, first: false);
+        Assert.Equal(5_010_000 + jitterUs, second.PtsUs);
+        Assert.Null(second.PcmFramePosition);
+        Assert.True(second.PcmDiscontinuityChecked);
+        Assert.Equal(first.Data, second.Data);
+        Assert.Equal(2, state.Releases);
+        Assert.Equal(480U, state.ReleasedFrames);
+    }
+
+    [Theory]
+    [InlineData(1U, false)]
+    [InlineData(4U, false)]
+    [InlineData(4U, true)]
+    public unsafe void ProcessLoopbackNativeErrorFlagsFailAfterReleasingBuffer(uint flags, bool first)
+    {
+        var table = stackalloc nint[6];
+        table[3] = (nint)(delegate* unmanaged[Stdcall]<nint, nint*, uint*, uint*, ulong*, ulong*, int>)&GetCaptureBuffer;
+        table[4] = (nint)(delegate* unmanaged[Stdcall]<nint, uint, int>)&ReleaseCaptureBuffer;
+        var state = new CaptureBuffer
+        {
+            Table = table, Frames = 480, Position = 0,
+            Qpc = 50_100_000, Flags = flags | 2U
+        };
+        var capture = new AudioCom((nint)(&state));
+        var error = Assert.Throws<IOException>(() => AudioInterop.ReadProcessLoopbackPacket(capture, first));
+        Assert.Equal(1, state.Releases);
+        Assert.Equal(480U, state.ReleasedFrames);
+        Assert.Contains("frames=480", error.Message);
+        Assert.Contains($"flags={flags | 2U}", error.Message);
+    }
+
+    [Fact]
+    public unsafe void ProcessLoopbackSilentPacketPreservesTimestampWithoutReadingNullData()
+    {
+        var table = stackalloc nint[6];
+        table[3] = (nint)(delegate* unmanaged[Stdcall]<nint, nint*, uint*, uint*, ulong*, ulong*, int>)&GetCaptureBuffer;
+        table[4] = (nint)(delegate* unmanaged[Stdcall]<nint, uint, int>)&ReleaseCaptureBuffer;
+        var state = new CaptureBuffer
+        {
+            Table = table, Frames = 480, Position = 41000, Qpc = 50_000_000, Flags = 3
+        };
+        var capture = new AudioCom((nint)(&state));
+        var packet = AudioInterop.ReadProcessLoopbackPacket(capture, first: true);
+        Assert.Equal(new byte[480 * 4], packet.Data);
+        Assert.Equal(5_000_000, packet.PtsUs);
+        Assert.Null(packet.PcmFramePosition);
+        Assert.True(packet.PcmDiscontinuityChecked);
+        Assert.Equal(1, state.Releases);
+    }
+
+    [Theory]
+    [InlineData("aac")]
+    [InlineData("opus")]
+    public unsafe void RepeatedZeroNativePositionsReachEncoderAndReceiverWithoutFabricatedDeviceClock(string codec)
+    {
+        var table = stackalloc nint[6];
+        table[3] = (nint)(delegate* unmanaged[Stdcall]<nint, nint*, uint*, uint*, ulong*, ulong*, int>)&GetCaptureBuffer;
+        table[4] = (nint)(delegate* unmanaged[Stdcall]<nint, uint, int>)&ReleaseCaptureBuffer;
+        var data = stackalloc byte[480 * 4];
+        var state = new CaptureBuffer { Table = table, Data = data, Frames = 480, Position = 0 };
+        var capture = new AudioCom((nint)(&state));
+        using var encoder = new FFmpegAudioEncoder(codec, 192000, collectCaptureEvidence: false,
+            processLoopbackSampleClock: true);
+        var format = RedrainCast.Receive.Core.AudioFormat.Parse(StrictJson.Parse(JsonData.Bytes(encoder.Configuration)), codec);
+        using var decoder = new RedrainCast.Receive.Media.AudioDecoder(format);
+        var packets = 0;
+        var decodedFrames = 0;
+        long previous = -1;
+        for (var index = 0; index < 40; index++)
+        {
+            for (var frame = 0; frame < 480; frame++)
+            {
+                var sample = (short)(10000 * Math.Sin(2 * Math.PI * 1000 * (index * 480 + frame) / 48000));
+                System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(new Span<byte>(data + frame * 4, 2), sample);
+                System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(new Span<byte>(data + frame * 4 + 2, 2), sample);
+            }
+            var jitter = index switch { 20 => 5436, 21 => 6529, _ => 0 };
+            state.Qpc = (ulong)((5_000_000L + index * 10_000 + jitter) * 10);
+            state.Flags = index == 0 ? 1U : 0U;
+            var pcm = AudioInterop.ReadProcessLoopbackPacket(capture, first: index == 0);
+            Assert.Null(pcm.PcmFramePosition);
+            Assert.True(pcm.PcmDiscontinuityChecked);
+            Assert.Equal((long)(state.Qpc / 10), pcm.PtsUs);
+            foreach (var encoded in encoder.Encode(pcm))
+            {
+                Assert.True(encoded.PtsUs > previous);
+                previous = encoded.PtsUs;
+                decodedFrames += decoder.Decode(new(RedrainCast.Receive.Core.PacketType.AudioPacket, 19, 2, 1,
+                    encoded.PtsUs, 0, encoded.Data)).Data.Length / 4;
+                packets++;
+            }
+        }
+        Assert.InRange(packets, 40 * 480 / encoder.FrameSize - 3, 40 * 480 / encoder.FrameSize);
+        Assert.True(decodedFrames > 4800);
+        Assert.Equal(40, state.Releases);
+    }
+
+    private unsafe struct CaptureBuffer
+    {
+        public nint* Table;
+        public byte* Data;
+        public uint Frames, Flags;
+        public ulong Position, Qpc;
+        public int Releases;
+        public uint ReleasedFrames;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static unsafe int GetCaptureBuffer(nint self, nint* data, uint* frames, uint* flags, ulong* position, ulong* qpc)
+    {
+        var state = (CaptureBuffer*)self;
+        *data = (nint)state->Data;
+        *frames = state->Frames;
+        *flags = state->Flags;
+        *position = state->Position;
+        *qpc = state->Qpc;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static unsafe int ReleaseCaptureBuffer(nint self, uint frames)
+    {
+        var state = (CaptureBuffer*)self;
+        state->Releases++;
+        state->ReleasedFrames = frames;
+        return 0;
+    }
+
     [Fact]
     public async Task WindowsMmcssRegistersNormalAudioAndRevertsOnTheCaptureThread()
     {

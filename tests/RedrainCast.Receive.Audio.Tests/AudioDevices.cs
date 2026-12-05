@@ -8,6 +8,7 @@ public sealed class AudioDecoder : IDisposable
 {
     public static readonly List<AudioDecoder> Instances = [];
     public Action? Decoding;
+    public Exception? DisposalFailure;
     public int Disposals;
     private bool decoding;
     public static void ValidateCodec(string codec) { }
@@ -23,6 +24,7 @@ public sealed class AudioDecoder : IDisposable
     {
         if (decoding) throw new InvalidOperationException("Decoder disposed during decode.");
         Disposals++;
+        if (DisposalFailure is { } error) throw error;
     }
 }
 
@@ -33,7 +35,21 @@ public sealed class AudioRegulator : IDisposable
     public static readonly List<AudioRegulator> Instances = [];
     public static Action? Creating;
     public AudioBuffer Buffer { get; } = new();
-    public string Diagnostics => "";
+    public Action? ReadingDiagnostics;
+    public int DiagnosticsAfterDispose;
+    public string Diagnostics
+    {
+        get
+        {
+            ReadingDiagnostics?.Invoke();
+            if (Volatile.Read(ref Disposals) != 0)
+            {
+                Interlocked.Increment(ref DiagnosticsAfterDispose);
+                throw new ObjectDisposedException(nameof(AudioRegulator));
+            }
+            return "regulator";
+        }
+    }
     public Action? Converting;
     public int Disposals, Drains;
     private bool converting;
@@ -67,23 +83,47 @@ public sealed class WasapiOutput : IDisposable
     private readonly AutoResetEvent ready = new(false);
     private readonly object gate = new();
     public readonly Channel<int> Writes = Channel.CreateBounded<int>(64);
+    public readonly Channel<bool> Waits = Channel.CreateUnbounded<bool>();
     public readonly TaskCompletionSource Waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public readonly TaskCompletionSource WaitCanceled = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public readonly TaskCompletionSource Stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public Action? BeforePadding;
     public Action? ReadingPosition;
+    public Action? Writing;
+    public Action? CheckingHealth;
+    public Exception? HealthFailure;
     public bool Started { get; private set; }
     public long Written { get; private set; }
     public uint Capacity => 480;
     private uint padding;
     private long played;
-    public int Disposals, Drains, WritesAfterDispose;
+    private long? qualifiedPosition;
+    public int Disposals, Drains, WritesAfterDispose, HealthAfterDispose;
+    public Exception? DisposalFailure;
     public int? WorkerThread;
-    public string Diagnostics => "";
+    public Exception? StopFailure;
+    public Action? ReadingDiagnostics;
+    public int DiagnosticsAfterDispose;
+    public string Diagnostics
+    {
+        get
+        {
+            ReadingDiagnostics?.Invoke();
+            if (Volatile.Read(ref Disposals) != 0)
+            {
+                Interlocked.Increment(ref DiagnosticsAfterDispose);
+                throw new ObjectDisposedException(nameof(WasapiOutput));
+            }
+            return "output";
+        }
+    }
     public (uint Padding, long Played)? CachedStatistics { get { lock (gate) return (padding, played); } }
     public WasapiOutput() => Instances.Add(this);
     public static IDisposable AudioThread() => new Lease();
     private sealed class Lease : IDisposable { public void Dispose() { } }
     public long PlayedFrames() { ReadingPosition?.Invoke(); lock (gate) return played; }
+    public long? QualifiedPlayedFrames() { lock (gate) return Started ? qualifiedPosition : null; }
+    public void SetQualifiedPosition(long? frames) { lock (gate) qualifiedPosition = frames; }
     public uint BufferedFrames
     {
         get { BeforePadding?.Invoke(); lock (gate) return padding; }
@@ -92,6 +132,7 @@ public sealed class WasapiOutput : IDisposable
     {
         lock (gate)
         {
+            Writing?.Invoke();
             if (Disposals != 0) { WritesAfterDispose++; throw new ObjectDisposedException(nameof(WasapiOutput)); }
             if (WorkerThread is { } worker && worker != Environment.CurrentManagedThreadId)
                 throw new InvalidOperationException("Output changed threads.");
@@ -106,8 +147,13 @@ public sealed class WasapiOutput : IDisposable
     public int WaitForBuffer(CancellationToken token)
     {
         Waiting.TrySetResult();
+        Waits.Writer.TryWrite(true);
         var result = WaitHandle.WaitAny([ready, token.WaitHandle]);
-        if (result == 1) token.ThrowIfCancellationRequested();
+        if (result == 1)
+        {
+            WaitCanceled.TrySetResult();
+            token.ThrowIfCancellationRequested();
+        }
         return result;
     }
     public void Consume()
@@ -116,8 +162,17 @@ public sealed class WasapiOutput : IDisposable
         ready.Set();
     }
     public void Wake() => ready.Set();
-    public void CheckHealth() { }
+    public void CheckHealth()
+    {
+        CheckingHealth?.Invoke();
+        if (Volatile.Read(ref Disposals) != 0)
+        {
+            Interlocked.Increment(ref HealthAfterDispose);
+            throw new ObjectDisposedException(nameof(WasapiOutput));
+        }
+        if (HealthFailure is { } error) throw error;
+    }
     public void BeginDrain() { Drains++; }
-    public void StopForRecovery() => Stopped.TrySetResult();
-    public void Dispose() { Disposals++; ready.Dispose(); }
+    public void StopForRecovery() { Stopped.TrySetResult(); if (StopFailure is { } error) throw error; }
+    public void Dispose() { Disposals++; ready.Dispose(); if (DisposalFailure is { } error) throw error; }
 }

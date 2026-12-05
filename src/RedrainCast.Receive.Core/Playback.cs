@@ -16,6 +16,8 @@ public interface IPlaybackFactory
     string Description { get; }
     bool SupportsVideoRotation => false;
     bool SupportsStreamRecovery => false;
+    bool SupportsAudioOnly => false;
+    bool SupportsIndependentVideoClock => false;
     RedrainCast.Protocol.ReceiverOptionCapabilities ReceiverOptions => RedrainCast.Protocol.ReceiverOptionCapabilities.None;
     RedrainCast.Protocol.HdrReceiverCapabilities HdrCapabilities => RedrainCast.Protocol.HdrReceiverCapabilities.None;
     ValueTask<IPlayback> OpenAsync(CastRequest request, CancellationToken cancellationToken);
@@ -24,9 +26,17 @@ public interface IPlaybackFactory
 public interface IStreamRecoveryPlayback : IPlayback
 {
     long? SourcePositionUs => null;
+    // Played-audio source floor only; never video timing or detached-clock extrapolation.
+    long? AudioRecoveryPositionUs => null;
     long? DecodedRecoveryKeyPtsUs { get; }
     // Actual source written by this audio epoch, including initial playback; never inserted silence.
     long? FirstRecoverySourceAudioPtsUs { get; }
+    long? PresentedRecoveryKeyPtsUs => null;
+    // Historical estimated progress, not qualified native-presented source evidence.
+    long? PresentedRecoverySourceAudioPtsUs => null;
+    long? LegacyAudioLifecyclePositionPtsUs => PresentedRecoverySourceAudioPtsUs;
+    ValueTask RetireRecoveryTrackAsync(uint track) =>
+        ValueTask.FromException(new NotSupportedException("Playback cannot prove native track retirement."));
     ValueTask ConfigureRecoveryTrackAsync(Packet configuration, bool midstream, CancellationToken token);
     void SetAudioRecoveryCutoff(long cutoffPtsUs);
     void UpdateEncodedQueueDepth(uint track, int packets) { }
