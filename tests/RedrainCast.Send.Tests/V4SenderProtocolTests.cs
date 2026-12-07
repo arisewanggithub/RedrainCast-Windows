@@ -173,7 +173,7 @@ public sealed class V4SenderProtocolTests
     }
 
     [Fact]
-    public async Task V4AudioLaneSourceGenerationRecoveryKeepsIncarnation()
+    public async Task V4AudioTransportRecoveryUsesNewIncarnationAndSameGeneration()
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -185,7 +185,7 @@ public sealed class V4SenderProtocolTests
             new(EnableVideo: false, EnableAudio: true, AudioCodec: "raw"),
             null, state =>
             {
-                if (state.StartsWith("Recovery COMPLETE: track=2, generation=2, ", StringComparison.Ordinal))
+                if (state.StartsWith("Recovery COMPLETE: track=2, generation=1, ", StringComparison.Ordinal))
                     completed.TrySetResult(state);
             }, limit.Token, source);
         using var control = await listener.AcceptTcpClientAsync(limit.Token);
@@ -197,7 +197,7 @@ public sealed class V4SenderProtocolTests
         Assert.True(StrictJson.Boolean(offer.Json(), "streamRecovery"));
         var hello = JsonData.Object(("role", "receiver"), ("name", "Android fixture"),
             ("versions", JsonData.Value(new[] { 4 })), ("streamRecovery", true),
-            ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 1), ("videoClockVersion", 1), ("audioOnlyVersion", 1),
+            ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 2), ("videoClockVersion", 1), ("audioOnlyVersion", 1),
             ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
         await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0, hello), limit.Token);
         var request = await Wire.ReadAsync(stream, limit.Token);
@@ -231,12 +231,19 @@ public sealed class V4SenderProtocolTests
         await Wire.WriteAsync(stream, Message.Control(MessageType.Status, request.Session,
             JsonData.Object(("state", StreamRecovery.Request), ("message", "Recover audio"),
                 ("track", 2), ("generation", 1), ("incarnation", 1))), limit.Token);
-        var replacement = await Wire.ReadAsync(lane, limit.Token);
+        using var audioReplacement = await listener.AcceptTcpClientAsync(limit.Token);
+        var replacementLane = audioReplacement.GetStream();
+        var replacementHello = await Wire.ReadAsync(replacementLane, limit.Token);
+        Assert.Equal("audio", StrictJson.String(replacementHello.Json(), "channel", 16));
+        Assert.Equal(2, StrictJson.Integer(replacementHello.Json(), "incarnation"));
+        await Wire.WriteAsync(replacementLane, Message.Control(MessageType.Hello, request.Session,
+            JsonData.Object(("channel", "audio"), ("incarnation", 2))), limit.Token);
+        var replacement = await Wire.ReadAsync(replacementLane, limit.Token);
         Assert.Equal(MessageType.StreamConfig, replacement.Type);
-        Assert.Equal(2u, replacement.Generation);
-        Assert.Equal(1, StrictJson.Integer(replacement.Json(), "incarnation"));
-        Assert.False(replacement.Json().TryGetProperty("recoveryPtsUs", out _));
-        await Ready(stream, request.Session, 2, limit.Token);
+        Assert.Equal(1u, replacement.Generation);
+        Assert.Equal(2, StrictJson.Integer(replacement.Json(), "incarnation"));
+        Assert.True(replacement.Json().TryGetProperty("recoveryPtsUs", out _));
+        await Ready(stream, request.Session, 1, limit.Token, incarnation: 2);
         await Wire.WriteAsync(stream, Message.Control(MessageType.Ping, request.Session, JsonData.Object(("nonce", 41))),
             limit.Token);
         Message response;
@@ -246,13 +253,13 @@ public sealed class V4SenderProtocolTests
         var sourcePts = QpcUs() + 20_000;
         var original = new AudioPacket(Enumerable.Range(0, 5760 * 4).Select(index => (byte)(index % 251 + 1)).ToArray(), sourcePts);
         source.Send(original);
-        var recovered = await Wire.ReadAsync(lane, limit.Token);
-        Assert.Equal(2u, recovered.Generation);
+        var recovered = await Wire.ReadAsync(replacementLane, limit.Token);
+        Assert.Equal(1u, recovered.Generation);
         Assert.Equal(sourcePts, recovered.PtsUs);
         Assert.Equal(original.Data, recovered.Payload);
         await Wire.WriteAsync(stream, Message.Control(MessageType.Status, request.Session,
             JsonData.Object(("state", StreamRecovery.Complete), ("message", "Recovered audio"),
-                ("track", 2), ("generation", 2), ("incarnation", 1), ("audioPtsUs", StreamRecovery.Timestamp(sourcePts)))),
+                ("track", 2), ("generation", 1), ("incarnation", 2), ("audioPtsUs", StreamRecovery.Timestamp(sourcePts)))),
             limit.Token);
         Assert.EndsWith($"ptsUs={sourcePts}", await completed.Task.WaitAsync(limit.Token));
         await Wire.WriteAsync(stream, Message.Control(MessageType.Ping, request.Session, JsonData.Object(("nonce", 42))),
@@ -286,7 +293,7 @@ public sealed class V4SenderProtocolTests
         Assert.Equal(1, StrictJson.Integer(offer.Json(), "videoClockVersion"));
         var hello = JsonData.Object(("role", "receiver"), ("name", "Android fixture"),
             ("versions", JsonData.Value(new[] { 4 })), ("streamRecovery", true),
-            ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 1), ("videoClockVersion", 1), ("uncappedFps", true),
+            ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 2), ("videoClockVersion", 1), ("uncappedFps", true),
             ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
         await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0, hello), limit.Token);
         var request = await Wire.ReadAsync(stream, limit.Token);
@@ -345,7 +352,9 @@ public sealed class V4SenderProtocolTests
         await Wire.ReadAsync(stream, limit.Token);
         using var encoded = new MemoryStream();
         await Wire.WriteAsync(encoded, Message.Control(MessageType.Hello, 0,
-            JsonData.Object(("role", "receiver"), ("name", "wrong version"), ("versions", JsonData.Value(new[] { 4 })))),
+            JsonData.Object(("role", "receiver"), ("name", "wrong version"), ("versions", JsonData.Value(new[] { 4 })),
+                ("streamRecovery", true), ("streamRecoveryVersion", 2),
+                ("audioRecoveryCommitRevision", StreamRecovery.AudioCommitRevision), ("videoClockVersion", 1))),
             limit.Token);
         var wrongVersion = encoded.ToArray();
         wrongVersion[5] = 3;
@@ -361,9 +370,9 @@ public sealed class V4SenderProtocolTests
 
     private static long QpcUs() => (long)((Int128)Stopwatch.GetTimestamp() * 1_000_000 / Stopwatch.Frequency);
 
-    private static ValueTask Ready(NetworkStream stream, long session, uint generation, CancellationToken token) =>
+    private static ValueTask Ready(NetworkStream stream, long session, uint generation, CancellationToken token, int incarnation = 1) =>
         Wire.WriteAsync(stream, new(MessageType.StreamReady, session, 2, generation, -1, 0,
-            """{"ok":true,"incarnation":1}"""u8.ToArray()), token);
+            JsonData.Bytes(JsonData.Object(("ok", true), ("incarnation", incarnation)))), token);
 
     private sealed class AudioSource : IAudioSource
     {

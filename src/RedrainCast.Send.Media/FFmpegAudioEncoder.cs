@@ -16,7 +16,7 @@ public sealed unsafe class FFmpegAudioEncoder : IDisposable
     private SwrContext* converter;
     private AVFrame* frame;
     private long submitted;
-    private long? firstSourcePtsUs;
+    private bool emittedAccessUnit;
     private readonly Queue<(long Sample, long Pts)> timestamps = [];
     private bool disposed;
     public JsonNode Configuration { get; }
@@ -141,7 +141,6 @@ public sealed unsafe class FFmpegAudioEncoder : IDisposable
             {
                 if (CaptureFrameObserved is { } observe)
                     observe(input.CaptureEvidence ?? throw new IOException("Diagnostic capture framing is disabled."));
-                firstSourcePtsUs ??= input.PtsUs;
                 SenderAudioRuntime.Check(ffmpeg.av_frame_make_writable(frame), "Acquire writable audio frame");
                 fixed (byte* data = input.Data)
                 {
@@ -184,7 +183,11 @@ public sealed unsafe class FFmpegAudioEncoder : IDisposable
                 var data = new ReadOnlySpan<byte>(packet->data, packet->size).ToArray();
                 if (RecoveryAudio.Frames(codec, data, FrameSize) != FrameSize)
                     throw new IOException("AUDIO_FAILED: encoded audio duration differs from its timestamp cadence.");
-                output.Add(new(data, pts) { FirstSourcePtsUs = firstSourcePtsUs });
+                output.Add(new(data, pts)
+                {
+                    EncoderEpochFirstAccessUnit = !emittedAccessUnit
+                });
+                emittedAccessUnit = true;
                 ffmpeg.av_packet_unref(packet);
             }
         }

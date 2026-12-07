@@ -27,6 +27,20 @@ public sealed class SessionTelemetryV2WireTests
         Assert.Equal(expected, SessionTelemetryV2.Negotiated(document.RootElement));
     }
 
+    [Fact]
+    public void NegotiationUsesWireDepthForUnknownFieldsAndTelemetryDepthForCapability()
+    {
+        var deepUnknown = "{\"unknownOption\":" + new string('[', 18) + "0" +
+            new string(']', 18) + "}";
+        using (var document = Json(deepUnknown))
+            Assert.False(SessionTelemetryV2.Negotiated(document.RootElement));
+
+        var deepCapability = "{\"sessionTelemetry\":{\"version\":3,\"unknown\":" +
+            new string('[', 16) + "0" + new string(']', 16) + "}}";
+        using var malformed = Json(deepCapability);
+        Assert.Throws<FormatException>(() => SessionTelemetryV2.Negotiated(malformed.RootElement));
+    }
+
     [Theory]
     [InlineData("""{"sessionTelemetry":null}""")]
     [InlineData("""{"sessionTelemetry":{"version":2}}""")]

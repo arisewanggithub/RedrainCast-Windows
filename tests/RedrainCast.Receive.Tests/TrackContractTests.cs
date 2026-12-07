@@ -142,7 +142,7 @@ public sealed class TrackContractTests
         var stream = control.GetStream();
         var hello = JsonData.Object(("role", "sender"), ("versions", JsonData.Value(new[] { 4 })), ("name", "Test"),
             ("audioOnlyVersion", 1), ("streamRecovery", true), ("streamRecoveryVersion", StreamRecovery.Version),
-            ("audioRecoveryCommitRevision", 1));
+            ("audioRecoveryCommitRevision", 2));
         hello["receiverOptions"] = ReceiverOptionCapabilities.Implemented.WireValue;
         await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0, hello), limit.Token);
         var ack = await Wire.ReadAsync(stream, limit.Token);

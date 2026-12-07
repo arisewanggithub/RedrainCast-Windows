@@ -13,6 +13,7 @@ public sealed class AudioDecoder : IDisposable
     private bool decoding;
     public static void ValidateCodec(string codec) { }
     public AudioDecoder(AudioFormat format) => Instances.Add(this);
+    public void SetRecoveryBootstrap(bool initial) { }
     public DecodedAudio Decode(Packet packet)
     {
         ObjectDisposedException.ThrowIf(Disposals != 0, this);
@@ -90,6 +91,7 @@ public sealed class WasapiOutput : IDisposable
     public Action? BeforePadding;
     public Action? ReadingPosition;
     public Action? Writing;
+    public int? WriteResult;
     public Action? CheckingHealth;
     public Exception? HealthFailure;
     public bool Started { get; private set; }
@@ -97,11 +99,11 @@ public sealed class WasapiOutput : IDisposable
     public uint Capacity => 480;
     private uint padding;
     private long played;
-    private long? qualifiedPosition;
     public int Disposals, Drains, WritesAfterDispose, HealthAfterDispose;
     public Exception? DisposalFailure;
     public int? WorkerThread;
     public Exception? StopFailure;
+    public Exception? StartFailure;
     public Action? ReadingDiagnostics;
     public int DiagnosticsAfterDispose;
     public string Diagnostics
@@ -122,8 +124,6 @@ public sealed class WasapiOutput : IDisposable
     public static IDisposable AudioThread() => new Lease();
     private sealed class Lease : IDisposable { public void Dispose() { } }
     public long PlayedFrames() { ReadingPosition?.Invoke(); lock (gate) return played; }
-    public long? QualifiedPlayedFrames() { lock (gate) return Started ? qualifiedPosition : null; }
-    public void SetQualifiedPosition(long? frames) { lock (gate) qualifiedPosition = frames; }
     public uint BufferedFrames
     {
         get { BeforePadding?.Invoke(); lock (gate) return padding; }
@@ -137,13 +137,22 @@ public sealed class WasapiOutput : IDisposable
             if (WorkerThread is { } worker && worker != Environment.CurrentManagedThreadId)
                 throw new InvalidOperationException("Output changed threads.");
             WorkerThread = Environment.CurrentManagedThreadId;
+            if (WriteResult is { } result)
+            {
+                Writes.Writer.TryWrite(result);
+                return result;
+            }
             Written += frames;
             padding += (uint)frames;
             Writes.Writer.TryWrite(frames);
             return frames;
         }
     }
-    public void Start() => Started = true;
+    public void Start()
+    {
+        if (StartFailure is { } error) throw error;
+        Started = true;
+    }
     public int WaitForBuffer(CancellationToken token)
     {
         Waiting.TrySetResult();

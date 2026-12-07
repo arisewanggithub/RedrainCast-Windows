@@ -5,7 +5,8 @@ using RedrainCast.Protocol;
 
 namespace RedrainCast.Receive.Media;
 
-public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, IStreamRecoveryPlayback, IReceiverTelemetryPlayback
+public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, IStreamRecoveryPlayback,
+    IReceiverTelemetryPlayback, IReceiverTelemetryCausalPlayback
 {
     private IReceiverMediaTelemetrySink? telemetry;
     public void AttachTelemetry(IReceiverMediaTelemetrySink sink)
@@ -13,6 +14,11 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
         ArgumentNullException.ThrowIfNull(sink);
         Volatile.Write(ref telemetry, sink);
         audio?.AttachTelemetry(sink);
+    }
+    public void FreezeCausal(uint generation, uint triggerTrack, long atNs)
+    {
+        if (audio is not null) audio.FreezeCausal(generation, triggerTrack, atNs);
+        else Volatile.Read(ref telemetry)?.FreezeCausal(generation, triggerTrack, atNs);
     }
     private static long TelemetryNow() => (long)((Int128)Stopwatch.GetTimestamp() * 1_000_000_000 / Stopwatch.Frequency);
     private readonly GpuPresenter presenter;
@@ -108,6 +114,11 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
         if (audio is null) throw new ProtocolException("Audio recovery was not requested.");
         audio.SetRecoveryCutoff(cutoffPtsUs);
     }
+    public void SetAudioRecoveryBootstrap(bool initial)
+    {
+        if (audio is null) throw new ProtocolException("Audio recovery was not requested.");
+        audio.SetRecoveryBootstrap(initial);
+    }
     public void UpdateEncodedQueueDepth(uint track, int packets)
     {
         if (track == 2) audio?.SetEncodedQueueDepth(packets);
@@ -179,7 +190,7 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
         await RestartFailedRendererAsync(token, StartRenderTask);
         if (midstream || decoderRetired)
         {
-            telemetry?.FreezeCausal(configuredGeneration, 1, TelemetryNow());
+            FreezeCausal(configuredGeneration, 1, TelemetryNow());
             var retirementComplete = false;
             var retirementStarted = false;
             var resource = ReceiverTelemetryRetirementResource.Output;
@@ -730,7 +741,7 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
     {
         Volatile.Write(ref statisticsConfiguration, null);
         var failures = new List<(Exception Error, uint Track, uint Generation, ReceiverTelemetryRetirementResource Resource, long AtNs)>();
-        telemetry?.FreezeCausal(configuredGeneration, 1, TelemetryNow());
+        FreezeCausal(configuredGeneration, 1, TelemetryNow());
         void Failed(Exception error, uint track, ReceiverTelemetryRetirementResource resource) =>
             failures.Add((error, track, track == 2 ? audio?.TelemetryGeneration ?? 0 : configuredGeneration, resource, TelemetryNow()));
         void Retire(Action retire, ReceiverTelemetryRetirementResource resource)

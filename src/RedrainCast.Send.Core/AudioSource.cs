@@ -7,7 +7,7 @@ public sealed record AudioPacket(byte[] Data, long PtsUs)
     // Source-only PCM continuity evidence; never encoded or sent on the wire.
     public ulong? PcmFramePosition { get; init; }
     public bool PcmDiscontinuityChecked { get; init; }
-    public long? FirstSourcePtsUs { get; init; }
+    public bool? EncoderEpochFirstAccessUnit { get; init; }
     internal CaptureAudioEvidence? CaptureEvidence { get; init; }
 }
 

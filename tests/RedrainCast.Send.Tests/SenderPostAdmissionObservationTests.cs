@@ -295,7 +295,7 @@ public sealed class SenderPostAdmissionObservationTests
             await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0,
                 JsonData.Object(("role", "receiver"), ("name", "fixture"),
                     ("versions", JsonData.Value(new[] { Wire.Version })),
-                    ("streamRecovery", true), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 1), ("videoClockVersion", 1),
+                    ("streamRecovery", true), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 2), ("videoClockVersion", 1),
                     ("audioOnlyVersion", 1), ("sessionTelemetry", SessionTelemetryV2.Capability()),
                     ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue))), timeout.Token);
             var request = await Wire.ReadAsync(stream, timeout.Token);

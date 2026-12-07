@@ -114,21 +114,21 @@ public sealed class IndependentRecoveryTests
         await fixture.SendAudio();
         await fixture.ReadMedia(2);
         await fixture.Proof(StreamRecovery.Request, 2, 1);
-        var config = await fixture.ReadMedia(2);
+        var config = await fixture.ReplaceAudioLane();
         Assert.Equal(MessageType.StreamConfig, config.Type);
-        Assert.Equal(2u, config.Generation);
-        Assert.False(config.Json().TryGetProperty("recoveryPtsUs", out _));
+        Assert.Equal(1u, config.Generation);
+        Assert.True(config.Json().TryGetProperty("recoveryPtsUs", out _));
         Assert.Equal("raw", config.Json().GetProperty("codec").GetString());
         await fixture.SendVideo();
         Assert.Equal(1u, (await fixture.ReadMedia(1)).Generation);
-        await fixture.Ready(2, 2);
+        await fixture.Ready(2, 1);
         await fixture.Barrier();
         await fixture.SendAudio();
         var recovered = await fixture.ReadMedia(2);
-        Assert.Equal(2u, recovered.Generation);
+        Assert.Equal(1u, recovered.Generation);
         Assert.Equal(fixture.LastAudio!.PtsUs, recovered.PtsUs);
         Assert.Equal(fixture.LastAudio.Data, recovered.Payload);
-        await fixture.Proof(StreamRecovery.Complete, 2, 2, recovered.PtsUs);
+        await fixture.Proof(StreamRecovery.Complete, 2, 1, recovered.PtsUs);
         await fixture.Barrier();
         await fixture.SendVideo();
         Assert.Equal(1u, (await fixture.ReadMedia(1)).Generation);
@@ -138,7 +138,7 @@ public sealed class IndependentRecoveryTests
     [Theory]
     [InlineData("aac")]
     [InlineData("opus")]
-    public async Task CompressedAudioRecoveryFailsClosedWithoutValidatedSourceMapping(string codec)
+    public async Task CompressedAudioRecoveryUsesControlCommitAndReplacementLane(string codec)
     {
         await using var fixture = new SocketFixture(codec);
         await fixture.Connect();
@@ -147,17 +147,16 @@ public sealed class IndependentRecoveryTests
         await fixture.Barrier();
         var frames = codec == "opus" ? 960 : 1024;
         var anchor = NowUs() - 100_000;
-        for (var index = 0; index < 8; index++)
-        {
-            await fixture.SendAudio(anchor + index * frames * 1_000_000L / 48000);
-            var packet = await fixture.ReadMedia(2);
-            Assert.Equal(1u, packet.Generation);
-            Assert.Equal(fixture.LastAudio!.Data, packet.Payload);
-            Assert.Equal(frames, RecoveryAudio.Frames(codec, packet.Payload));
-        }
+        await fixture.SendAudio(anchor);
+        var initialCommit = await fixture.ReadAudioCommit();
+        Assert.Equal("initial", StrictJson.String(initialCommit.Json(), "bootstrap", 16));
+        var first = await fixture.ReadMedia(2);
+        Assert.Equal(first.PtsUs, StreamRecovery.Timestamp(initialCommit.Json(), "recoveryPtsUs"));
+        await fixture.Proof(StreamRecovery.Complete, 2, 1, first.PtsUs);
+        await fixture.Barrier();
         await fixture.Proof(StreamRecovery.Request, 2, 1);
-        var configuration = await fixture.ReadMedia(2);
-        Assert.Equal(2u, configuration.Generation);
+        var configuration = await fixture.ReplaceAudioLane();
+        Assert.Equal(1u, configuration.Generation);
         Assert.Equal(codec, StrictJson.String(configuration.Json(), "codec", 16));
         Assert.Equal(StrictJson.Parse(JsonData.Bytes(fixture.Sound.Configuration)).GetProperty("csd")[0].GetString(),
             configuration.Json().GetProperty("csd")[0].GetString());
@@ -168,13 +167,16 @@ public sealed class IndependentRecoveryTests
         }
         Assert.Equal("deferred-v1", StrictJson.String(configuration.Json(), "audioRecovery", 32));
         Assert.False(configuration.Json().TryGetProperty("recoveryPtsUs", out _));
-        await fixture.Ready(2, 2);
-        var failure = await fixture.ReadAudioFailure();
-        Assert.Equal("AUDIO_FAILED", failure.Code);
-        Assert.Equal(2, failure.Generation);
-        Assert.Equal(1, failure.Incarnation);
+        await fixture.Ready(2, 1);
         await fixture.Barrier();
-        await Assert.ThrowsAnyAsync<IOException>(() => fixture.ReadMedia(2));
+        for (var index = 1; index <= 5; index++)
+            await fixture.SendAudio(anchor + index * frames * 1_000_000L / 48000);
+        var commit = await fixture.ReadAudioCommit();
+        Assert.Equal("midstream", StrictJson.String(commit.Json(), "bootstrap", 16));
+        var recovered = await fixture.ReadMedia(2);
+        Assert.Equal(recovered.PtsUs, StreamRecovery.Timestamp(commit.Json(), "recoveryPtsUs"));
+        await fixture.Proof(StreamRecovery.Complete, 2, 1, recovered.PtsUs);
+        await fixture.Barrier();
         await fixture.SendVideo();
         Assert.Equal(1u, (await fixture.ReadMedia(1)).Generation);
         await fixture.Stop();
@@ -215,6 +217,8 @@ public sealed class IndependentRecoveryTests
             foreach (var encoded in encoder.Encode(pcm))
             {
                 await fixture.Sound.Offer(encoded);
+                if (received == 0)
+                    Assert.Equal("initial", StrictJson.String((await fixture.ReadAudioCommit()).Json(), "bootstrap", 16));
                 var packet = await fixture.ReadMedia(2);
                 Assert.Equal(MessageType.AudioPacket, packet.Type);
                 Assert.Equal(encoded.PtsUs, packet.PtsUs);
@@ -233,7 +237,7 @@ public sealed class IndependentRecoveryTests
     [Theory]
     [InlineData("aac")]
     [InlineData("opus")]
-    public async Task PositionedNativeAudioDecodesInitiallyAndFailsClosedOnRecovery(string codec)
+    public async Task PositionedNativeAudioKeepsInitialAndRestartCoverageThroughTransportAndReceiverDecoder(string codec)
     {
         using var encoder = new FFmpegAudioEncoder(codec, 192000);
         await using var fixture = new SocketFixture(codec);
@@ -264,6 +268,8 @@ public sealed class IndependentRecoveryTests
         foreach (var packet in initialPackets)
         {
             await fixture.Sound.Offer(packet);
+            if (initialFrames == 0 && packet == initialPackets[0])
+                Assert.Equal("initial", StrictJson.String((await fixture.ReadAudioCommit()).Json(), "bootstrap", 16));
             var wire = await fixture.ReadMedia(2);
             Assert.Equal(1u, wire.Generation);
             Assert.Equal(packet.PtsUs, wire.PtsUs);
@@ -274,18 +280,37 @@ public sealed class IndependentRecoveryTests
         Assert.True(initialFrames > 4800);
         Assert.InRange(initialPackets[0].PtsUs - (origin - encoder.InitialPadding * 1_000_000L / 48000), 0, 21);
         await fixture.Proof(StreamRecovery.Request, 2, 1);
-        var configuration = await fixture.ReadMedia(2);
+        var configuration = await fixture.ReplaceAudioLane();
         Assert.Equal(MessageType.StreamConfig, configuration.Type);
-        Assert.Equal(2u, configuration.Generation);
+        Assert.Equal(1u, configuration.Generation);
         Assert.Equal("deferred-v1", StrictJson.String(configuration.Json(), "audioRecovery", 32));
         Assert.False(configuration.Json().TryGetProperty("recoveryPtsUs", out _));
-        await fixture.Ready(2, 2);
-        var failure = await fixture.ReadAudioFailure();
-        Assert.Equal("AUDIO_FAILED", failure.Code);
-        Assert.Equal(2, failure.Generation);
-        Assert.Equal(1, failure.Incarnation);
+        await fixture.Ready(2, 1);
         await fixture.Barrier();
-        await Assert.ThrowsAnyAsync<IOException>(() => fixture.ReadMedia(2));
+        foreach (var packet in encoded.Skip(initialPackets.Length))
+            await fixture.Sound.Offer(packet);
+        var commit = await fixture.ReadAudioCommit();
+        Assert.Equal(MessageType.AudioRecoveryCommit, commit.Type);
+        Assert.Equal("midstream", StrictJson.String(commit.Json(), "bootstrap", 16));
+        var marker = StreamRecovery.Timestamp(commit.Json(), "recoveryPtsUs");
+        using var recovered = new RedrainCast.Receive.Media.AudioDecoder(format with { PreSkip = 0 });
+        var chain = new List<Message>();
+        var recoveredFrames = 0;
+        while (recoveredFrames == 0)
+        {
+            var wire = await fixture.ReadMedia(2);
+            Assert.Equal(MessageType.AudioPacket, wire.Type);
+            Assert.Equal(1u, wire.Generation);
+            var original = Assert.Single(encoded, packet => packet.PtsUs == wire.PtsUs);
+            Assert.Equal(original.Data, wire.Payload);
+            recoveredFrames += recovered.Decode(new(RedrainCast.Receive.Core.PacketType.AudioPacket, wire.Session,
+                2, wire.Generation, wire.PtsUs, 0, wire.Payload)).Data.Length / 4;
+            chain.Add(wire);
+        }
+        Assert.True(recoveredFrames > 0);
+        Assert.Equal(marker, chain[0].PtsUs);
+        await fixture.Proof(StreamRecovery.Complete, 2, 1, marker);
+        await fixture.Barrier();
         await fixture.Ready(1, 1);
         await fixture.Barrier();
         await fixture.SendVideo();
@@ -451,10 +476,77 @@ public sealed class IndependentRecoveryTests
         Assert.Throws<ProtocolException>(() => fixture.Proof(StreamRecovery.Complete, 2, 2, 1_019_998));
     }
 
+    [Fact]
+    public void CompressedCompletionWaitsForCurrentInflightWriteAndMatchesCommit()
+    {
+        using var fixture = new StateFixture();
+        fixture.PrepareAudio();
+        fixture.Set("audioFormat", new AudioPacketFormat("opus", 960));
+        fixture.Set("communicatedAudioCutoff", 1_000_000L);
+        fixture.Set("audioReadyNonce", "0123456789abcdef0123456789abcdef");
+        var writing = new Message(MessageType.AudioPacket, 73, 2, 2, 1_000_000, 0, [0xf8, 0xff, 0xfe]);
+        fixture.SetTrack(2, "Writing", writing);
+        fixture.SetTrack(2, "WritingStarted", true);
+        Assert.Throws<ProtocolException>(() => fixture.CompressedProof(1_000_001, "0123456789abcdef0123456789abcdef"));
+        Assert.Throws<ProtocolException>(() => fixture.CompressedProof(1_000_000, "ffffffffffffffffffffffffffffffff"));
+        fixture.CompressedProof(1_000_000, "0123456789abcdef0123456789abcdef");
+        Assert.Equal("WaitProof", fixture.AudioPhase);
+        fixture.Call("Written", writing);
+        Assert.Equal("Active", fixture.AudioPhase);
+    }
+
+    [Fact]
+    public async Task FailedCompressedInflightWriteDiscardsRacingCompletion()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var attemptEnded = new CancellationTokenSource();
+        using var fixture = new StateFixture();
+        fixture.PrepareAudio();
+        fixture.Set("audioFormat", new AudioPacketFormat("opus", 960));
+        fixture.Set("communicatedAudioCutoff", 1_000_000L);
+        fixture.Set("audioReadyNonce", "0123456789abcdef0123456789abcdef");
+        fixture.SetTrack(2, "ReadyGeneration", 2u);
+        fixture.SetTrack(2, "ReadyIncarnation", 1);
+        var packet = new Message(MessageType.AudioPacket, 73, 2, 2, 1_000_000, 0, [0xf8, 0xff, 0xfe]);
+        fixture.Call("Enqueue", fixture.AudioQueue, fixture.AudioWake, packet);
+        using var stream = new PendingPayloadStream(fixture.TransportSocket, "transport");
+        var writer = fixture.CallAsync("WriteLaneAttemptAsync", 2u, 1, stream, attemptEnded.Token);
+        try
+        {
+            await stream.Started.Task.WaitAsync(limit.Token);
+            fixture.CompressedProof(1_000_000, "0123456789abcdef0123456789abcdef");
+            Assert.Equal("WaitProof", fixture.AudioPhase);
+            stream.Release.TrySetResult();
+            await Assert.ThrowsAsync<IOException>(() => writer.WaitAsync(limit.Token));
+            fixture.CompressedProof(1_000_000, "0123456789abcdef0123456789abcdef");
+            Assert.Equal("WaitProof", fixture.AudioPhase);
+            Assert.True(fixture.AudioDeadline.Pending);
+        }
+        finally { stream.Release.TrySetResult(); attemptEnded.Cancel(); }
+    }
+
+    [Fact]
+    public void CompressedCompletionFromRetiringLaneCannotReviveAttempt()
+    {
+        using var fixture = new StateFixture();
+        fixture.PrepareAudio();
+        fixture.Set("audioFormat", new AudioPacketFormat("opus", 960));
+        fixture.Set("communicatedAudioCutoff", 1_000_000L);
+        fixture.Set("audioReadyNonce", "0123456789abcdef0123456789abcdef");
+        fixture.SetTrack(2, "Writing", new Message(MessageType.AudioPacket, 73, 2, 2, 1_000_000, 0,
+            [0xf8, 0xff, 0xfe]));
+        fixture.SetTrack(2, "WritingStarted", true);
+        fixture.CompressedProof(1_000_000, "0123456789abcdef0123456789abcdef");
+        fixture.Call("BeginAttempt", 2u, "replace lane", null, -1L, -1L);
+        fixture.CompressedProof(1_000_000, "0123456789abcdef0123456789abcdef");
+        Assert.Equal("WaitReady", fixture.AudioPhase);
+        Assert.True(fixture.AudioDeadline.Pending);
+    }
+
     [Theory]
     [InlineData(1u)]
     [InlineData(2u)]
-    public void AudioConfigurationCutoffBecomesStickyOnReleasedCoverageAndResetsForNewSource(uint generation)
+    public void RawConfigurationCutoffPersistsAcrossReplacementLane(uint generation)
     {
         using var fixture = new StateFixture();
         fixture.SetTrack(2, "Generation", generation);
@@ -471,11 +563,12 @@ public sealed class IndependentRecoveryTests
         Assert.Equal("WaitProof", fixture.AudioPhase);
         fixture.Call("PrepareLaneAttempt", 2u);
         Assert.True(StreamRecovery.Timestamp(Assert.Single(fixture.AudioQueue).Json(), "recoveryPtsUs") > 0);
-        fixture.Call("BeginAttempt", 2u, "new source generation", null, -1L, -1L);
-        Assert.Equal(generation + 1, fixture.TrackField<uint>(2, "Generation"));
-        Assert.False(fixture.AudioQueue.Last().Json().TryGetProperty("recoveryPtsUs", out _));
+        fixture.SetTrack(2, "RestartLane", new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        fixture.Call("BeginAttempt", 2u, "transport recovery", null, -1L, -1L);
+        Assert.Equal(generation, fixture.TrackField<uint>(2, "Generation"));
+        Assert.Empty(fixture.AudioQueue);
         fixture.Call("PrepareLaneAttempt", 2u);
-        Assert.False(Assert.Single(fixture.AudioQueue).Json().TryGetProperty("recoveryPtsUs", out _));
+        Assert.True(StreamRecovery.Timestamp(Assert.Single(fixture.AudioQueue).Json(), "recoveryPtsUs") > 0);
         fixture.Call("ClearQueue", fixture.AudioQueue);
         fixture.Set("initialAudioCutoffPending", false);
         fixture.SetTrack(2, "Phase", "WaitSource");
@@ -663,81 +756,74 @@ public sealed class IndependentRecoveryTests
     [InlineData("aac", 960)]
     [InlineData("aac", 1024)]
     [InlineData("opus", 960)]
-    public void DelayedCompressedReadyFailsClosedWithoutValidatedSourceMapping(string codec, int frames)
+    public void CompressedRecoveryCommitsSelectedWarmupAccessUnit(string codec, int frames)
     {
         using var fixture = new StateFixture();
         fixture.PrepareAudio();
         var format = new AudioPacketFormat(codec, frames);
         fixture.Set("audioFormat", format);
-        var config = new Sound(codec).Configuration;
-        if (codec == "aac" && frames == 960) config["csd"] = JsonData.Value(new[] { "EZQ=" });
-        fixture.Set("audioConfiguration", JsonData.Bytes(config));
         var data = codec == "opus" ? new byte[] { 0xf8, 0xff, 0xfe } : [1, 2, 3];
-        for (var index = 0; index < 65; index++)
-            fixture.History.Add(new(data, 850_000 + index * frames * 1_000_000L / RecoveryAudio.Rate)
-                { FirstSourcePtsUs = 850_000 });
-        fixture.VideoQueue.Enqueue(new(MessageType.VideoFrame, 73, 1, 1, 1_000_000, 1, Key));
-        fixture.SetTrack(2, "Phase", "WaitReady");
-        fixture.SetTrack(2, "Announced", 2u);
-        fixture.SetTrack(2, "AnnouncedIncarnation", 1);
         const string nonce = "0123456789abcdef0123456789abcdef";
-        var ready = new Message(MessageType.StreamReady, 73, 2, 2, -1, 0,
-            JsonData.Bytes(JsonData.Object(("ok", true), ("incarnation", 1), ("readyNonce", nonce))));
-        fixture.Call("HandleReady", ready, ready.Json());
-        Assert.Empty(fixture.History.Snapshot());
-        Assert.True(fixture.TrackField<bool>(2, "Failed"));
-        Assert.Equal("WaitReady", fixture.AudioPhase);
-        Assert.Empty(fixture.AudioQueue);
-        Assert.Single(fixture.VideoQueue);
-        Assert.False(fixture.TrackField<bool>(1, "Failed"));
-        Assert.Null(fixture.TerminalError);
+        fixture.Set("audioReadyNonce", nonce);
+        fixture.Set("initialAudioCutoffPending", false);
+        fixture.SetTrack(2, "Phase", "WaitSource");
+        const long origin = 3_000_000;
+        for (var index = 0; index < 5; index++)
+        {
+            fixture.AudioQueue.Enqueue(new(MessageType.AudioPacket, 73, 2, 2,
+                origin + index * frames * 1_000_000L / RecoveryAudio.Rate, 0, data)
+                { EncoderEpochFirstAccessUnit = false });
+        }
+        fixture.Call("ReleaseAudio");
+        Assert.Equal("WaitProof", fixture.AudioPhase);
+        var queued = fixture.AudioQueue.ToArray();
+        var commit = queued[0];
+        Assert.Equal(MessageType.AudioRecoveryCommit, commit.Type);
+        Assert.Equal(nonce, commit.Json().GetProperty("readyNonce").GetString());
+        Assert.Equal("midstream", commit.Json().GetProperty("bootstrap").GetString());
+        var marker = StreamRecovery.Timestamp(commit.Json(), "recoveryPtsUs");
+        var packets = queued.Skip(1).ToArray();
+        Assert.NotEmpty(packets);
+        Assert.All(packets, packet => Assert.Equal(MessageType.AudioPacket, packet.Type));
+        Assert.Equal(packets[0].PtsUs, marker);
+        Assert.True(packets.Sum(packet => format.Frames(packet.Payload) * 1_000_000L / RecoveryAudio.Rate) >=
+            RecoveryAudio.PrerollUs(codec, frames));
     }
 
     [Theory]
-    [InlineData("aac", 960)]
-    [InlineData("aac", 1024)]
-    [InlineData("opus", 960)]
-    public void CompressedRecoveryNeverCommitsEncoderPrimingAsSource(string codec, int frames)
+    [InlineData("aac")]
+    [InlineData("opus")]
+    public void EncoderFirstAccessUnitSelectsInitialBootstrap(string codec)
     {
         using var fixture = new StateFixture();
         fixture.PrepareAudio();
-        fixture.Set("audioFormat", new AudioPacketFormat(codec, frames));
+        fixture.Set("audioFormat", new AudioPacketFormat(codec));
         fixture.Set("audioReadyNonce", "0123456789abcdef0123456789abcdef");
+        fixture.Set("initialAudioCutoffPending", false);
         fixture.SetTrack(2, "Phase", "WaitSource");
         var data = codec == "opus" ? new byte[] { 0xf8, 0xff, 0xfe } : [1, 2, 3];
-        const long origin = 4_000_000;
-        const long sourceStart = origin + 160_000;
-        for (var index = 0; index < 20; index++)
-        {
-            var pts = origin + index * frames * 1_000_000L / RecoveryAudio.Rate;
-            fixture.History.Add(new(data, pts) { FirstSourcePtsUs = sourceStart });
-            fixture.Call("ReleaseAudio");
-            if (pts < sourceStart)
-            {
-                Assert.Equal("WaitSource", fixture.AudioPhase);
-                Assert.Empty(fixture.AudioQueue);
-                continue;
-            }
-            if (fixture.AudioPhase == "WaitSource") continue;
-            var commit = fixture.AudioQueue.Peek();
-            Assert.Equal(MessageType.AudioRecoveryCommit, commit.Type);
-            Assert.True(StreamRecovery.Timestamp(commit.Json(), "recoveryPtsUs") >= sourceStart);
-            return;
-        }
-        Assert.Fail("Recovery never found a source-qualified preroll.");
+        fixture.AudioQueue.Enqueue(new(MessageType.AudioPacket, 73, 2, 2, 4_000_000, 0, data)
+            { EncoderEpochFirstAccessUnit = true });
+        fixture.Call("ReleaseAudio");
+        var commit = fixture.AudioQueue.Peek();
+        Assert.Equal("initial", commit.Json().GetProperty("bootstrap").GetString());
+        Assert.Equal(4_000_000, StreamRecovery.Timestamp(commit.Json(), "recoveryPtsUs"));
     }
 
     [Fact]
-    public void MissingCompressedSourceStartFailsExplicitly()
+    public void MissingCompressedEpochMarkerFailsExplicitly()
     {
         using var fixture = new StateFixture();
         fixture.PrepareAudio();
         fixture.Set("audioFormat", new AudioPacketFormat("opus", 960));
+        fixture.Set("audioReadyNonce", "0123456789abcdef0123456789abcdef");
+        fixture.Set("initialAudioCutoffPending", false);
         fixture.SetTrack(2, "Phase", "WaitSource");
-        fixture.History.Add(new([0xf8, 0xff, 0xfe], 1_000_000));
+        for (var index = 0; index < 4; index++)
+            fixture.AudioQueue.Enqueue(new(MessageType.AudioPacket, 73, 2, 2,
+                1_000_000 + index * 20_000, 0, [0xf8, 0xff, 0xfe]));
         var error = Assert.Throws<IOException>(() => fixture.Call("ReleaseAudio"));
-        Assert.Contains("source-start", error.Message);
-        Assert.Empty(fixture.AudioQueue);
+        Assert.Contains("epoch start", error.Message);
     }
 
     [Fact]
@@ -750,11 +836,13 @@ public sealed class IndependentRecoveryTests
         fixture.AudioQueue.Enqueue(fixture.Packet(1_250_001));
         fixture.Call("ReleaseAudio");
         Assert.Equal("WaitReady", fixture.AudioPhase);
-        Assert.Equal(3u, fixture.TrackField<uint>(2, "Generation"));
+        Assert.Equal(2u, fixture.TrackField<uint>(2, "Generation"));
         Assert.Single(fixture.VideoQueue);
+        Assert.Empty(fixture.AudioQueue);
+        fixture.Call("PrepareLaneAttempt", 2u);
         var configuration = Assert.Single(fixture.AudioQueue);
         Assert.Equal(MessageType.StreamConfig, configuration.Type);
-        Assert.Equal(3u, configuration.Generation);
+        Assert.Equal(2u, configuration.Generation);
         Assert.False(configuration.Json().TryGetProperty("recoveryPtsUs", out _));
         Assert.Throws<TimeoutException>(() => fixture.AudioDeadline.Check(fixture.AttemptAt + 10_000));
     }
@@ -783,22 +871,23 @@ public sealed class IndependentRecoveryTests
         fixture.SetTrack(2, "Writing", old);
         fixture.Proof(StreamRecovery.Complete, 2, 2, 1_010_000);
         fixture.Proof(StreamRecovery.Request, 2, 2);
+        fixture.SetTrack(2, "Incarnation", 2);
         fixture.Call("Written", old);
-        fixture.Proof(StreamRecovery.Complete, 2, 2, 1_010_000);
-        Assert.Equal(3u, fixture.TrackField<uint>(2, "Generation"));
+        fixture.Proof(StreamRecovery.Complete, 2, 2, 1_010_000, incarnation: 1);
+        Assert.Equal(2u, fixture.TrackField<uint>(2, "Generation"));
         Assert.Equal("WaitReady", fixture.AudioPhase);
         Assert.Throws<TimeoutException>(() => fixture.AudioDeadline.Check(fixture.AttemptAt + 10_000));
     }
 
     [Fact]
-    public void RepeatedGenerationResetsRetainTheExactFirstUnresolvedDeadline()
+    public void RepeatedAudioAttemptsRetainTheExactFirstUnresolvedDeadline()
     {
         using var fixture = new StateFixture();
         fixture.PrepareAudio();
-        for (uint generation = 3; generation <= 5; generation++)
+        for (var attempt = 0; attempt < 3; attempt++)
         {
             fixture.Call("BeginAttempt", 2u, "repeated source-window loss", null, -1L, -1L);
-            Assert.Equal(generation, fixture.TrackField<uint>(2, "Generation"));
+            Assert.Equal(2u, fixture.TrackField<uint>(2, "Generation"));
             fixture.AudioDeadline.Check(fixture.AttemptAt + 9_999);
             Assert.Throws<TimeoutException>(() => fixture.AudioDeadline.Check(fixture.AttemptAt + 10_000));
         }
@@ -842,10 +931,10 @@ public sealed class IndependentRecoveryTests
         for (var index = 0; index < 4096; index++)
             fixture.Call("Written", fixture.Packet(1_000_000 + index * 40_000L));
         fixture.Call("Written", fixture.Packet(1_000_000 + 4096 * 40_000L));
-        Assert.Equal(3u, fixture.TrackField<uint>(2, "Generation"));
+        Assert.Equal(2u, fixture.TrackField<uint>(2, "Generation"));
         Assert.Single(fixture.VideoQueue);
         Assert.Equal(1u, fixture.TrackField<uint>(1, "Generation"));
-        Assert.Equal(MessageType.StreamConfig, Assert.Single(fixture.AudioQueue).Type);
+        Assert.Empty(fixture.AudioQueue);
         Assert.True(fixture.AudioDeadline.Pending);
         fixture.AudioDeadline.Check(fixture.AttemptAt + 9_999);
         Assert.Throws<TimeoutException>(() => fixture.AudioDeadline.Check(fixture.AttemptAt + 10_000));
@@ -920,6 +1009,8 @@ public sealed class IndependentRecoveryTests
             fixture.SetTrack(track, "Announced", 1u);
             fixture.SetTrack(track, "ReadyGeneration", 1u);
         }
+        var restartAudio = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.SetTrack(2, "RestartLane", restartAudio);
         var writingBytes = lane == 1 ? 4 * 1024 * 1024 : 16 * 1024;
         var queuedPacketBytes = lane == 1 ? 1024 * 1024 : 16 * 1024;
         var maximum = lane == 1 ? 8 * 1024 * 1024 : 512 * 1024;
@@ -943,11 +1034,20 @@ public sealed class IndependentRecoveryTests
         Assert.True(fixture.Full(lane, Packet(queuedPacketBytes + 4), maximum));
         Assert.Same(writingPacket, fixture.TrackField<Message>(lane, "Writing"));
         fixture.Call("BeginAttempt", (uint)lane, "blocked-write byte pressure", null, -1L, -1L);
-        Assert.Equal(2u, fixture.TrackField<uint>(lane, "Generation"));
+        Assert.Equal(lane == 1 ? 2u : 1u, fixture.TrackField<uint>(lane, "Generation"));
         Assert.Equal(1u, fixture.TrackField<uint>(lane == 1 ? 2 : 1, "Generation"));
         Assert.Same(healthy, Assert.Single(otherQueue));
         Assert.Same(writingPacket, fixture.TrackField<Message>(lane, "Writing"));
-        Assert.Equal(MessageType.StreamConfig, Assert.Single(queue).Type);
+        if (lane == 1)
+        {
+            Assert.Equal(MessageType.StreamConfig, Assert.Single(queue).Type);
+            Assert.False(restartAudio.Task.IsCompleted);
+        }
+        else
+        {
+            Assert.Empty(queue);
+            Assert.True(restartAudio.Task.IsCompletedSuccessfully);
+        }
         Assert.False(writer.IsCompleted);
         fixture.Call("StopMedia");
         stream.Release.TrySetResult();
@@ -1254,7 +1354,9 @@ public sealed class IndependentRecoveryTests
         private readonly Dictionary<int, TcpClient> media = [];
         private readonly Video source = new();
         private readonly string codec;
-        private long? firstAudioPts;
+        private bool sentAudio;
+        private int audioIncarnation = 1;
+        private const string AudioNonce = "0123456789abcdef0123456789abcdef";
         public Sound Sound { get; }
         public AudioPacket? LastAudio { get; private set; }
         public long[] SyncRequests => source.SyncRequests.ToArray();
@@ -1306,29 +1408,53 @@ public sealed class IndependentRecoveryTests
         }
         public Task Ready(uint track, uint generation)
         {
-            var body = JsonData.Object(("ok", true), ("incarnation", 1));
-            if (track == 2 && generation > 1 && codec != "raw")
-                body["readyNonce"] = "0123456789abcdef0123456789abcdef";
+            var body = JsonData.Object(("ok", true), ("incarnation", track == 2 ? audioIncarnation : 1));
+            if (track == 2 && codec != "raw") body["readyNonce"] = AudioNonce;
             return Wire.WriteAsync(Control,
                 new(MessageType.StreamReady, session, track, generation, -1, 0, JsonData.Bytes(body)), limit.Token).AsTask();
         }
         public Task<Message> ReadMedia(int track) => Wire.ReadAsync(media[track].GetStream(), limit.Token).AsTask();
+        public async Task<Message> ReplaceAudioLane()
+        {
+            var socket = await listener.AcceptTcpClientAsync(limit.Token);
+            sockets.Add(socket);
+            var hello = await Wire.ReadAsync(socket.GetStream(), limit.Token);
+            Assert.Equal("audio", StrictJson.String(hello.Json(), "channel", 16));
+            var incarnation = StrictJson.Integer(hello.Json(), "incarnation");
+            Assert.True(incarnation > audioIncarnation);
+            audioIncarnation = incarnation;
+            media[2] = socket;
+            await Wire.WriteAsync(socket.GetStream(), Message.Control(MessageType.Hello, session,
+                new { channel = "audio", incarnation }), limit.Token);
+            return await ReadMedia(2);
+        }
+        public async Task<Message> ReadAudioCommit()
+        {
+            while (true)
+            {
+                var packet = await Wire.ReadAsync(Control, limit.Token);
+                if (packet.Type == MessageType.Ping) continue;
+                Assert.Equal(MessageType.AudioRecoveryCommit, packet.Type);
+                return packet;
+            }
+        }
         public int MediaAvailable(int track) => media[track].Available;
         public Task SendVideo(long? pts = null, bool key = true) => source.Offer(pts, key).AsTask();
         public Task SendAudio(long? pts = null)
         {
             var timestamp = pts ?? NowUs();
-            firstAudioPts ??= timestamp;
             LastAudio = new(codec == "raw" ? Enumerable.Repeat((byte)0x35, 3840).ToArray() :
                 codec == "opus" ? [0xf8, 0xff, 0xfe] : [1, 2, 3], timestamp)
-                { FirstSourcePtsUs = firstAudioPts };
+                { EncoderEpochFirstAccessUnit = codec == "raw" ? null : !sentAudio };
+            sentAudio = true;
             return Sound.Offer(LastAudio).AsTask();
         }
         public Task Proof(string state, int track, int generation, long pts = -1)
         {
-            var json = JsonData.Object(("state", state), ("message", "synthetic proof"), ("track", track),
-                ("generation", generation), ("incarnation", 1));
+            var json = JsonData.Object(("state", state), ("message", "Independent track recovery"), ("track", track),
+                ("generation", generation), ("incarnation", track == 2 ? audioIncarnation : 1));
             if (pts >= 0) json[track == 1 ? "keyPtsUs" : "audioPtsUs"] = StreamRecovery.Timestamp(pts);
+            if (track == 2 && codec != "raw" && state == StreamRecovery.Complete) json["readyNonce"] = AudioNonce;
             return Wire.WriteAsync(Control, Message.Control(MessageType.Status, session, json), limit.Token).AsTask();
         }
         public Task SendAudioFailure(int generation, int incarnation) =>
@@ -1419,7 +1545,6 @@ public sealed class IndependentRecoveryTests
             SetTrack(2, "Incarnation", 1);
         }
         public Queue<Message> AudioQueue => Field<Queue<Message>>("audio");
-        public EncodedAudioHistory History => Field<EncodedAudioHistory>("audioHistory");
         public Queue<Message> VideoQueue => Field<Queue<Message>>("video");
         public object Gate => TrackField<object>(1, "Gate");
         public long[] SyncRequestTimes => Field<Video>("source").SyncRequests.ToArray();
@@ -1453,6 +1578,7 @@ public sealed class IndependentRecoveryTests
         public void PrepareAudio()
         {
             SetTrack(2, "Generation", 2u); SetTrack(2, "Phase", "WaitProof"); SetTrack(2, "Cutoff", 1_000_000L);
+            SetTrack(2, "RestartLane", new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
             AudioDeadline.Begin(AttemptAt);
         }
         public Message Packet(long pts) => new(MessageType.AudioPacket, 73, 2, TrackField<uint>(2, "Generation"),
@@ -1463,6 +1589,13 @@ public sealed class IndependentRecoveryTests
                 ("generation", generation), ("incarnation", incarnation ?? TrackField<int>(track, "Incarnation")));
             if (pts >= 0) json[track == 1 ? "keyPtsUs" : "audioPtsUs"] = StreamRecovery.Timestamp(pts);
             Call("HandleProof", state, StrictJson.Parse(JsonData.Bytes(json)));
+        }
+        public void CompressedProof(long pts, string nonce)
+        {
+            var json = JsonData.Object(("state", StreamRecovery.Complete), ("message", "Independent track recovery"), ("track", 2),
+                ("generation", TrackField<uint>(2, "Generation")), ("incarnation", TrackField<int>(2, "Incarnation")),
+                ("audioPtsUs", StreamRecovery.Timestamp(pts)), ("readyNonce", nonce));
+            Call("HandleProof", StreamRecovery.Complete, StrictJson.Parse(JsonData.Bytes(json)));
         }
         public void Dispose()
         {

@@ -73,6 +73,10 @@ internal sealed class VideoHost : IPlaybackFactory, IDisposable
     public bool SupportsStreamRecovery => true;
     public bool SupportsAudioOnly => true;
     public bool SupportsIndependentVideoClock => true;
+#if DEBUG
+    public RedrainCast.Protocol.OptionalFeatureCapabilities OptionalFeatures =>
+        RedrainCast.Protocol.DiagnosticFeatureIds.VideoDropPoints;
+#endif
     public RedrainCast.Protocol.ReceiverOptionCapabilities ReceiverOptions => RedrainCast.Protocol.ReceiverOptionCapabilities.Implemented;
     public CastRequest? StatisticsRequest { get; private set; }
     public PresentationOrientation Presentation { get; private set; }

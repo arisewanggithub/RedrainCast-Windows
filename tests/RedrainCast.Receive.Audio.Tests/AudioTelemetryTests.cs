@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Reflection;
 using System.Text;
 using RedrainCast.Protocol;
@@ -87,6 +88,39 @@ public sealed class AudioTelemetryTests
         });
         Assert.Contains(rows, row => row.Stage == 1 && row.Details.Count == 17);
         Assert.Contains(rows, row => row.Stage == 6 && row.Details.Count == 13 && row.Details[5] == long.MinValue);
+    }
+
+    [Fact]
+    public async Task CausalFreezeCapturesTheCurrentNativeWrite()
+    {
+        var playback = new AudioPlayback("raw");
+        var collectorType = typeof(IReceiverMediaTelemetrySink).Assembly.GetType(
+            "RedrainCast.Receive.Core.ReceiverTelemetryCollector", throwOnError: true)!;
+        var collector = collectorType.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .Single().Invoke([null, null]);
+        var sink = (IReceiverMediaTelemetrySink)collector;
+        playback.AttachTelemetry(sink);
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        output.Writing = () => { entered.TrySetResult(); release.Task.GetAwaiter().GetResult(); };
+        await playback.PresentAsync(Pcm(0, AudioBuffer.TargetFrames), default);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var atNs = (long)((Int128)Stopwatch.GetTimestamp() * 1_000_000_000 / Stopwatch.Frequency);
+            playback.FreezeCausal(1, 1, atNs);
+            var payload = (byte[])collectorType.GetMethod("Publish")!.Invoke(collector, [false])!;
+            var batch = SessionTelemetryV2.Parse(payload, TelemetryEndpoint.Receiver, true);
+            Assert.Contains(batch.Events, row => row.Stage == 3 &&
+                row.Details[0] == (long)ReceiverTelemetryOutputBoundary.CallBegin);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await playback.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+        }
     }
 
     [Fact]

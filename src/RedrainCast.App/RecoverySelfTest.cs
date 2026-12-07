@@ -207,6 +207,7 @@ public sealed partial class MainWindow
             owner.SetRecoveryKey(pts);
         }
         public void SetAudioRecoveryCutoff(long pts) => inner.SetAudioRecoveryCutoff(pts);
+        public void SetAudioRecoveryBootstrap(bool initial) => inner.SetAudioRecoveryBootstrap(initial);
         public async ValueTask ConfigureRecoveryTrackAsync(RedrainCast.Receive.Core.Packet packet, bool midstream, CancellationToken token)
         {
             if (packet.Track == 1)

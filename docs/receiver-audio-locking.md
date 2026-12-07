@@ -39,6 +39,9 @@ Health observations retain their recovery epoch through result consumption.
 Failures from retired epochs are logged rather than applied to a replacement;
 current native faults and attempt deadlines retire only the affected V4 lane.
 Control transport and authenticated protocol failures remain session-fatal.
+An intentionally aborted media socket is no longer a current lane as soon as
+its transport cancellation is requested. Read failures caused by that local
+retirement must not turn recovery of one track into a fatal control-session error.
 Fatal control delivery uses transport/queue diagnostics only and never
 waits for playback diagnostic callbacks.
 
@@ -68,50 +71,30 @@ WASAPI refill/start remain on the existing dedicated audio worker; position read
 continue using the existing synchronized device clock calculation. Event-driven
 device waits, coalesced startup signals, FIFO limits, target adaptation, nominal
 48 kHz rate, FFmpeg resampler source-interval accounting, and late/monotonic clock
-semantics are unchanged. Suspension/session stop synchronize with write/start;
-no try-lock refill skipping, fallback renderer or extra PCM queue is introduced.
+semantics are unchanged. Session stop atomically fences new native-write admission;
+an already admitted write remains owned by the worker and is joined before native
+resources are disposed. Recovery suspension and reconfiguration retain their
+existing write/start synchronization. No try-lock refill skipping, fallback
+renderer or extra PCM queue is introduced.
 
-The first compressed audio configuration preserves initial codec preSkip.
-Compressed recovery and replacement configurations use `audioRecovery:"deferred-v1"`
-and construct a restart decoder without initial preSkip. The protocol defines
-an ordered audio-lane commit carrying a canonical `recoveryPtsUs`; compressed
-recovery currently fails closed because encoder and decoder source mapping is
-not validated. Initial playback is unchanged.
-Audio recovery uses its explicit source cutoff and a floor captured from played
-audio before detachment. Video timestamps and detached-clock extrapolation do
-not advance this destructive trim boundary. The same floor applies to encoded
-recovery admission and buffered PCM trimming; recovered startup no longer waits
-in a polling loop for the shared clock to reach its first source span. Missing
-played-audio evidence contributes no inferred floor. Existing initial and
-unprofiled RAW audio COMPLETE and deadline clearing use legacy lifecycle
-progress, not qualified source-presentation proof. Their protocol behavior is
-unchanged. Deferred compressed recovery cannot complete from that progress and
-remains fail-closed under its original deadline.
-The output worker currently derives its presented position from a clock estimate
-that can extrapolate or fall back to consumption. It is not yet a qualified
-lower bound proving native presentation or decoded-to-source association.
-Submitting PCM or writing device buffers alone cannot establish that proof.
-Separately, a bounded per-output history can observe a conservative device
-position: only a fresh `IAudioClock::GetPosition` S_OK reading in a zero-origin
-output epoch is accepted, without extrapolation, and only frames strictly
-before the reported position and within successful writes are counted. A
-rollback or position beyond written output invalidates that epoch; an
-unavailable or degraded reading supplies no proof. This independent history is
-not used to complete recovery: its output content labels do not establish the
-decoder and resampler's captured-source mapping, and cumulative writes alone
-cannot establish output-coordinate continuity across underruns. The existing playback clock
-and initial playback are unchanged. The native report is not a guarantee of
-acoustic waveform equality or absence of hardware faults.
-Any future negotiated qualified profile must maintain its own proof state and
-deadline; legacy lifecycle completion cannot satisfy it. Decoder association,
-resampler support, captured-source mapping, successful writes and conservative
-native presentation must all be established before qualified proof succeeds.
-The existing recovery cutoff trims decoded PCM before `AudioRegulator.Push`, so
-decoded preroll below that cutoff does not prime the regulator's always-active
-resampler. A qualified compressed profile needs a separate path that feeds
-genuine preroll through the regulator, discards ineligible output, and tracks
-conservative filter support; the decoder's separate converter is not a
-substitute for that history.
+Compressed audio configurations use `audioRecovery:"deferred-v1"`. After READY,
+the ordered control commit identifies the first selected access unit and whether
+it is the encoder epoch's first. A new decoder applies Opus preSkip once for an
+initial access unit, not again for a midstream attachment; AAC retains its own
+codec initialization. Bounded codec warmup precedes ordinary output. The
+commit timestamp is a packet marker, not a decoded PCM source cutoff, so it
+does not trim decoded PCM using an assumed encoder-to-source mapping.
+
+Compressed audio COMPLETE is current-epoch lifecycle progress after an actual
+native output write containing decoded PCM. Decoded digital silence counts;
+synthetic underrun padding alone does not. It does not claim that a particular
+source sample was presented or heard. The output worker's estimated playback
+clock remains a playback estimate, not recovery proof. RAW audio retains its existing recovery floor and lifecycle
+behavior. Video timestamps do not control audio recovery.
+Audio replacement uses a new media incarnation with one configuration per
+lane. Replacement is native midstream reconstruction even without an explicit
+RAW cutoff, and requires fresh incarnation-owned presentation proof; replacing
+the transport alone does not increment the sender's encoder generation.
 
 The audio coordinator tests link the production `AudioPlayback` against
 deterministic native-boundary doubles and run as a separate CI test project:

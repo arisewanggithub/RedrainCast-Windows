@@ -33,8 +33,9 @@ public sealed class LiveSummaryProbeOffer
 
 public sealed class SenderSession(TelemetryReportWorker? reports = null,
     Func<ReceiverEndpoint, ILiveSummaryCastOfferGate?>? liveSummaryCastOfferGateFactory = null,
-    LiveTelemetryRegistry? liveTelemetry = null)
+    LiveTelemetryRegistry? liveTelemetry = null, OptionalFeatureCapabilities? supportedFeatures = null)
 {
+    public OptionalFeatureCapabilities ReceiverFeatures { get; private set; } = OptionalFeatureCapabilities.None;
     internal LiveDiagnosticCollector? PairedDiagnostics { get; init; }
     internal DirectTelemetryObserver? ControlObserver { get; init; }
     internal SenderPostAdmissionObservation? IntakeObservation { get; init; }
@@ -90,6 +91,7 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
         Action<string> state, CancellationToken stopToken, IAudioSource? audio = null,
         (SenderLiveAuthority Authority, SenderLiveAuthority.CastToken CastToken)? liveCast = null)
     {
+        ReceiverFeatures = OptionalFeatureCapabilities.None;
         Exception? failure = null;
         var intakeObservation = IntakeObservation;
         var session = RandomNumberGenerator.GetInt32(1, int.MaxValue);
@@ -134,7 +136,9 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                     if (liveSession is not null) liveTelemetry!.Retire(liveSession);
                     Interlocked.Exchange(ref ownerRetired, 1);
                 }, localTelemetry, liveCast, PairedDiagnostics, pairedClaim, pairedLifecycle, ControlObserver,
-                RetireDiagnostics, intakeObservation, () => recoveryOwnsSources = true);
+                RetireDiagnostics, intakeObservation, () => recoveryOwnsSources = true,
+                capabilities => ReceiverFeatures = capabilities,
+                supportedFeatures ?? DiagnosticFeatureIds.VideoDropPoints);
         }
         catch (Exception error)
         {
@@ -145,6 +149,7 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
         }
         finally
         {
+            ReceiverFeatures = OptionalFeatureCapabilities.None;
             pairedStop.Dispose();
             if (pairedClaim is not null)
             {
@@ -203,7 +208,8 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
         (SenderLiveAuthority Authority, SenderLiveAuthority.CastToken CastToken)? liveCast,
         LiveDiagnosticCollector? pairedDiagnostics, LiveDiagnosticCollector.Claim? pairedClaim,
         PairedSetupLifecycle? pairedLifecycle, DirectTelemetryObserver? controlObserver, Action retireDiagnostics,
-        SenderPostAdmissionObservation? intakeObservation, Action transferRecoverySources)
+        SenderPostAdmissionObservation? intakeObservation, Action transferRecoverySources,
+        Action<OptionalFeatureCapabilities> featuresDiscovered, OptionalFeatureCapabilities understoodFeatures)
     {
         settings.Validate();
         if (settings.EnableVideo != (source is not null))
@@ -629,6 +635,7 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                 helloFields["audioRecoveryCommitRevision"] = StreamRecovery.AudioCommitRevision;
                 if (telemetry is not null) helloFields["sessionTelemetry"] = SessionTelemetryV2.Capability();
                 helloFields["receiverOptions"] = ReceiverOptionCapabilities.Implemented.WireValue;
+                helloFields["optionalFeatures"] = understoodFeatures.WireValue;
                 if (!settings.EnableVideo) helloFields["audioOnlyVersion"] = TrackNegotiation.Version;
                 if (source is IHdrVideoSource) helloFields["hdrVideoVersion"] = HdrVideoProtocol.Version;
                 if (!settings.EnableVideo || source is IRecoverableVideoSource { SupportsStreamRecovery: true })
@@ -745,6 +752,7 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                 }
                 bool recovery;
                 ReceiverOptions effectiveOptions;
+                OptionalFeatureCapabilities optionalFeatures;
                 try
                 {
                     var receiverTelemetry = SessionTelemetryV2.Negotiated(hello.Json());
@@ -766,6 +774,8 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                         .Intersect(ReceiverOptionCapabilities.Implemented);
                     effectiveOptions = capabilities.Select(settings.ShowPlaybackStatistics, settings.EnableVideo,
                         settings.EnableAudio, settings.VideoQueueLimitMs, settings.AudioQueueLimitMs);
+                    optionalFeatures = OptionalFeatureProtocol.Capabilities(hello.Json())
+                        .Intersect(understoodFeatures);
                 }
                 catch (Exception error) when (error is FormatException or ProtocolException)
                 {
@@ -790,7 +800,7 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                     if (controlObserver is null && intakeObservation is null)
                         await RecoverySender.RunAsync(endpoint, settings, source as IRecoverableVideoSource, audio, state, session, stream!,
                             stopToken, effectiveOptions, telemetry, () => recoveryRetired = true, pairedDiagnostics, pairedClaim,
-                            pairedSetupDeadlineNs, retireDiagnostics);
+                            pairedSetupDeadlineNs, retireDiagnostics, optionalFeatures, featuresDiscovered);
                     else
                         await RecoverySender.RunWithIntakeObservationAsync(endpoint, settings,
                             source as IRecoverableVideoSource, audio, state, session, stream!, stopToken,
@@ -798,7 +808,8 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                             ownerRetired: () => recoveryRetired = true, pairedDiagnostics: pairedDiagnostics,
                             pairedClaim: pairedClaim, pairedSetupDeadlineNs: pairedSetupDeadlineNs,
                             directObserver: controlObserver, directConnectionOrdinal: controlConnectionOrdinal,
-                            retireDiagnostics: retireDiagnostics, intakeObservation: intakeObservation);
+                            retireDiagnostics: retireDiagnostics, intakeObservation: intakeObservation,
+                            optionalFeatures: optionalFeatures, featuresDiscovered: featuresDiscovered);
                     return;
                 }
                 state("Negotiating");
@@ -816,6 +827,7 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                     HdrVideoProtocol.RequireAcknowledgement(json, source?.ColorFormat ?? HdrVideoFormat.Sdr);
                     ReceiverOptionProtocol.RequireAcknowledgement(json, effectiveOptions);
                     TrackNegotiation.RequireTracks(json, settings.EnableVideo, settings.EnableAudio);
+                    featuresDiscovered(OptionalFeatureProtocol.SessionCapabilities(json, optionalFeatures));
                 }
                 catch (FormatException error) { throw new ProtocolException(error.Message); }
                 if (json.TryGetProperty("mediaTransport", out _))

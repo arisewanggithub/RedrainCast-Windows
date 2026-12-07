@@ -140,22 +140,43 @@ not the healthy sibling or control connection. Native ownership must actually
 settle before replacement construction. Blocked cleanup retains that track's
 native slot until genuine success; a cleanup exception (including canceled cleanup) or actual join timeout
 quarantines it permanently. Invalid protocol/control identity remains fatal.
-Video completion requires protected-key decode and native presentation. The
-current audio presentation clock includes estimates that are not yet qualified
-as a conservative native-presented-source proof. Existing initial and unprofiled
-RAW audio COMPLETE and deadline clearing represent legacy lifecycle progress,
-not qualified source presentation or acoustic proof; their wire behavior is unchanged.
-READY-only synthetic receivers do not establish presentation proof.
+After the first successful current-owner video COMPLETE, the original unresolved
+video recovery budget is ten seconds, including time
+with an attached or detached video lane. Replacement lanes and attempts cannot
+reset it. Expiry is a fatal session `ERROR` (`code:"TIMEOUT"`, `fatal:true`),
+retiring control and both media tracks, including healthy audio. This terminal
+expiry is the deliberate exception to independent audio/video recovery; only
+timely current-owner video COMPLETE writer-completion publication resolves the
+budget. Publication is atomic before track-gate settlement: a timely application
+writer completion remains valid if settlement is delayed, but a publication at
+or after the deadline, or from a retired lane/generation/epoch, cannot clear it.
+This is an application publication boundary, not a kernel transport timestamp.
+Initial video setup and READY-without-proof timeouts retain lane retry behavior;
+they do not establish the post-ACTIVE terminal recovery budget.
+Video completion requires protected-key decode and native presentation. RAW
+audio COMPLETE retains legacy lifecycle progress. Compressed audio COMPLETE
+indicates a current-owner decoded-content write, not native presentation or
+acoustic proof. READY alone does not establish output progress.
 
-Both V4 control HELLOs require `audioRecoveryCommitRevision:1`. The first
-compressed audio configuration preserves initial codec preSkip. Every compressed
-retry or replacement instead declares `audioRecovery:"deferred-v1"`, suppresses
-initial preSkip, and omits the cutoff. Its READY contains a fresh 128-bit nonce.
-The protocol defines an ordered `AUDIO_RECOVERY_COMMIT` binding the incarnation,
-nonce and canonical nonnegative `recoveryPtsUs`. Compressed recovery currently
-fails the audio track with `AUDIO_FAILED`: encoder-to-source and decoder-to-source
-mapping have not been established. Initial playback remains available; this
-limitation is not a guarantee of reliable compressed recovery or physical playback.
+Both V4 control HELLOs require `audioRecoveryCommitRevision:2`; revision 1 is
+not compatible. Every compressed audio configuration, including initial setup,
+declares `audioRecovery:"deferred-v1"` and omits `recoveryPtsUs`. READY carries
+a fresh 128-bit nonce. The sender writes `AUDIO_RECOVERY_COMMIT` on the control
+connection before sending selected audio packets. Its incarnation, nonce,
+canonical `recoveryPtsUs` and `bootstrap` bind the attempt to the first selected
+encoded packet. Audio received before the commit is held until it is admitted.
+`bootstrap` is `initial` only when that packet is the encoder epoch's first
+access unit; otherwise it is `midstream`. Initial Opus preSkip is applied once,
+not repeated for a midstream decoder. Normal codec warmup remains bounded.
+Audio COMPLETE echoes the commit marker and nonce after current-owner decoded
+PCM is written to native output; the sender also requires a successful
+current-attempt media write. This is lifecycle progress, not sample-origin,
+native presentation or acoustic proof. Audio replacement uses a new lane
+incarnation and admits only one CONFIG on that lane, including before READY;
+a transport-only retry retains the source generation and canonical format. A
+supported new encoder epoch also uses a new lane and source generation without
+changing format. The Windows sender currently requires a new session for a new
+encoder epoch. Video can still advance generations on its existing lane.
 RAW
 source packets starting before the sender's release floor are discarded whole,
 not partially forwarded.
@@ -489,6 +510,43 @@ and transport-override validation remains in force.
 Android compatibility evidence is source inspection and Windows-hosted wire
 fixtures, not physical-phone validation.
 
+#### General optional feature discovery (SCPY v4)
+
+Control HELLO can include `optionalFeatures:{"version":1,"supported":[...]}`.
+The sender lists feature IDs it understands; the receiver replies with the
+intersection of that list and its implementations. SESSION_ACCEPT can further
+limit this to features actually available in that session. Missing envelopes,
+empty lists, unfamiliar feature IDs and unknown positive envelope revisions
+mean no mutually supported optional feature, not a failed cast. Senders intersect
+acceptance with the negotiated list and clear discovery when the session ends.
+This extension does not weaken required V4 recovery, clock or queue contracts.
+Ignored revisions must still preserve the common `version` integer and
+`supported` string-array envelope, uniqueness and size limits. Unknown-capability
+tolerance is not tolerance of malformed JSON or malformed common fields.
+
+IDs name immutable, versioned semantics. Add an ID to advertise a new feature;
+remove it from the implementation's list to withdraw support. Never reuse an
+existing ID for incompatible behavior. Compatible fixes and implementation
+improvements retain the same ID. A breaking feature-contract change requires a
+new versioned ID; different versions do not match or automatically downgrade.
+An implementation may advertise multiple versions only if it genuinely supports
+each contract. IDs match exactly and case-sensitively. The generic parser does
+not require changes for each feature. Envelopes are bounded to 2048 UTF-8 bytes, 16 unique members and
+16 unique supported IDs of 1--64 non-control characters. Revision must be an
+exact positive signed-int32 integer. Malformed or duplicate envelopes, members
+and IDs are explicit protocol errors even under an unfamiliar revision.
+
+The initial IDs are `diagnostic.video.receiveDrop.v1`,
+`diagnostic.video.queueDrop.v1` and `diagnostic.video.decodeDrop.v1`, independently
+optional. Windows receivers advertise them only from Debug implementations with
+actual video-cut playback; audio-only sessions do not provide them. Sender offers
+describe understanding, not local drop implementations: a Release sender can
+discover a Debug receiver's points without providing or activating drops itself.
+Discovery neither
+activates a drop nor grants remote control, opens a listener or changes settings.
+Local activation and its existing lease, ownership and recovery checks remain
+required. See [local video cuts](docs/receiver-video-cuts.md).
+
 #### Uncapped capture FPS (optional SCPY v4 capability)
 
 Control sender HELLO may offer `"uncappedFps":true`. The Windows receiver always
@@ -606,6 +664,11 @@ reusing a partial stream. Receiver shutdown retires media and playback before
 closing control. EOF between packets is distinguished from truncated packet
 headers/payloads, which remain protocol failures.
 
+Rejected media handshakes, including late attachments for an ended session, are
+reported as connection-local diagnostics. Their wire rejection remains explicit,
+but they do not replace READY or the active cast's playback state. Accepted-session
+failures and resource cleanup failures remain visible.
+
 If native retirement outlasts its socket-close budget, connection resources and
 the session lease remain owned until the pending operations and actual disposal
 finish. The receiver reports failed/busy, not READY, during that period. A
@@ -646,7 +709,8 @@ revision is rejected. Dual-track casting requires recovery v2; single-track
 casting can proceed without it. There is no shared-reset v1 fallback.
 
 Recovery uses session-scoped STATUS packets with header track/generation zero,
-PTS -1 and flags zero. The JSON includes `state`, `message`, a track (1 video,
+PTS -1 and flags zero. Every recovery STATUS, including KEY and COMPLETE,
+requires `state`, a string `message` of at most 2048 characters, a track (1 video,
 2 enabled audio), and that track's positive sequential signed-int32 generation.
 REQUEST has no proof. Video KEY and COMPLETE carry the exact `keyPtsUs` sent
 for that generation; audio COMPLETE carries `audioPtsUs` and no video-key
@@ -669,15 +733,13 @@ bound. This does not extend any media recovery deadline.
 Video resumes from a verified fresh random-access picture with matching codec
 configuration; decoded KEY and COMPLETE prove the exact sent key. A valid proof
 is not rejected merely because decoding or transport delayed its receipt. Audio
-recovery uses the original source timeline and the committed source cutoff, with
-unchanged negotiated format and sample-frame PCM trimming. The existing audio
-COMPLETE indicates legacy current-lane lifecycle progress; its estimated clock
-does not prove native-presented source audio. Compressed deferred recovery fails
-closed rather than treating that legacy indication as qualified proof. Any future
-negotiated qualified profile needs a separate proof state and deadline, satisfied
-only by established decoder, resampler, source, write and native-presentation
-evidence. No such profile is currently enabled. Temporary A/V mismatch is not
-itself a reason to reset either track.
+recovery keeps the negotiated format. RAW retains its existing source cutoff and
+PCM trimming. For compressed audio the COMMIT marker identifies the first encoded
+access unit; it is not a decoded-source cutoff. COMPLETE echoes the marker and
+nonce after a decoded-content write, with a matching sender media write. Neither
+the estimated audio clock nor this lifecycle signal proves native presentation
+or acoustic output. Temporary A/V mismatch is not itself a reason to reset either
+track.
 V4 isolates recoverable media/native faults to the matching lane; invalid
 protocol/control identities remain fatal. Deliberate fault injection remains a
 test operation. Local scheduling and ownership tests do not establish native
@@ -1590,10 +1652,10 @@ RedrainCast.App.exe --color-self-test C:\temp\redrain-color.json
 RedrainCast.App.exe --encoder-self-test C:\temp\redrain-encoder.json
 RedrainCast.App.exe --hdr-self-test C:\temp\redrain-hdr.json
 RedrainCast.App.exe --media-self-test `
-  E:\gitpersonal\RedrainCast-Windows\tests\RedrainCast.Receive.Tests\fixtures\synthetic-h264.json `
+  .\tests\RedrainCast.Receive.Tests\fixtures\synthetic-h264.json `
   C:\temp\redrain-media.json
 RedrainCast.App.exe --occlusion-self-test `
-  E:\gitpersonal\RedrainCast-Windows\tests\RedrainCast.Receive.Tests\fixtures\synthetic-h264.json `
+  .\tests\RedrainCast.Receive.Tests\fixtures\synthetic-h264.json `
   C:\temp\redrain-occlusion.json
 ```
 

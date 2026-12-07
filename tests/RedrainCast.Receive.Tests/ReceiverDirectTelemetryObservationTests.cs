@@ -13,7 +13,7 @@ public sealed class ReceiverDirectTelemetryObservationTests
     {
         var hello = JsonData.Object(("role", "sender"), ("versions", JsonData.Value(new[] { 4 })),
             ("name", "Direct observer test"), ("streamRecovery", true),
-            ("streamRecoveryVersion", StreamRecovery.Version), ("audioRecoveryCommitRevision", 1),
+            ("streamRecoveryVersion", StreamRecovery.Version), ("audioRecoveryCommitRevision", 2),
             ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
         hello["sessionTelemetry"] = SessionTelemetryV2.Capability();
         return hello;

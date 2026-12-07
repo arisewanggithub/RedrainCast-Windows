@@ -100,6 +100,7 @@ public sealed partial class IndependentRecoveryTests
         public ValueTask ConfigureAsync(Packet configuration, CancellationToken token) =>
             throw new InvalidOperationException("v2 uses independent track configuration.");
         public void SetRecoveryKey(long pts) => key = pts;
+        public void SetAudioRecoveryBootstrap(bool initial) { }
         public void SetAudioRecoveryCutoff(long pts)
         {
             AudioCutoff = pts;
@@ -156,6 +157,7 @@ public sealed partial class IndependentRecoveryTests
         public Func<Packet, CancellationToken, Task>? OnSend;
         private readonly int[] attached = new int[2];
         private readonly Packet?[] configurations = new Packet?[2];
+        private Packet? compressedReady;
         private readonly object attachmentGate = new();
         public bool Admit(Packet packet)
         {
@@ -170,6 +172,15 @@ public sealed partial class IndependentRecoveryTests
                     attached[packet.Track - 1] = incarnation;
                 }
                 currentIncarnation = attached[packet.Track - 1];
+            }
+            if (packet.Type == PacketType.AudioPacket && compressedReady is { } ready)
+            {
+                var nonce = JsonObject.Text(ready.Object(), "readyNonce");
+                var commit = new Packet(PacketType.AudioRecoveryCommit, 1, 2, packet.Generation, -1, 0,
+                    JsonData.Bytes(JsonData.Object(("incarnation", currentIncarnation), ("readyNonce", nonce),
+                        ("recoveryPtsUs", StreamRecovery.Timestamp(packet.PtsUs)), ("bootstrap", "initial"))));
+                Assert.True(Playback.AdmitAudioControlCommit(commit, currentIncarnation));
+                compressedReady = null;
             }
             var admitted = Playback.Admit(packet, currentIncarnation);
             if (admitted && packet.Type == PacketType.StreamConfig) configurations[packet.Track - 1] = packet;
@@ -203,6 +214,7 @@ public sealed partial class IndependentRecoveryTests
             Assert.True(Admit(packet));
             await Playback.ConfigureAsync(packet, default);
             Playback.MarkReady(packet);
+            if (track == 2 && codec != "raw") compressedReady = Playback.CreateReady(packet);
             Playback.ReadyWritten(packet);
         }
         public async Task Present(Packet packet)
@@ -241,7 +253,8 @@ public sealed partial class IndependentRecoveryTests
             var original = QueueAndTrackTests.Configuration(2, generation, codec);
             var json = JsonSerializer.SerializeToNode(original.Object())!;
             json["incarnation"] = (int)generation;
-            if (generation > 1) json["recoveryPtsUs"] = StreamRecovery.Timestamp(cutoff);
+            if (codec != "raw") json["audioRecovery"] = "deferred-v1";
+            else if (generation > 1) json["recoveryPtsUs"] = StreamRecovery.Timestamp(cutoff);
             return original with { Payload = JsonSerializer.SerializeToUtf8Bytes(json) };
         }
         using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "synthetic-h264.json")));
@@ -410,7 +423,7 @@ public sealed partial class IndependentRecoveryTests
         await control.ConnectAsync(IPAddress.Loopback, server.Port, stop.Token);
         await Wire.WriteAsync(control.GetStream(), Packet.Control(PacketType.Hello, 0,
             new { role = "sender", name = "queued-ready", versions = new[] { Wire.Version }, streamRecovery = true,
-                streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 1, videoClockVersion = 1,
+                streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 2, videoClockVersion = 1,
                 receiverOptions = ReceiverOptionCapabilities.Implemented.WireValue }), stop.Token);
         Assert.Equal(PacketType.Hello, (await Wire.ReadAsync(control.GetStream(), stop.Token)).Type);
         await Wire.WriteAsync(control.GetStream(), Packet.Control(PacketType.SessionRequest, 1, RequestTests.Settings(true)), stop.Token);
@@ -783,41 +796,48 @@ public sealed partial class IndependentRecoveryTests
     }
 
     [Fact]
-    public async Task InitialOpusPreservesAdmissionOrderDespiteReversedPts()
+    public async Task OpusPrerollPreservesAdmissionOrderDespiteReversedPts()
     {
         await using var harness = new Harness("opus");
+        await harness.Configure(1);
         await harness.Configure(2, codec: "opus");
+        harness.Time = 2000;
+        await harness.Present(Video(0));
+        await harness.Configure(2, 2, 100_000, "opus");
+        harness.Native.OnPresent = (packet, _) =>
+        {
+            if (packet.Track == 2) harness.Native.FirstRecoverySourceAudioPtsUs = 100_000;
+            return Task.CompletedTask;
+        };
         var packets = new[]
         {
-            new Packet(PacketType.AudioPacket, 1, 2, 1, 20_000, 0, [0x18, 1]),
-            new Packet(PacketType.AudioPacket, 1, 2, 1, 10_000, 0, [0x18, 2]),
-            new Packet(PacketType.AudioPacket, 1, 2, 1, 70_000, 0, [0x18, 3])
+            new Packet(PacketType.AudioPacket, 1, 2, 2, 20_000, 0, [0x18, 1]),
+            new Packet(PacketType.AudioPacket, 1, 2, 2, 10_000, 0, [0x18, 2]),
+            new Packet(PacketType.AudioPacket, 1, 2, 2, 70_000, 0, [0x18, 3])
         };
         foreach (var packet in packets) await harness.Present(packet);
         Assert.Equal(packets, harness.Native.Presented.Where(packet => packet.Track == 2));
     }
 
-    [Theory]
-    [InlineData("aac", false)]
-    [InlineData("aac", true)]
-    [InlineData("opus", false)]
-    [InlineData("opus", true)]
-    public async Task CompressedRestartRejectsLegacyCutoffOrMissingModeWithoutInterruptingVideo(string codec, bool legacyCutoff)
+    [Fact]
+    public async Task CompressedTimestampGapsDoNotImposeSourceCoverageProof()
     {
-        await using var harness = new Harness(codec);
+        await using var harness = new Harness("opus");
         await harness.Configure(1);
-        await harness.Configure(2, codec: codec);
+        await harness.Configure(2, codec: "opus");
         await harness.Present(Video(0));
-        var config = Configuration(2, 2, 100_000, codec);
-        var json = JsonSerializer.SerializeToNode(config.Object())!;
-        if (!legacyCutoff) json.AsObject().Remove("recoveryPtsUs");
-        else json["audioRecovery"] = "deferred-v1";
-        config = config with { Payload = JsonSerializer.SerializeToUtf8Bytes(json) };
-        Assert.Throws<ProtocolException>(() => harness.Admit(config));
-        Assert.DoesNotContain(harness.Native.Presented, packet => packet.Track == 2);
-        await harness.Present(Video(20_000, key: false));
+        harness.Time = 2000;
+        await harness.Configure(2, 2, 500_000, "opus");
+        await harness.Present(new(PacketType.AudioPacket, 1, 2, 2, 421_000, 0, [0x18, 1]));
+        var next = new Packet(PacketType.AudioPacket, 1, 2, 2, 1_000_000, 0, [0x18, 2]);
+        await harness.Present(next);
+        Assert.Equal(2, harness.Native.Presented.Count(packet => packet.Track == 2));
+        Assert.DoesNotContain(harness.Proofs, packet =>
+            JsonObject.Text(packet.Object(), "state") == StreamRecovery.Request);
+        await harness.Present(Video(1_000_000, key: false));
         Assert.False(harness.Playback.State.VideoRecovering);
-        Assert.Equal(2, harness.Native.Presented.Count(packet => packet.Track == 1));
+        Assert.False(harness.Playback.State.VideoRecovering);
+        await harness.AssertHealthyTrackAsync(1, 1_020_000);
     }
 
     [Fact]
@@ -1409,7 +1429,7 @@ public sealed partial class IndependentRecoveryTests
         await control.ConnectAsync(IPAddress.Loopback, server.Port, timeout.Token);
         await Wire.WriteAsync(control.GetStream(), Packet.Control(PacketType.Hello, 0,
             new { role = "sender", name = "Stop test", versions = new[] { 4 },
-                streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 1, videoClockVersion = 1,
+                streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 2, videoClockVersion = 1,
                 receiverOptions = ReceiverOptionCapabilities.Implemented.WireValue }), timeout.Token);
         Assert.Equal(PacketType.Hello, (await Wire.ReadAsync(control.GetStream(), timeout.Token)).Type);
         await Wire.WriteAsync(control.GetStream(), Packet.Control(PacketType.SessionRequest, 1, RequestTests.Settings(true)), timeout.Token);
@@ -1478,7 +1498,7 @@ public sealed partial class IndependentRecoveryTests
         await control.ConnectAsync(IPAddress.Loopback, server.Port, stop.Token);
         await Wire.WriteAsync(control.GetStream(), Packet.Control(PacketType.Hello, 0,
             new { role = "sender", name = "Independent test", versions = new[] { 4 },
-                streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 1, videoClockVersion = 1,
+                streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 2, videoClockVersion = 1,
                 receiverOptions = ReceiverOptionCapabilities.Implemented.WireValue }), stop.Token);
         var hello = await Wire.ReadAsync(control.GetStream(), stop.Token);
         Assert.True(JsonObject.Boolean(hello.Object(), "streamRecovery"));

@@ -8,7 +8,7 @@ namespace RedrainCast.Protocol;
 public static class StreamRecovery
 {
     public const int Version = 2;
-    public const int AudioCommitRevision = 1;
+    public const int AudioCommitRevision = 2;
     public const int WriteTimeoutSeconds = 10;
     public const int StopAcknowledgementTimeoutSeconds = WriteTimeoutSeconds * 2 + 2;
     public const long MaximumKeyAgeUs = 250_000;
@@ -19,12 +19,32 @@ public static class StreamRecovery
     public static void RequireAudioCommitRevision(JsonElement hello)
     {
         if (!hello.TryGetProperty("audioRecoveryCommitRevision", out var revision) ||
-            revision.ValueKind != JsonValueKind.Number || revision.GetRawText() != "1")
-            throw new FormatException("Protocol v4 requires audioRecoveryCommitRevision 1.");
+            revision.ValueKind != JsonValueKind.Number || revision.GetRawText() != "2")
+            throw new FormatException("Protocol v4 requires audioRecoveryCommitRevision 2.");
     }
 
     public static bool IsAudioReadyNonce(string value) =>
         value.Length == 32 && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    public static AudioRecoveryCommit ParseAudioRecoveryCommit(JsonElement json)
+    {
+        string[] fields = ["incarnation", "readyNonce", "recoveryPtsUs", "bootstrap"];
+        if (json.ValueKind != JsonValueKind.Object)
+            throw new FormatException("Audio recovery commit must be an object.");
+        var members = json.EnumerateObject().ToArray();
+        if (members.Length != fields.Length ||
+            members.Select(member => member.Name).Distinct(StringComparer.Ordinal).Count() != fields.Length ||
+            members.Any(member => !fields.Contains(member.Name, StringComparer.Ordinal)))
+            throw new FormatException("Invalid audio recovery commit fields.");
+        var incarnation = PositiveInteger(json, "incarnation");
+        var nonce = json.GetProperty("readyNonce");
+        var bootstrap = json.GetProperty("bootstrap");
+        if (nonce.ValueKind != JsonValueKind.String || nonce.GetString() is not { } nonceText ||
+            !IsAudioReadyNonce(nonceText) ||
+            bootstrap.ValueKind != JsonValueKind.String || bootstrap.GetString() is not ("initial" or "midstream"))
+            throw new FormatException("Invalid audio recovery commit nonce or bootstrap.");
+        return new(incarnation, nonceText, Timestamp(json, "recoveryPtsUs"), bootstrap.GetString()!);
+    }
 
     public static AudioTrackFailure ParseAudioTrackFailure(JsonElement json)
     {
@@ -64,7 +84,7 @@ public static class StreamRecovery
         if (value.ValueKind != JsonValueKind.Number || raw.Length == 0 || raw[0] is < '1' or > '9' ||
             raw.Any(character => character is < '0' or > '9') ||
             !int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var result) || result <= 0)
-            throw new FormatException($"Invalid audio track failure {name}.");
+            throw new FormatException($"Invalid audio recovery {name}.");
         return result;
     }
 
@@ -114,6 +134,8 @@ public static class StreamRecovery
 }
 
 public sealed record AudioTrackFailure(string Code, string Message, int Generation, int Incarnation);
+
+public sealed record AudioRecoveryCommit(int Incarnation, string ReadyNonce, long RecoveryPtsUs, string Bootstrap);
 
 public sealed class RecoveryDeadline
 {

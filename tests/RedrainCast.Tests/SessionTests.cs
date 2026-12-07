@@ -84,7 +84,7 @@ public sealed class SessionTests
         var stream = client.GetStream();
         await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0,
             new { role = "sender", versions = new[] { 4 }, name = "Other",
-                streamRecovery = true, streamRecoveryVersion = 2, audioRecoveryCommitRevision = 1 }), deadline.Token);
+                streamRecovery = true, streamRecoveryVersion = 2, audioRecoveryCommitRevision = 2 }), deadline.Token);
         Assert.Equal(PacketType.Hello, (await Wire.ReadAsync(stream, deadline.Token)).Type);
         await Wire.WriteAsync(stream, Packet.Control(PacketType.SessionRequest, 1, new { }), deadline.Token);
         var reply = await Wire.ReadAsync(stream, deadline.Token);
@@ -107,8 +107,7 @@ public sealed class SessionTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var stream = client.GetStream();
         await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0,
-            new { role = "sender", versions = new[] { 4 }, name = "Other",
-                audioRecoveryCommitRevision = 1 }), deadline.Token);
+            new { role = "sender", versions = new[] { 4 }, name = "Other", audioRecoveryCommitRevision = 2 }), deadline.Token);
         var response = await Wire.ReadAsync(stream, deadline.Token);
         Assert.Equal(PacketType.Reject, response.Type);
         Assert.Equal("UNSUPPORTED_CONFIG", JsonObject.Text(response.Object(), "code"));

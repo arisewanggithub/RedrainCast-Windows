@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Sockets;
-using System.Reflection;
 using System.Text.Json;
 using RedrainCast.Protocol;
 using RedrainCast.Receive.Core;
@@ -60,7 +59,7 @@ public sealed class TrackLaneV4AdmissionTests
     {
         await Wire.WriteAsync(control.GetStream(), Packet.Control(PacketType.Hello, 0,
             JsonData.Object(("role", "sender"), ("name", "Lane test"),
-                ("streamRecovery", true), ("streamRecoveryVersion", StreamRecovery.Version), ("audioRecoveryCommitRevision", 1),
+                ("streamRecovery", true), ("streamRecoveryVersion", StreamRecovery.Version), ("audioRecoveryCommitRevision", 2),
                 ("videoClockVersion", TrackNegotiation.Version),
                 ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue),
                 ("versions", JsonData.Value(new[] { 4 })))), token);
@@ -181,89 +180,6 @@ public sealed class TrackLaneV4AdmissionTests
         var ready = await Wire.ReadAsync(control.GetStream(), timeout.Token);
         Assert.Equal(2u, ready.Track);
         Assert.Equal(1, JsonObject.Number(ready.Object(), "incarnation"));
-    }
-
-    [Fact]
-    public async Task RetiredLaneIsUnpublishedBeforeAbortAndReplacementKeepsAudioAlive()
-    {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        await using var server = new ReceiverServer(Wire.Version, "Test", new Factory(), _ => { }, bindAddress: IPAddress.Loopback);
-        server.Start(false);
-        using var control = await Connect(server, timeout.Token);
-        var ownerToken = await AdmitCast(control, timeout.Token);
-        using var video = await Connect(server, timeout.Token);
-        await Wire.WriteAsync(video.GetStream(), MediaHello("video", ownerToken, 1), timeout.Token);
-        await AssertAck(video, "video", 1, timeout.Token);
-        await Wire.WriteAsync(video.GetStream(), Configuration(1, 1), timeout.Token);
-        Assert.Equal(PacketType.StreamReady, (await Wire.ReadAsync(control.GetStream(), timeout.Token)).Type);
-
-        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-        var connection = typeof(ReceiverServer).GetField("active", flags)!.GetValue(server)!;
-        var type = connection.GetType();
-        var gate = typeof(ReceiverServer).GetField("gate", flags)!.GetValue(server)!;
-        var channels = (Array)type.GetField("mediaChannels", flags)!.GetValue(connection)!;
-        var recovery = (RecoveryPlayback)type.GetField("playbackForMedia", flags)!.GetValue(connection)!;
-        var abortRetired = type.GetMethod("AbortRetiredLane", flags)!;
-        lock (gate)
-        {
-            Assert.NotNull(channels.GetValue(0));
-            Assert.True(recovery.RetireLane(1, 1));
-            abortRetired.Invoke(connection, [1u, 1]);
-            Assert.Null(channels.GetValue(0));
-        }
-
-        using var replacement = await Connect(server, timeout.Token);
-        await Wire.WriteAsync(replacement.GetStream(), MediaHello("video", ownerToken, 2), timeout.Token);
-        await AssertAck(replacement, "video", 2, timeout.Token);
-        lock (gate)
-        {
-            var current = channels.GetValue(0);
-            Assert.NotNull(current);
-            abortRetired.Invoke(connection, [1u, 1]);
-            Assert.Same(current, channels.GetValue(0));
-        }
-        await Wire.WriteAsync(replacement.GetStream(), Configuration(1, 2), timeout.Token);
-        var ready = await Wire.ReadAsync(control.GetStream(), timeout.Token);
-        Assert.Equal(PacketType.StreamReady, ready.Type);
-        Assert.Equal(1u, ready.Track);
-        Assert.Equal(2, JsonObject.Number(ready.Object(), "incarnation"));
-
-        using var audio = await Connect(server, timeout.Token);
-        await Wire.WriteAsync(audio.GetStream(), MediaHello("audio", ownerToken, 1), timeout.Token);
-        await AssertAck(audio, "audio", 1, timeout.Token);
-        await Wire.WriteAsync(audio.GetStream(), Configuration(2, 1), timeout.Token);
-        ready = await Wire.ReadAsync(control.GetStream(), timeout.Token);
-        Assert.Equal(PacketType.StreamReady, ready.Type);
-        Assert.Equal(2u, ready.Track);
-    }
-
-    [Fact]
-    public async Task UnexpectedCurrentLaneDisposalRemainsSessionFatal()
-    {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        await using var server = new ReceiverServer(Wire.Version, "Test", new Factory(), _ => { }, bindAddress: IPAddress.Loopback);
-        server.Start(false);
-        using var control = await Connect(server, timeout.Token);
-        var ownerToken = await AdmitCast(control, timeout.Token);
-        using var video = await Connect(server, timeout.Token);
-        await Wire.WriteAsync(video.GetStream(), MediaHello("video", ownerToken, 1), timeout.Token);
-        await AssertAck(video, "video", 1, timeout.Token);
-
-        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-        var connection = typeof(ReceiverServer).GetField("active", flags)!.GetValue(server)!;
-        var channels = (Array)connection.GetType().GetField("mediaChannels", flags)!.GetValue(connection)!;
-        var lane = channels.GetValue(0)!;
-        var disposed = new MemoryStream();
-        disposed.Dispose();
-        lane.GetType().GetField("input", flags)!.SetValue(lane, new BoundaryReadStream(disposed));
-        await Wire.WriteAsync(video.GetStream(), Configuration(1, 1), timeout.Token);
-        Packet response;
-        do { response = await Wire.ReadAsync(control.GetStream(), timeout.Token); }
-        while (response.Type == PacketType.StreamReady);
-        Assert.Equal(PacketType.Error, response.Type);
-        Assert.Equal("INTERNAL", JsonObject.Text(response.Object(), "code"));
-        Assert.True(JsonObject.Boolean(response.Object(), "fatal"));
-        Assert.StartsWith("Video connection failed: Cannot access a", response.Object().GetProperty("message").GetString());
     }
 
     [Theory]

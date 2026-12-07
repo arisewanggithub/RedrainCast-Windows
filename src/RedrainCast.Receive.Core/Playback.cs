@@ -18,6 +18,8 @@ public interface IPlaybackFactory
     bool SupportsStreamRecovery => false;
     bool SupportsAudioOnly => false;
     bool SupportsIndependentVideoClock => false;
+    RedrainCast.Protocol.OptionalFeatureCapabilities OptionalFeatures =>
+        RedrainCast.Protocol.OptionalFeatureCapabilities.None;
     RedrainCast.Protocol.ReceiverOptionCapabilities ReceiverOptions => RedrainCast.Protocol.ReceiverOptionCapabilities.None;
     RedrainCast.Protocol.HdrReceiverCapabilities HdrCapabilities => RedrainCast.Protocol.HdrReceiverCapabilities.None;
     ValueTask<IPlayback> OpenAsync(CastRequest request, CancellationToken cancellationToken);
@@ -29,7 +31,7 @@ public interface IStreamRecoveryPlayback : IPlayback
     // Played-audio source floor only; never video timing or detached-clock extrapolation.
     long? AudioRecoveryPositionUs => null;
     long? DecodedRecoveryKeyPtsUs { get; }
-    // Actual source written by this audio epoch, including initial playback; never inserted silence.
+    // Decoded content written by this audio epoch; never inserted silence.
     long? FirstRecoverySourceAudioPtsUs { get; }
     long? PresentedRecoveryKeyPtsUs => null;
     // Historical estimated progress, not qualified native-presented source evidence.
@@ -38,6 +40,8 @@ public interface IStreamRecoveryPlayback : IPlayback
     ValueTask RetireRecoveryTrackAsync(uint track) =>
         ValueTask.FromException(new NotSupportedException("Playback cannot prove native track retirement."));
     ValueTask ConfigureRecoveryTrackAsync(Packet configuration, bool midstream, CancellationToken token);
+    void SetAudioRecoveryBootstrap(bool initial) =>
+        throw new NotSupportedException("Playback cannot configure compressed audio bootstrap.");
     void SetAudioRecoveryCutoff(long cutoffPtsUs);
     void UpdateEncodedQueueDepth(uint track, int packets) { }
     void BeginTrackRecovery(uint track) { }
@@ -48,6 +52,8 @@ public interface IStreamRecoveryPlayback : IPlayback
 }
 public interface IPlayback : IAsyncDisposable
 {
+    RedrainCast.Protocol.OptionalFeatureCapabilities OptionalFeatures =>
+        RedrainCast.Protocol.OptionalFeatureCapabilities.None;
     void CheckHealth() { }
     string Diagnostics => "";
     // The caller owns this worker-thread scope across configuration/native epoch changes.

@@ -145,6 +145,16 @@ public sealed class ReceiverServer : IAsyncDisposable
     }
     public DebugVideoCutSnapshot SetVideoCut(DebugVideoCutSnapshot expected, DebugVideoCutMode mode, int leaseMs = 15000)
     {
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        var supported = factory.OptionalFeatures;
+        if (mode != DebugVideoCutMode.Normal && !(mode switch
+        {
+            DebugVideoCutMode.ReceiveDrop => supported.Supports(DiagnosticFeatureIds.ReceiveDrop),
+            DebugVideoCutMode.QueueDrop => supported.Supports(DiagnosticFeatureIds.QueueDrop),
+            DebugVideoCutMode.DecodeDrop => supported.Supports(DiagnosticFeatureIds.DecodeDrop),
+            _ => false
+        }))
+            throw new NotSupportedException("This receiver does not support the requested diagnostic drop point.");
         Connection? connection;
         lock (gate) connection = active;
         return connection?.SetVideoCut(expected, mode, leaseMs) ??
@@ -436,6 +446,7 @@ public sealed class ReceiverServer : IAsyncDisposable
         private bool streamRecovery;
         private bool audioOnly, independentVideoClock, hasVideo;
         private uint[] enabledTracks = [];
+        private OptionalFeatureCapabilities optionalFeatures = OptionalFeatureCapabilities.None;
         private ReceiverOptionCapabilities receiverOptions = ReceiverOptionCapabilities.None;
         private HdrReceiverCapabilities hdrCapabilities = HdrReceiverCapabilities.None;
         private readonly ReceiverServer owner;
@@ -529,6 +540,7 @@ public sealed class ReceiverServer : IAsyncDisposable
         private readonly HashSet<Connection> ownedMediaChannels = [];
         private int mediaIncarnation;
         private uint mediaTrack;
+        private bool mediaConnection;
         private IPlayback? playbackForMedia;
         public Task Completion { get; set; } = Task.CompletedTask;
         public Task ControlWriteObservationCompletion =>
@@ -653,7 +665,8 @@ public sealed class ReceiverServer : IAsyncDisposable
         private bool IsCurrentMediaLane(Connection channel)
         {
             lock (owner.gate)
-                return ReferenceEquals(mediaChannels[channel.mediaTrack - 1], channel) &&
+                return !channel.cancellation.IsCancellationRequested &&
+                    ReferenceEquals(mediaChannels[channel.mediaTrack - 1], channel) &&
                     mediaIncarnations.Current((MediaLaneTrack)channel.mediaTrack) == channel.mediaIncarnation;
         }
 
@@ -859,6 +872,7 @@ public sealed class ReceiverServer : IAsyncDisposable
                 var json = hello.Object();
                 if (JsonObject.Text(json, "role") == "media")
                 {
+                    mediaConnection = true;
                     liveSummary.Close();
                     session = hello.Session;
                     var target = AttachMedia(hello);
@@ -915,6 +929,13 @@ public sealed class ReceiverServer : IAsyncDisposable
                     owner.factory.ReceiverOptions with { VideoQueueLimitMs = true, AudioQueueLimitMs = true }); }
                 catch (FormatException error) { throw new ProtocolException(error.Message); }
                 if (receiverOptions.Any) response["receiverOptions"] = receiverOptions.WireValue;
+                try
+                {
+                    optionalFeatures = OptionalFeatureProtocol.Capabilities(json).Intersect(owner.factory.OptionalFeatures);
+                }
+                catch (FormatException error) { throw new ProtocolException(error.Message); }
+                if (json.TryGetProperty("optionalFeatures", out _))
+                    response["optionalFeatures"] = optionalFeatures.WireValue;
                 try { streamRecovery = StreamRecovery.Negotiated(json) && owner.factory.SupportsStreamRecovery; }
                 catch (FormatException error) { throw new ProtocolException(error.Message); }
                 JsonObject.Require(streamRecovery,
@@ -1053,6 +1074,8 @@ public sealed class ReceiverServer : IAsyncDisposable
                     ?? throw new InvalidOperationException("Receiver build identity is unavailable."));
                 var acceptance = JsonData.Object(("tracks", JsonData.Value(request.Tracks)), ("mediaToken", mediaToken));
                 acceptance["receiverOptions"] = ReceiverOptionProtocol.WireValue(request.EffectiveOptions);
+                if (optionalFeatures.Any)
+                    acceptance["optionalFeatures"] = optionalFeatures.Intersect(playback.OptionalFeatures).WireValue;
                 if (telemetryNegotiated) acceptance["sessionTelemetry"] = SessionTelemetryV2.Capability();
                 HdrVideoProtocol.AddFormat(acceptance, request.ColorFormat);
                 if (owner.directTelemetryProjection is { } acceptanceProjection)
@@ -1087,6 +1110,14 @@ public sealed class ReceiverServer : IAsyncDisposable
                         case PacketType.VideoFrame:
                         case PacketType.AudioPacket:
                             throw new ProtocolException("Media and configuration require their dedicated connections.");
+                        case PacketType.AudioRecoveryCommit:
+                            JsonObject.Require(playback is RecoveryPlayback, "Audio recovery was not negotiated.");
+                            var commitIncarnation = JsonObject.Number(packet.Object(), "incarnation");
+                            JsonObject.Require(commitIncarnation > 0, "Invalid audio commit incarnation.");
+                            var commitPlayback = (RecoveryPlayback)playback;
+                            await commitPlayback.WaitForReadyPublicationAsync(packet, commitIncarnation, cancellation.Token);
+                            _ = commitPlayback.AdmitAudioControlCommit(packet, commitIncarnation);
+                            break;
                         case PacketType.Ping:
                             controlLatency.Valid(Environment.TickCount64);
                             try
@@ -1236,6 +1267,7 @@ public sealed class ReceiverServer : IAsyncDisposable
                     {
                         try { await pendingControlRead; }
                         catch (Exception error) when (error is IOException or SocketException or OperationCanceledException or ObjectDisposedException) { }
+                        pendingControlRead = null;
                     }
                     ended.TrySetResult();
                 }
@@ -1274,7 +1306,6 @@ public sealed class ReceiverServer : IAsyncDisposable
                     if (Volatile.Read(ref stopping) != 0 || Volatile.Read(ref mediaEof) is not null) continue;
                     JsonObject.Require(packet.Session == session && packet.Track == channel.mediaTrack &&
                         (packet.Type == PacketType.StreamConfig ||
-                         packet.Type == PacketType.AudioRecoveryCommit && channel.mediaTrack == 2 ||
                          packet.Type == (channel.mediaTrack == 1 ? PacketType.VideoFrame : PacketType.AudioPacket)),
                         "Packet does not belong to this media channel.");
                     JsonObject.Require(enabledTracks.Contains(channel.mediaTrack), "Media track was not enabled.");
@@ -1303,13 +1334,18 @@ public sealed class ReceiverServer : IAsyncDisposable
                         if (playbackForMedia is RecoveryPlayback recovery)
                         {
                             await recovery.WaitForReadyPublicationAsync(packet, channel.mediaIncarnation, linked.Token);
+                            if (packet.Type == PacketType.AudioPacket &&
+                                !await recovery.WaitForAudioCommitAsync(packet, channel.mediaIncarnation, linked.Token))
+                            {
+                                admissionOutcome = "recovery_filtered";
+                                continue;
+                            }
                             if (!recovery.Admit(packet, channel.mediaIncarnation))
                             {
                                 admissionOutcome = "recovery_filtered";
                                 AbortRetiredLane(channel.mediaTrack, recovery.RetiredLaneIncarnation(channel.mediaTrack));
                                 continue;
                             }
-                            if (packet.Type == PacketType.AudioRecoveryCommit) { admissionOutcome = "accepted"; continue; }
                             try
                             {
                                 if (!await recovery.EnqueueAsync(packet, linked.Token)) { admissionOutcome = "recovery_filtered"; continue; }
@@ -1347,11 +1383,15 @@ public sealed class ReceiverServer : IAsyncDisposable
                 if (!cancellation.IsCancellationRequested && Volatile.Read(ref stopping) == 0 &&
                     IsCurrentMediaLane(channel))
                 {
-                    if (channel.mediaTrack == 2 && error is TimeoutException &&
-                        playbackForMedia is RecoveryPlayback timedOut)
+                    if (error is TimeoutException && playbackForMedia is RecoveryPlayback timedOut)
                     {
-                        timedOut.CheckRecoveryHealth(2);
-                        AbortRetiredLane(2, timedOut.RetiredLaneIncarnation(2));
+                        try { timedOut.CheckRecoveryHealth(channel.mediaTrack); }
+                        catch (ProtocolException protocolError)
+                        {
+                            await FailAsync(protocolError, playbackForMedia);
+                            return;
+                        }
+                        AbortRetiredLane(channel.mediaTrack, timedOut.RetiredLaneIncarnation(channel.mediaTrack));
                         return;
                     }
                     // ProtocolException derives from IOException but must not become a transport retry.
@@ -1376,6 +1416,12 @@ public sealed class ReceiverServer : IAsyncDisposable
                     var code = error is ProtocolException protocol ? protocol.Code :
                         error is OperationCanceledException or TimeoutException ? "TIMEOUT" :
                         error is IOException or SocketException ? "PROTOCOL" : "INTERNAL";
+                    if (error is ProtocolException canonical &&
+                        RecoveryPlayback.IsCanonicalVideoRecoveryTimeout(canonical))
+                    {
+                        await FailAsync(canonical, playbackForMedia);
+                        return;
+                    }
                     await FailAsync(new ProtocolException(
                         $"{(channel.mediaTrack == 1 ? "Video" : "Audio")} connection failed: {error.Message}", code), playbackForMedia);
                 }
@@ -1475,7 +1521,10 @@ public sealed class ReceiverServer : IAsyncDisposable
                 owner.notify(new(code, error.Message));
                 return false;
             }
-            owner.notify(new(code, error.Message + " " + DiagnosticSnapshot()));
+            var detail = error.Message + " " + DiagnosticSnapshot();
+            owner.notify(mediaConnection && !accepted
+                ? new("Media connection rejected", $"{code}: {detail}")
+                : new(code, detail));
             var delivered = false;
             try
             {
@@ -1653,9 +1702,6 @@ public sealed class ReceiverServer : IAsyncDisposable
                 }
                 channels = ownedMediaChannels.Where(channel =>
                     channel.mediaTrack == track && channel.mediaIncarnation == incarnation).ToArray();
-                // Unpublish before Abort can wake the reader with a disposal exception.
-                if (mediaChannels[track - 1] is { } current && current.mediaIncarnation == incarnation)
-                    mediaChannels[track - 1] = null;
             }
             foreach (var channel in channels) channel.Abort();
         }

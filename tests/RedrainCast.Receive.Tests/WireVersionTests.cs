@@ -21,7 +21,9 @@ public sealed class WireVersionTests
         await client.ConnectAsync(IPAddress.Loopback, server.Port, timeout.Token);
         await Wire.WriteAsync(client.GetStream(), Packet.Control(PacketType.Hello, 0,
             JsonData.Object(("role", "sender"), ("name", "Test"),
-                ("versions", JsonData.Value(new[] { 3, Wire.Version })))), timeout.Token);
+                ("versions", JsonData.Value(new[] { 3, Wire.Version })),
+                ("streamRecovery", JsonData.Value(true)), ("streamRecoveryVersion", 2),
+                ("audioRecoveryCommitRevision", 2), ("videoClockVersion", 1))), timeout.Token);
         var rejection = await Wire.ReadAsync(client.GetStream(), timeout.Token);
         Assert.Equal(PacketType.Reject, rejection.Type);
         Assert.Equal("VERSION", JsonObject.Text(rejection.Object(), "code"));

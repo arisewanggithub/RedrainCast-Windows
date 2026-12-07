@@ -460,7 +460,7 @@ public sealed class SessionTests
         var response = JsonData.Object(("role", "receiver"), ("versions", JsonData.Value(new[] { 4 })),
             ("name", "Test receiver"), ("uncappedFps", true),
             ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue),
-            ("streamRecovery", recovery), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 1));
+            ("streamRecovery", recovery), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 2));
         if (recovery) response["videoClockVersion"] = 1;
         if (audioOnly) response["audioOnlyVersion"] = 1;
         await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0, response), token);
@@ -490,7 +490,7 @@ public sealed class SessionTests
         Assert.True(StrictJson.Boolean(offer.Json(), "uncappedFps"));
         var hello = RedrainCast.Protocol.JsonData.Object(("role", "receiver"),
             ("versions", RedrainCast.Protocol.JsonData.Value(new[] { 4 })), ("name", "Old receiver"),
-            ("streamRecovery", recovery), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 1));
+            ("streamRecovery", recovery), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 2));
         if (capability is not null) hello["uncappedFps"] = System.Text.Json.Nodes.JsonNode.Parse(capability);
         await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0, hello), timeout.Token);
         var error = await Assert.ThrowsAsync<UncappedFpsUnavailableException>(() => run.WaitAsync(timeout.Token));
@@ -521,7 +521,7 @@ public sealed class SessionTests
         Assert.True(StrictJson.Boolean((await Wire.ReadAsync(stream, timeout.Token)).Json(), "uncappedFps"));
         var hello = RedrainCast.Protocol.JsonData.Object(("role", "receiver"),
             ("versions", RedrainCast.Protocol.JsonData.Value(new[] { 4 })), ("name", "Receiver"),
-            ("streamRecovery", true), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 1), ("videoClockVersion", 1),
+            ("streamRecovery", true), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 2), ("videoClockVersion", 1),
             ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
         if (capability is { } supported) hello["uncappedFps"] = supported;
         await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0, hello), timeout.Token);
@@ -557,7 +557,9 @@ public sealed class SessionTests
         var stream = peer.GetStream();
         await Wire.ReadAsync(stream, timeout.Token);
         var hello = RedrainCast.Protocol.JsonData.Object(("role", "receiver"),
-            ("versions", RedrainCast.Protocol.JsonData.Value(new[] { 4 })), ("name", "Malformed receiver"));
+            ("versions", RedrainCast.Protocol.JsonData.Value(new[] { 4 })), ("name", "Malformed receiver"),
+            ("streamRecovery", true), ("streamRecoveryVersion", 2),
+            ("audioRecoveryCommitRevision", StreamRecovery.AudioCommitRevision), ("videoClockVersion", 1));
         hello["uncappedFps"] = System.Text.Json.Nodes.JsonNode.Parse(capability);
         await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0, hello), timeout.Token);
         var error = await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(timeout.Token));
@@ -590,7 +592,7 @@ public sealed class SessionTests
         Assert.Equal(MessageType.Hello, (await Wire.ReadAsync(stream, timeout.Token)).Type);
         var hello = JsonData.Object(("role", "receiver"), ("versions", JsonData.Value(new[] { 4 })),
             ("name", "Test receiver"), ("uncappedFps", true), ("streamRecovery", recovery),
-            ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 1), ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
+            ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 2), ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
         if (recovery) hello["videoClockVersion"] = 1;
         await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0, hello), timeout.Token);
         if (recovery)

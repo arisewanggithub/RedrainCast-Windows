@@ -48,8 +48,9 @@ public static class JsonObject
                 new JsonDocumentOptions { MaxDepth = 32 });
             Require(document.RootElement.ValueKind == JsonValueKind.Object, "Expected JSON object.");
             if (hello && document.RootElement.TryGetProperty("audioRecoveryCommitRevision", out var revision))
-                Require(revision.ValueKind == JsonValueKind.Number && revision.GetRawText() == "1",
-                    "Protocol v4 requires audioRecoveryCommitRevision 1.", "VERSION");
+                Require(revision.ValueKind == JsonValueKind.Number &&
+                    revision.GetRawText() == RedrainCast.Protocol.StreamRecovery.AudioCommitRevision.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    "Protocol v4 requires audioRecoveryCommitRevision 2.", "VERSION");
             Validate(document.RootElement);
             return document.RootElement.Clone();
         }

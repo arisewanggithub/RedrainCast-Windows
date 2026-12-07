@@ -67,7 +67,7 @@ public sealed class HdrNegotiationTests
 
     private static JsonObject Hello() => JsonData.Object(("role", "receiver"),
         ("versions", JsonData.Value(new[] { 4 })), ("name", "Fixture peer"),
-        ("streamRecovery", true), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 1), ("videoClockVersion", 1),
+        ("streamRecovery", true), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 2), ("videoClockVersion", 1),
         ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
 
     private static async Task ReplyHello(NetworkStream stream, JsonObject response, CancellationToken token)

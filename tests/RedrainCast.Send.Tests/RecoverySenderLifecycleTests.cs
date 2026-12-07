@@ -88,6 +88,22 @@ public sealed class RecoverySenderLifecycleTests
         fixture.AssertSourceRetired(started: true);
     }
 
+    [Fact]
+    public async Task FatalVideoRecoveryTimeoutStopsEntireSessionWithoutRetryOrStopExchange()
+    {
+        await using var fixture = new Fixture();
+        await fixture.HandshakeAsync();
+        await fixture.AssociateUntilAsync("audio");
+        await fixture.SendControlAsync(MessageType.Error,
+            new { code = "TIMEOUT", message = "Video recovery exceeded its original ten-second deadline", fatal = true });
+        var error = await Assert.ThrowsAsync<IOException>(
+            () => fixture.Run.WaitAsync(TimeSpan.FromSeconds(2), fixture.Limit.Token));
+        Assert.Contains("TIMEOUT: Video recovery exceeded its original ten-second deadline", error.Message);
+        fixture.AssertSourceRetired(started: true);
+        Assert.True(fixture.Audio.Disposed);
+        Assert.Equal(0, await fixture.Control!.ReadAsync(new byte[1], fixture.Limit.Token));
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         public readonly CancellationTokenSource Limit = new(TimeSpan.FromSeconds(8));
@@ -95,6 +111,7 @@ public sealed class RecoverySenderLifecycleTests
         private readonly TcpListener listener = new(IPAddress.Loopback, 0);
         private readonly List<TcpClient> peers = [];
         private readonly Source source = new();
+        public readonly Audio Audio = new();
         private long session;
         public Task Run { get; }
         public NetworkStream? Control { get; private set; }
@@ -104,7 +121,7 @@ public sealed class RecoverySenderLifecycleTests
             listener.Start();
             Run = new SenderSession().RunAsync(new(IPAddress.Loopback,
                 ((IPEndPoint)listener.LocalEndpoint).Port, "Recovery test", false),
-                new(EnableAudio: true, AudioCodec: "raw"), source, _ => { }, Stop.Token, new Audio());
+                new(EnableAudio: true, AudioCodec: "raw"), source, _ => { }, Stop.Token, Audio);
         }
 
         public async Task HandshakeAsync()
@@ -115,7 +132,7 @@ public sealed class RecoverySenderLifecycleTests
             Assert.Equal(MessageType.Hello, (await Wire.ReadAsync(Control, Limit.Token)).Type);
             await Wire.WriteAsync(Control, Message.Control(MessageType.Hello, 0,
                 new { role = "receiver", versions = new[] { 4 }, name = "Test receiver",
-                    uncappedFps = true, streamRecovery = true, streamRecoveryVersion = 2, audioRecoveryCommitRevision = 1, videoClockVersion = 1,
+                    uncappedFps = true, streamRecovery = true, streamRecoveryVersion = 2, audioRecoveryCommitRevision = 2, videoClockVersion = 1,
                     receiverOptions = ReceiverOptionCapabilities.Implemented.WireValue }), Limit.Token);
             var request = await ReadControlAsync();
             Assert.Equal(MessageType.SessionRequest, request.Type);
@@ -194,6 +211,7 @@ public sealed class RecoverySenderLifecycleTests
 
     private sealed class Audio : IAudioSource
     {
+        public bool Disposed { get; private set; }
         public System.Text.Json.Nodes.JsonNode Configuration => JsonData.Object(("codec", "raw"),
             ("sampleRate", 48000), ("channels", 2), ("sampleFormat", "s16le"),
             ("csd", JsonData.Value(Array.Empty<string>())));
@@ -204,6 +222,6 @@ public sealed class RecoverySenderLifecycleTests
             await new TaskCompletionSource().Task.WaitAsync(token);
             yield break;
         }
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
     }
 }

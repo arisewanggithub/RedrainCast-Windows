@@ -138,7 +138,7 @@ public sealed class ReceiverControlRetirementTests
         try
         {
             var hello = JsonData.Object(("role", "sender"), ("name", "active-stop"), ("versions", JsonData.Value(new[] { 4 })),
-                ("streamRecovery", true), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 1), ("videoClockVersion", 1),
+                ("streamRecovery", true), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 2), ("videoClockVersion", 1),
                 ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
             if (telemetry) hello["sessionTelemetry"] = SessionTelemetryV2.Capability();
             await Wire.WriteAsync(peer.GetStream(), Packet.Control(PacketType.Hello, 0, hello), deadline.Token);

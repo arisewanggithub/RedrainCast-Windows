@@ -299,7 +299,7 @@ public sealed class ReceiverTelemetryTests
         await Wire.WriteAsync(client.GetStream(), Packet.Control(PacketType.Hello, 0, new
         {
             role = "sender", versions = new[] { 4 }, name = "Telemetry peer",
-            streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 1,
+            streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 2,
             receiverOptions = ReceiverOptionCapabilities.Implemented.WireValue,
             sessionTelemetry = new { version = 2, intervalMs = 1000, maxBatchBytes = 8192 }
         }), deadline.Token);
@@ -342,7 +342,7 @@ public sealed class ReceiverTelemetryTests
         await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0, new
         {
             role = "sender", versions = new[] { 4 }, name = "Telemetry peer",
-            streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 1,
+            streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 2,
             receiverOptions = ReceiverOptionCapabilities.Implemented.WireValue,
             sessionTelemetry = new { version = 2, intervalMs = 1000, maxBatchBytes = 8192 }
         }), deadline.Token);
@@ -384,7 +384,7 @@ public sealed class ReceiverTelemetryTests
         await Wire.WriteAsync(client.GetStream(), Packet.Control(PacketType.Hello, 0, new
         {
             role = "sender", versions = new[] { 4 }, name = "Telemetry peer",
-            streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 1,
+            streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 2,
             sessionTelemetry = new { version = 2, intervalMs = "invalid", maxBatchBytes = 8192 }
         }), deadline.Token);
         var rejection = await Wire.ReadAsync(client.GetStream(), deadline.Token);
@@ -406,7 +406,7 @@ public sealed class ReceiverTelemetryTests
         var stream = client.GetStream();
         var hello = JsonData.Object(("role", "sender"), ("versions", JsonData.Value(new[] { 4 })),
             ("name", "Telemetry peer"), ("streamRecovery", true),
-            ("streamRecoveryVersion", StreamRecovery.Version), ("audioRecoveryCommitRevision", 1));
+            ("streamRecoveryVersion", StreamRecovery.Version), ("audioRecoveryCommitRevision", 2));
         if (malformed) hello["sessionTelemetry"] = SessionTelemetryV2.Capability();
         await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0, hello), deadline.Token);
         Assert.Equal(PacketType.Hello, (await Wire.ReadAsync(stream, deadline.Token)).Type);
@@ -437,7 +437,7 @@ public sealed class ReceiverTelemetryTests
             await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0, new
             {
                 role = "sender", versions = new[] { 4 }, name = "Telemetry peer",
-                streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 1,
+                streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 2,
                 receiverOptions = ReceiverOptionCapabilities.Implemented.WireValue,
                 sessionTelemetry = new { version = 2, intervalMs = 1000, maxBatchBytes = 8192 }
             }), deadline.Token);
@@ -464,7 +464,7 @@ public sealed class ReceiverTelemetryTests
             await successor.ConnectAsync(IPAddress.Loopback, server.Port, deadline.Token);
             await Wire.WriteAsync(successor.GetStream(), Packet.Control(PacketType.Hello, 0,
                 new { role = "sender", versions = new[] { 4 }, name = "Successor",
-                    streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 1 }),
+                    streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 2 }),
                 deadline.Token);
             var rejection = await Wire.ReadAsync(successor.GetStream(), deadline.Token);
             Assert.Equal(PacketType.Reject, rejection.Type);
@@ -496,7 +496,7 @@ public sealed class ReceiverTelemetryTests
             await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0, new
             {
                 role = "sender", versions = new[] { 4 }, name = "Telemetry peer",
-                streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 1,
+                streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 2,
                 receiverOptions = ReceiverOptionCapabilities.Implemented.WireValue,
                 sessionTelemetry = new { version = 2, intervalMs = 1000, maxBatchBytes = 8192 }
             }), deadline.Token);
@@ -563,7 +563,7 @@ public sealed class ReceiverTelemetryTests
             await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0, new
             {
                 role = "sender", versions = new[] { 4 }, name = "Telemetry peer",
-                streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 1,
+                streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 2,
                 receiverOptions = ReceiverOptionCapabilities.Implemented.WireValue,
                 sessionTelemetry = new { version = 2, intervalMs = 1000, maxBatchBytes = 8192 }
             }), deadline.Token);
@@ -607,7 +607,7 @@ public sealed class ReceiverTelemetryTests
         await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0, new
         {
             role = "sender", versions = new[] { 4 }, name = "Telemetry peer",
-            streamRecovery = true, streamRecoveryVersion = 2, audioRecoveryCommitRevision = 1,
+            streamRecovery = true, streamRecoveryVersion = 2, audioRecoveryCommitRevision = 2,
             receiverOptions = ReceiverOptionCapabilities.Implemented.WireValue,
             sessionTelemetry = new { version = 2, intervalMs = 1000, maxBatchBytes = 8192 }
         }), deadline.Token);
@@ -736,7 +736,7 @@ public sealed class ReceiverTelemetryTests
         await Wire.WriteAsync(client.GetStream(), Packet.Control(PacketType.Hello, 0, new
         {
             role = "sender", versions = new[] { 4 }, name = "Telemetry peer",
-            streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 1,
+            streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 2,
             sessionTelemetry = new { version = 2, intervalMs = 1000, maxBatchBytes = 8192 }
         }), deadline.Token);
         var hello = await Wire.ReadAsync(client.GetStream(), deadline.Token);

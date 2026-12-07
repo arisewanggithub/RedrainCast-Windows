@@ -161,7 +161,7 @@ public sealed class MandatoryV4SessionTests
 
     private static System.Text.Json.Nodes.JsonObject Hello() =>
         JsonData.Object(("role", "receiver"), ("versions", JsonData.Value(new[] { 4 })),
-            ("name", "Synthetic"), ("uncappedFps", true), ("videoClockVersion", 1), ("audioRecoveryCommitRevision", 1),
+            ("name", "Synthetic"), ("uncappedFps", true), ("videoClockVersion", 1), ("audioRecoveryCommitRevision", 2),
             ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
 
     [Fact]

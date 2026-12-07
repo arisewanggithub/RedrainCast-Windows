@@ -145,30 +145,3 @@ public sealed class PcmAudioFramer(int framesPerPacket)
         return result;
     }
 }
-
-internal sealed class EncodedAudioHistory
-{
-    private readonly Queue<AudioPacket> packets = [];
-    private int bytes;
-
-    public void Clear()
-    {
-        packets.Clear();
-        bytes = 0;
-    }
-
-    public void Add(AudioPacket packet)
-    {
-        if (packet.PtsUs < 0) throw new ProtocolException("Invalid compressed audio history timestamp.");
-        packets.Enqueue(packet);
-        bytes += packet.Data.Length;
-        while (packets.Count > 0 && (packets.Count > 128 || bytes > 256 * 1024 ||
-            packets.Max(item => item.PtsUs) - packets.Min(item => item.PtsUs) > 250_000))
-            bytes -= packets.Dequeue().Data.Length;
-    }
-
-    public AudioPacket[] From(long start, AudioPacketFormat format) =>
-        packets.Where(packet => RecoveryAudio.End(packet.PtsUs, format.Frames(packet.Data)) > start).ToArray();
-
-    public AudioPacket[] Snapshot() => packets.ToArray();
-}

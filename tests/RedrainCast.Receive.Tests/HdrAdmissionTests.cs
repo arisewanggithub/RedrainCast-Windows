@@ -56,7 +56,7 @@ public sealed class HdrAdmissionTests
         var hello = JsonData.Object(("role", "sender"), ("versions", JsonData.Value(new[] { 4 })),
             ("name", "HDR sender"), ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue),
             ("streamRecovery", true), ("streamRecoveryVersion", StreamRecovery.Version),
-            ("audioRecoveryCommitRevision", 1));
+            ("audioRecoveryCommitRevision", 2));
         if (offered) hello["hdrVideoVersion"] = HdrVideoProtocol.Version;
         await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0, hello), timeout.Token);
         var response = await Wire.ReadAsync(stream, timeout.Token);

@@ -4,9 +4,15 @@ using System.Diagnostics;
 
 namespace RedrainCast.Receive.Media;
 
-public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
+public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback, IReceiverTelemetryCausalPlayback
 {
+    private const int SessionStopRequested = 1;
+    private const int OutputWriteInFlight = 2;
     private IReceiverMediaTelemetrySink? telemetry;
+    private ReceiverTelemetryCheckpoint? inFlightOutputCall;
+    private long inFlightOutputCallAtNs;
+    private int inFlightOutputCallPublished;
+    private int outputState;
     private uint installedGeneration;
     internal uint TelemetryGeneration => Volatile.Read(ref installedGeneration);
     private long inputAtNs = -1, inputPtsUs = -1, arrivals, maxArrivalGapNs = -1, maxPtsStepUs = -1;
@@ -42,7 +48,6 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
     private int encodedQueueDepth;
     private volatile bool suspended;
     private bool recoveringEpoch;
-    private volatile bool sessionStopped;
     // Native decode/regulation belongs to the producer; the refill worker never takes this gate.
     private readonly object gate = new();
     // Generation publication, device writes/start and clock reads must retire atomically.
@@ -53,7 +58,6 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
     private AudioDecoder? decoder;
     private AudioRegulator? regulator;
     private AudioPresentation? presentation;
-    private AudioPresentation? proofPresentation;
     private sealed record SourceObservation(long ContentFrames, long? PtsUs, long? PresentedSourcePtsUs);
     private SourceObservation? cachedPosition;
     private AudioStatistics? cachedStatistics;
@@ -79,18 +83,37 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
     private TaskCompletionSource firstSourceSubmitted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public long? FirstRecoverySourcePtsUs => Interlocked.Read(ref firstRecoverySourcePts) is var pts && pts >= 0 ? pts : null;
     public long? PresentedRecoverySourcePtsUs => Volatile.Read(ref cachedPosition)?.PresentedSourcePtsUs;
-    internal long? QualifiedOutputContentFrames
+    private bool IsSessionStopped => (Volatile.Read(ref outputState) & SessionStopRequested) != 0;
+
+    private bool TryBeginOutputWrite()
     {
-        get
+        while (true)
         {
-            lock (startGate)
-            {
-                if (configuring || suspended || sessionStopped || output is null || proofPresentation is null ||
-                    output.QualifiedPlayedFrames() is not { } frames) return null;
-                return proofPresentation.Current(frames).ContentFrames;
-            }
+            var state = Volatile.Read(ref outputState);
+            if ((state & SessionStopRequested) != 0) return false;
+            if ((state & OutputWriteInFlight) != 0)
+                throw new InvalidOperationException("An audio output write is already admitted.");
+            if (Interlocked.CompareExchange(ref outputState, state | OutputWriteInFlight, state) == state)
+                return true;
         }
     }
+
+    private void EndOutputWrite() => Interlocked.And(ref outputState, ~OutputWriteInFlight);
+
+    private void PublishOutputCall(ReceiverTelemetryCheckpoint checkpoint)
+    {
+        if (Interlocked.Exchange(ref inFlightOutputCallPublished, 1) == 0) Observe(checkpoint);
+    }
+
+    public void FreezeCausal(uint generation, uint triggerTrack, long atNs)
+    {
+        if ((Volatile.Read(ref outputState) & OutputWriteInFlight) != 0 &&
+            Volatile.Read(ref inFlightOutputCall) is { } call &&
+            Volatile.Read(ref inFlightOutputCallAtNs) <= atNs)
+            PublishOutputCall(call);
+        Volatile.Read(ref telemetry)?.FreezeCausal(generation, triggerTrack, atNs);
+    }
+
     public void SetRecoveryCutoff(long pts)
     {
         lock (startGate)
@@ -104,6 +127,15 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
         }
     }
     public void SetEncodedQueueDepth(int packets) => Volatile.Write(ref encodedQueueDepth, packets);
+    public void SetRecoveryBootstrap(bool initial)
+    {
+        lock (gate)
+        {
+            if (suspended || IsSessionStopped || decoder is null)
+                throw new InvalidOperationException("Audio decoder is not available for recovery bootstrap.");
+            decoder.SetRecoveryBootstrap(initial);
+        }
+    }
     public void SuspendForRecovery()
     {
         ReceiverTelemetryCheckpoint? mapping = null;
@@ -119,12 +151,7 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
     }
     public void StopSession()
     {
-        lock (startGate)
-        {
-            sessionStopped = true;
-            suspended = true;
-            clock.DetachAudio();
-        }
+        Interlocked.Or(ref outputState, SessionStopRequested);
     }
 
     public async ValueTask RetireRecoveryAsync()
@@ -239,7 +266,6 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
     private async ValueTask ConfigureCoreAsync(Packet packet, CancellationToken token, bool midstream)
     {
         var format = AudioFormat.Parse(packet.Object(), codec);
-        if (midstream) format = format with { PreSkip = 0 };
         lock (gate)
         lock (startGate)
         {
@@ -258,6 +284,7 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
             try
             {
                 nextDecoder = new AudioDecoder(format);
+                if (midstream && format.Codec != "raw") nextDecoder.SetRecoveryBootstrap(false);
                 nextRegulator = new AudioRegulator();
                 nextRegulator.Buffer.PreserveStartupSource(midstream);
                 nextOutput = output ?? new WasapiOutput();
@@ -267,14 +294,13 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                 nextStop = stop;
                 nextSignal = signal;
                 var position = new AudioPresentation();
-                var proofPosition = new AudioPresentation();
                 var ownedOutput = nextOutput;
                 var ownedRegulator = nextRegulator;
                 lock (gate)
                 lock (startGate)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (sessionStopped) throw new OperationCanceledException("Audio session has stopped.", token);
+                    if (IsSessionStopped) throw new OperationCanceledException("Audio session has stopped.", token);
                     decoder = nextDecoder;
                     installedGeneration = packet.Generation;
                     inputAtNs = inputPtsUs = maxArrivalGapNs = maxPtsStepUs = -1; arrivals = 0;
@@ -284,7 +310,6 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                     regulator = nextRegulator;
                     output = nextOutput;
                     presentation = position;
-                    proofPresentation = proofPosition;
                     Volatile.Write(ref cachedPosition, null);
                     outputCancellation = stop;
                     dataReady = signal;
@@ -296,7 +321,7 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                     firstSourceSubmitted = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     var submitted = firstSourceSubmitted;
                     var workerState = outputWorkerState = new();
-                    outputTask = Task.Factory.StartNew(() => RunOutput(ownedOutput, ownedRegulator.Buffer, position, proofPosition, signal, submitted,
+                    outputTask = Task.Factory.StartNew(() => RunOutput(ownedOutput, ownedRegulator.Buffer, position, signal, submitted,
                         packet.Session, packet.Generation, stop.Token, workerState),
                         CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 }
@@ -336,14 +361,14 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
     public async ValueTask PresentAsync(Packet packet, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (suspended || sessionStopped) return;
+        if (suspended || IsSessionStopped) return;
         while (true)
         {
             bool wait;
             lock (startGate)
             {
                 CheckWorker();
-                if (configuring || suspended || sessionStopped) return;
+                if (configuring || suspended || IsSessionStopped) return;
                 wait = recoveryCatchup && regulator is { } current &&
                     current.Buffer.Frames >= current.Buffer.Target;
             }
@@ -358,7 +383,7 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
             lock (gate)
             {
                 token.ThrowIfCancellationRequested();
-                if (configuring || suspended || sessionStopped) return;
+                if (configuring || suspended || IsSessionStopped) return;
                 var entered = Stopwatch.GetTimestamp();
                 maximumGateWaitUs = Math.Max(maximumGateWaitUs, (long)Stopwatch.GetElapsedTime(waiting, entered).TotalMicroseconds);
                 var now = Environment.TickCount64;
@@ -382,7 +407,7 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                     var currentRegulator = regulator ?? throw new InvalidOperationException("Audio regulation is not initialized.");
                     var decoded = currentDecoder.Decode(packet);
                     token.ThrowIfCancellationRequested();
-                    if (suspended || sessionStopped) return;
+                    if (suspended || IsSessionStopped) return;
                     if (Interlocked.Read(ref recoveryCutoff) is var cutoff && cutoff >= 0)
                     {
                         var rawPts = decoded.PtsUs;
@@ -418,13 +443,12 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
         finally { Observe(input); Observe(trim); }
     }
 
-    private void RunOutput(WasapiOutput output, AudioBuffer buffer, AudioPresentation position, AudioPresentation proofPosition,
+    private void RunOutput(WasapiOutput output, AudioBuffer buffer, AudioPresentation position,
         AutoResetEvent dataReady, TaskCompletionSource submitted, long session, uint generation, CancellationToken token,
         OutputWorkerState workerState)
     {
         Exception? workerFailure = null;
         IDisposable? scheduling = null;
-        var proofAvailable = true;
         try
         {
             scheduling = ThreadDiagnostic is { } diagnostic
@@ -439,16 +463,15 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                     Math.Max(Interlocked.Read(ref maximumOutputLoopGapMs), loopAt - previousLoop));
                 previousLoop = loopAt;
                 token.ThrowIfCancellationRequested();
-                if (suspended || sessionStopped) return;
+                if (suspended || IsSessionStopped) return;
                 MediaTiming.Record(MediaStage.OutputWake, session, 2, generation,
                     traceSourcePts, a: traceContentFrames, b: traceContentFrames);
                 var played = position.Current(output.PlayedFrames());
-                if (proofAvailable && output.QualifiedPlayedFrames() is { } proofFrames) _ = proofPosition.Current(proofFrames);
                 var playedObservedNs = NowNs();
                 ReceiverTelemetryCheckpoint? mapping = null;
                 lock (startGate)
                 {
-                    if (!token.IsCancellationRequested && !suspended && !sessionStopped &&
+                    if (!token.IsCancellationRequested && !suspended && !IsSessionStopped &&
                         ReferenceEquals(this.output, output))
                     {
                         var old = CachedPosition.PtsUs ?? -1;
@@ -529,6 +552,7 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                         var boundary = ReceiverTelemetryOutputBoundary.CallEnd;
                         ReceiverTelemetryCheckpoint? callBegin = null, started = null;
                         var callStarted = false;
+                        var writeAdmitted = false;
                         long? writeEndedNs = null;
                         if (telemetry is not null)
                             Observe(ReceiverTelemetryCheckpoint.Worker(generation, beginNs, -1, beginNs,
@@ -537,15 +561,26 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                         {
                         lock (startGate)
                         {
-                            if (suspended || sessionStopped || token.IsCancellationRequested) return;
+                            if (suspended || IsSessionStopped || token.IsCancellationRequested) return;
                             var start = output.Written;
                             var writeStarted = Stopwatch.GetTimestamp();
                             beginNs = NowNs();
-                            callStarted = true;
                             boundary = ReceiverTelemetryOutputBoundary.CallFailed;
                             if (telemetry is not null)
+                            {
                                 callBegin = OutputCheckpoint(generation, ReceiverTelemetryOutputBoundary.CallBegin,
                                     operation, beginNs, writtenFrames, played.ContentFrames, playedObservedNs, beginNs);
+                                Volatile.Write(ref inFlightOutputCallPublished, 0);
+                                Volatile.Write(ref inFlightOutputCallAtNs, beginNs);
+                                Volatile.Write(ref inFlightOutputCall, callBegin);
+                            }
+                            writeAdmitted = TryBeginOutputWrite();
+                            if (!writeAdmitted)
+                            {
+                                Volatile.Write(ref inFlightOutputCall, null);
+                                return;
+                            }
+                            callStarted = true;
                             MediaTiming.Record(MediaStage.OutputWriteBegin, session, 2, generation,
                                 a: start, b: block.Frames);
                             var written = output.Write(block.Data, 0, block.Frames);
@@ -560,23 +595,8 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                             if (written != block.Frames) throw new IOException("WASAPI did not accept the reserved output block.");
                             boundary = ReceiverTelemetryOutputBoundary.CallEnd;
                             position.Submit(start, block);
-                            if (ReferenceEquals(proofPresentation, proofPosition))
+                            if (!IsSessionStopped && !suspended && !token.IsCancellationRequested)
                             {
-                                if (proofPosition.PendingSpans + block.Spans.Length > AudioFormat.MaximumFrames)
-                                {
-                                    proofPresentation = null;
-                                    proofAvailable = false;
-                                }
-                                else
-                                    proofPosition.Submit(start, block);
-                            }
-                            if (!sessionStopped && !suspended && !token.IsCancellationRequested)
-                            {
-                                if (block.Spans.Length > 0)
-                                {
-                                    Interlocked.CompareExchange(ref firstRecoverySourcePts, block.Spans[0].FirstPtsUs, -1);
-                                    submitted.TrySetResult();
-                                }
                                 if (!output.Started)
                                 {
                                     buffer.Start(); output.Start();
@@ -584,6 +604,12 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                                         started = ReceiverTelemetryCheckpoint.Start(generation, NowNs(), operation, -1, -1,
                                             block.Spans.Length == 0 ? -1 : block.Spans[0].FirstPtsUs, played.PtsUs ?? -1,
                                             long.MinValue, -1, -1, -1, -1, -1, recoveryCutoff, recoveryCutoff < 0 ? 0 : 1);
+                                }
+                                if (!IsSessionStopped && !suspended && !token.IsCancellationRequested &&
+                                    ReferenceEquals(this.output, output) && block.Spans.Length > 0)
+                                {
+                                    Interlocked.CompareExchange(ref firstRecoverySourcePts, block.Spans[0].FirstPtsUs, -1);
+                                    submitted.TrySetResult();
                                 }
                             }
                         }
@@ -598,9 +624,20 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                                 lastOutputDurationNs = callEndAt - beginNs;
                                 maxOutputDurationNs = Math.Max(maxOutputDurationNs, lastOutputDurationNs);
                             }
+                            if (writeAdmitted)
+                            {
+                                try
+                                {
+                                    if (callBegin is not null) PublishOutputCall(callBegin);
+                                }
+                                finally
+                                {
+                                    Volatile.Write(ref inFlightOutputCall, null);
+                                    EndOutputWrite();
+                                }
+                            }
                             if (telemetry is not null)
                             {
-                                Observe(callBegin);
                                 if (callStarted)
                                     Observe(OutputCheckpoint(generation, boundary, operation, beginNs,
                                         writtenFrames, played.ContentFrames, playedObservedNs, callEndAt));
@@ -636,7 +673,7 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                 }
             }
             Cleanup(() => scheduling?.Dispose());
-            Cleanup(() => { if (suspended || sessionStopped) output.StopForRecovery(); });
+            Cleanup(() => { if (suspended || IsSessionStopped) output.StopForRecovery(); });
             if (workerState.CleanupFailure is { } cleanupFailure)
                 throw workerFailure is not null
                     ? new AggregateException("Audio output work and native cleanup failed.", workerFailure, cleanupFailure)
@@ -657,7 +694,7 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
         var snapshot = buffer.Snapshot;
         lock (startGate)
         {
-            if (configuring || suspended || sessionStopped || token.IsCancellationRequested ||
+            if (configuring || suspended || IsSessionStopped || token.IsCancellationRequested ||
                 !ReferenceEquals(this.output, output)) return;
             Volatile.Write(ref cachedStatistics, device is { } current
                 ? new(snapshot.Frames, snapshot.Target, current.Padding, current.Played, snapshot.Silence, snapshot.Dropped)
@@ -756,7 +793,6 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                 workerState = outputWorkerState; outputWorkerState = null;
                 health = observationsIdle?.Task;
                 var position = presentation; presentation = null;
-                proofPresentation = null;
                 var oldPts = CachedPosition.PtsUs ?? -1;
                 Volatile.Write(ref cachedPosition, null);
                 Volatile.Write(ref cachedStatistics, null);
@@ -815,6 +851,7 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
 
     public async ValueTask DisposeAsync()
     {
+        StopSession();
         await lifecycle.WaitAsync();
         try
         {

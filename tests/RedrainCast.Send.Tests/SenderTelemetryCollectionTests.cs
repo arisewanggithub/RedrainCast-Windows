@@ -339,7 +339,7 @@ public sealed class SenderTelemetryCollectionTests(ITestOutputHelper output)
             Assert.True(SessionTelemetryV2.Negotiated(hello.Json()));
             await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0,
                 new { role = "receiver", name = "Test", versions = new[] { 4 },
-                    streamRecovery = true, streamRecoveryVersion = 2, audioRecoveryCommitRevision = 1, videoClockVersion = 1, audioOnlyVersion = 1,
+                    streamRecovery = true, streamRecoveryVersion = 2, audioRecoveryCommitRevision = 2, videoClockVersion = 1, audioOnlyVersion = 1,
                     sessionTelemetry = new { version = 2, intervalMs = 1000, maxBatchBytes = 8192 },
                     receiverOptions = ReceiverOptionCapabilities.Implemented.WireValue }), timeout.Token);
             var request = await Wire.ReadAsync(stream, timeout.Token);
@@ -390,7 +390,7 @@ public sealed class SenderTelemetryCollectionTests(ITestOutputHelper output)
             Assert.True(SessionTelemetryV2.Negotiated(hello.Json()));
             var response = JsonData.Object(("role", "receiver"), ("name", "Test"),
                 ("versions", JsonData.Value(new[] { 4 })), ("streamRecovery", true),
-                ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 1), ("videoClockVersion", 1), ("audioOnlyVersion", 1));
+                ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 2), ("videoClockVersion", 1), ("audioOnlyVersion", 1));
             response["receiverOptions"] = ReceiverOptionCapabilities.Implemented.WireValue;
             if (malformed) response["sessionTelemetry"] = SessionTelemetryV2.Capability();
             await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0, response), timeout.Token);
@@ -452,7 +452,7 @@ public sealed class SenderTelemetryCollectionTests(ITestOutputHelper output)
             Assert.True(SessionTelemetryV2.Negotiated(hello.Json()));
             await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0,
                 new { role = "receiver", name = "Test", versions = new[] { 4 },
-                    streamRecovery = true, streamRecoveryVersion = 2, audioRecoveryCommitRevision = 1, videoClockVersion = 1, audioOnlyVersion = 1,
+                    streamRecovery = true, streamRecoveryVersion = 2, audioRecoveryCommitRevision = 2, videoClockVersion = 1, audioOnlyVersion = 1,
                     receiverOptions = ReceiverOptionCapabilities.Implemented.WireValue }), timeout.Token);
             var request = await Wire.ReadAsync(stream, timeout.Token);
             Assert.False(request.Json().TryGetProperty("sessionTelemetry", out _));

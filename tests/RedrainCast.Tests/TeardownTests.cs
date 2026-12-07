@@ -60,7 +60,7 @@ public sealed class TeardownTests
             Assert.True(StrictJson.Boolean(hello.Json(), "uncappedFps"));
             await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0,
                 new { role = "receiver", versions = new[] { 4 }, name = "Test", uncappedFps = true,
-                    streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 1, videoClockVersion = 1,
+                    streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 2, videoClockVersion = 1,
                     receiverOptions = ReceiverOptionCapabilities.Implemented.WireValue }), token);
             var request = await Wire.ReadAsync(stream, token);
             Assert.Equal(MessageType.SessionRequest, request.Type);

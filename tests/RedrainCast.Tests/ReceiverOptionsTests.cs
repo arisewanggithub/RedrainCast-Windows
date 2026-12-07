@@ -19,6 +19,160 @@ public sealed class ReceiverOptionsTests
 
     [Theory]
     [InlineData("{}", false)]
+    [InlineData("""{"optionalFeatures":{"version":1,"supported":[]}}""", false)]
+    [InlineData("""{"optionalFeatures":{"version":1,"supported":["future.feature.v1","diagnostic.video.receiveDrop.v1"]}}""", true)]
+    [InlineData("""{"optionalFeatures":{"version":2,"supported":["diagnostic.video.receiveDrop.v1"]}}""", false)]
+    public void OptionalFeatureDiscoveryUsesOnlyMutuallyUnderstoodNames(string value, bool receiveDrop)
+    {
+        var features = OptionalFeatureProtocol.Capabilities(Json(value)).Intersect(DiagnosticFeatureIds.VideoDropPoints);
+        Assert.Equal(receiveDrop, features.Supports(DiagnosticFeatureIds.ReceiveDrop));
+        Assert.False(features.Supports("future.feature.v1"));
+        Assert.False(features.Supports(DiagnosticFeatureIds.QueueDrop));
+    }
+
+    [Theory]
+    [InlineData("""{"version":1.0,"supported":[]}""")]
+    [InlineData("""{"version":"1","supported":[]}""")]
+    [InlineData("""{"version":0,"supported":[]}""")]
+    [InlineData("""{"version":1,"supported":[true]}""")]
+    [InlineData("""{"version":1,"supported":["feature.v1","feature.v1"]}""")]
+    [InlineData("""{"version":2,"version":2,"supported":[]}""")]
+    public void MalformedOptionalFeatureEnvelopesFailEvenForFutureRevisions(string value) =>
+        Assert.Throws<FormatException>(() => OptionalFeatureProtocol.Capabilities(Json($"{{\"optionalFeatures\":{value}}}")));
+
+    [Fact]
+    public void OptionalFeaturesCanBeAddedRemovedAndSessionLimitedWithoutChangingTheParser()
+    {
+        var sender = new OptionalFeatureCapabilities("feature.keep.v1", "feature.removed.v1");
+        var receiver = OptionalFeatureProtocol.Capabilities(Json(
+            """{"optionalFeatures":{"version":1,"supported":["feature.keep.v1","feature.new.v1"],"futureMetadata":true}}"""));
+        var negotiated = sender.Intersect(receiver);
+        Assert.Equal(["feature.keep.v1"], negotiated.Names);
+        Assert.Empty(OptionalFeatureProtocol.SessionCapabilities(Json("{}"), negotiated).Names);
+        Assert.Equal(["feature.keep.v1"], OptionalFeatureProtocol.SessionCapabilities(Json(
+            """{"optionalFeatures":{"version":1,"supported":["feature.keep.v1","feature.new.v1"]}}"""), negotiated).Names);
+        Assert.Throws<FormatException>(() => OptionalFeatureProtocol.Capabilities(Json(
+            """{"optionalFeatures":{"version":1,"supported":[]},"optionalFeatures":{"version":1,"supported":[]}}""")));
+        Assert.Throws<FormatException>(() => OptionalFeatureProtocol.Capabilities(JsonSerializer.SerializeToElement(
+            new { optionalFeatures = new { version = 1, supported = Enumerable.Range(0, 17).Select(index => $"feature{index}") } })));
+    }
+
+    [Fact]
+    public void OptionalFeatureEnvelopeLimitCountsUtf8Bytes()
+    {
+        const string prefix = "{\"version\":1,\"supported\":[],\"padding\":\"";
+        const string suffix = "\"}";
+        var remaining = 2048 - Encoding.UTF8.GetByteCount(prefix + suffix);
+        var envelope = prefix + new string('\u00e9', remaining / 2) + (remaining % 2 == 0 ? "" : "x") + suffix;
+        Assert.Equal(2048, Encoding.UTF8.GetByteCount(envelope));
+        Assert.Empty(OptionalFeatureProtocol.Capabilities(Json($"{{\"optionalFeatures\":{envelope}}}")).Names);
+        envelope = envelope.Insert(envelope.Length - suffix.Length, "x");
+        Assert.Throws<FormatException>(() => OptionalFeatureProtocol.Capabilities(Json($"{{\"optionalFeatures\":{envelope}}}")));
+    }
+
+    [Fact]
+    public void OptionalFeatureOffersCannotExceedTheLimitAfterJsonEscaping()
+    {
+        var bounded = new OptionalFeatureCapabilities(Enumerable.Range(0, 16)
+            .Select(index => $"{index:D2}{new string('<', 20)}").ToArray());
+        var wire = bounded.WireValue;
+        Assert.True(JsonData.Bytes(wire).Length <= OptionalFeatureProtocol.MaximumBytes);
+        Assert.Equal(bounded.Names, OptionalFeatureProtocol.Capabilities(JsonData.Object(
+            ("optionalFeatures", wire)).Deserialize<JsonElement>()).Names);
+        var excessive = new OptionalFeatureCapabilities(Enumerable.Range(0, 16)
+            .Select(index => $"{index:D2}{new string('<', 21)}").ToArray());
+        Assert.Throws<InvalidOperationException>(() => excessive.WireValue);
+    }
+
+#if DEBUG
+    [Fact]
+    public async Task LocalDropSupportIsIndependentAndDoesNotBlockNormalRestorationOrChangeInvalidModeErrors()
+    {
+        var factory = new Factory(true, recovery: true)
+        {
+            OptionalFeatures = new(DiagnosticFeatureIds.ReceiveDrop)
+        };
+        await using var server = new ReceiverServer("optional receiver", factory, _ => { }, 0, IPAddress.Loopback);
+        var expected = new DebugVideoCut(1, () => 0).Snapshot;
+        Assert.Throws<NotSupportedException>(() => server.SetVideoCut(expected, DebugVideoCutMode.QueueDrop));
+        Assert.Throws<NotSupportedException>(() => server.SetVideoCut(expected, DebugVideoCutMode.DecodeDrop));
+        Assert.Throws<ArgumentOutOfRangeException>(() => server.SetVideoCut(expected, (DebugVideoCutMode)100));
+        Assert.Throws<InvalidOperationException>(() => server.SetVideoCut(expected, DebugVideoCutMode.ReceiveDrop));
+        Assert.Throws<InvalidOperationException>(() => server.SetVideoCut(expected, DebugVideoCutMode.Normal));
+    }
+#endif
+
+    [Theory]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    [InlineData(true, true, true, "fixture.feature.v2")]
+    public async Task OptionalFeaturesDoNotGateCastingAndUseTheActualSessionSubset(bool offered, bool implemented,
+        bool available, string receiverFeature = "fixture.feature.v1")
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var stop = new CancellationTokenSource();
+        var feature = new OptionalFeatureCapabilities("fixture.feature.v1");
+        var receiverFeatures = new OptionalFeatureCapabilities(receiverFeature);
+        var factory = new Factory(true, recovery: true)
+        {
+            QueueLimits = true,
+            OptionalFeatures = implemented ? receiverFeatures : OptionalFeatureCapabilities.None,
+            SessionFeatures = available ? receiverFeatures : OptionalFeatureCapabilities.None
+        };
+        await using var server = new ReceiverServer("optional receiver", factory, _ => { }, 0, IPAddress.Loopback);
+        server.Start(false);
+        var sender = new SenderSession(supportedFeatures: offered ? feature : OptionalFeatureCapabilities.None);
+        var streaming = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var source = new Source(true);
+        var run = sender.RunAsync(new(IPAddress.Loopback, server.Port, "optional receiver", false),
+            new(EnableAudio: false, MaxFps: 60), source,
+            status => { if (status == "Streaming") streaming.TrySetResult(); }, stop.Token);
+        try
+        {
+            var ready = await Task.WhenAny(streaming.Task, run).WaitAsync(limit.Token);
+            if (ready == run) await run;
+            Assert.True(streaming.Task.IsCompletedSuccessfully);
+            Assert.Equal(offered && implemented && available && receiverFeature == "fixture.feature.v1",
+                sender.ReceiverFeatures.Supports("fixture.feature.v1"));
+        }
+        finally
+        {
+            stop.Cancel();
+            await run.WaitAsync(limit.Token);
+        }
+        Assert.Empty(sender.ReceiverFeatures.Names);
+        Assert.True(source.Disposed);
+    }
+
+    [Fact]
+    public async Task SenderOmittingOptionalFeaturesStillCastsToAFeatureSupportingReceiver()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var factory = new Factory(true, recovery: true) { QueueLimits = true, OptionalFeatures = DiagnosticFeatureIds.VideoDropPoints };
+        await using var server = new ReceiverServer("optional receiver", factory, _ => { }, 0, IPAddress.Loopback);
+        server.Start(false);
+        using var peer = new TcpClient();
+        await peer.ConnectAsync(IPAddress.Loopback, server.Port, limit.Token);
+        var hello = JsonData.Object(("role", "sender"), ("name", "older sender"), ("versions", JsonData.Value(new[] { 4 })),
+            ("streamRecovery", true), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 2),
+            ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
+        await Wire.WriteAsync(peer.GetStream(), Packet.Control(PacketType.Hello, 0, hello), limit.Token);
+        var acknowledgement = await Wire.ReadAsync(peer.GetStream(), limit.Token);
+        Assert.Equal(PacketType.Hello, acknowledgement.Type);
+        Assert.False(acknowledgement.Object().TryGetProperty("optionalFeatures", out _));
+        await Wire.WriteAsync(peer.GetStream(), Packet.Control(PacketType.SessionRequest, 7,
+            new CaptureSettings(EnableAudio: false, MaxFps: 60).Request("fixture")), limit.Token);
+        var accepted = await Wire.ReadAsync(peer.GetStream(), limit.Token);
+        Assert.Equal(PacketType.SessionAccept, accepted.Type);
+        Assert.False(accepted.Object().TryGetProperty("optionalFeatures", out _));
+        await Wire.WriteAsync(peer.GetStream(), Packet.Control(PacketType.Stop, 7, new { reason = "user" }), limit.Token);
+        Assert.Equal(PacketType.SessionEnd, (await Wire.ReadAsync(peer.GetStream(), limit.Token)).Type);
+    }
+
+    [Theory]
+    [InlineData("{}", false)]
     [InlineData("""{"receiverOptions":{"version":1,"supported":[]}}""", false)]
     [InlineData("""{"receiverOptions":{"version":1,"supported":["future","playbackStats"]}}""", true)]
     [InlineData("""{"receiverOptions":{"version":2,"supported":["playbackStats"]}}""", false)]
@@ -117,8 +271,8 @@ public sealed class ReceiverOptionsTests
         using var client = new TcpClient();
         await client.ConnectAsync(IPAddress.Loopback, server.Port, limit.Token);
         var hello = android
-            ? """{"role":"sender","versions":[4],"name":"RedrainCast","videoRotation":true,"streamRecovery":true,"streamRecoveryVersion":2,"audioRecoveryCommitRevision":1,"videoClockVersion":1}"""
-            : """{"role":"sender","versions":[4],"name":"legacy Windows","streamRecovery":true,"streamRecoveryVersion":2,"audioRecoveryCommitRevision":1,"videoClockVersion":1}""";
+            ? """{"role":"sender","versions":[4],"name":"RedrainCast","videoRotation":true,"streamRecovery":true,"streamRecoveryVersion":2,"audioRecoveryCommitRevision":2,"videoClockVersion":1}"""
+            : """{"role":"sender","versions":[4],"name":"legacy Windows","streamRecovery":true,"streamRecoveryVersion":2,"audioRecoveryCommitRevision":2,"videoClockVersion":1}""";
         await Wire.WriteAsync(client.GetStream(), Packet.Control(PacketType.Hello, 0, Json(hello)), limit.Token);
         var response = await Wire.ReadAsync(client.GetStream(), limit.Token);
         Assert.Equal(PacketType.Hello, response.Type);
@@ -191,8 +345,8 @@ public sealed class ReceiverOptionsTests
         // Legacy Android receivers do not acknowledge the statistics or uncapped-FPS extensions.
         await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0,
             Json(android
-                ? """{"role":"receiver","versions":[4],"name":"Android","streamRecovery":true,"streamRecoveryVersion":2,"audioRecoveryCommitRevision":1,"videoClockVersion":1}"""
-                : """{"role":"receiver","versions":[4],"name":"old Windows","streamRecovery":true,"streamRecoveryVersion":2,"audioRecoveryCommitRevision":1,"videoClockVersion":1}""")), limit.Token);
+                ? """{"role":"receiver","versions":[4],"name":"Android","streamRecovery":true,"streamRecoveryVersion":2,"audioRecoveryCommitRevision":2,"videoClockVersion":1}"""
+                : """{"role":"receiver","versions":[4],"name":"old Windows","streamRecovery":true,"streamRecoveryVersion":2,"audioRecoveryCommitRevision":2,"videoClockVersion":1}""")), limit.Token);
         var error = await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(limit.Token));
         Assert.Contains("queue-limit", error.Message);
         Assert.True(source.Prepared);
@@ -215,8 +369,8 @@ public sealed class ReceiverOptionsTests
         using var client = new TcpClient();
         await client.ConnectAsync(IPAddress.Loopback, server.Port, limit.Token);
         var hello = helloInvalid
-            ? Json($"{{\"role\":\"sender\",\"versions\":[4],\"name\":\"fixture\",\"streamRecovery\":true,\"streamRecoveryVersion\":2,\"audioRecoveryCommitRevision\":1,\"videoClockVersion\":1,\"receiverOptions\":{extension}}}")
-            : Json("""{"role":"sender","versions":[4],"name":"fixture","streamRecovery":true,"streamRecoveryVersion":2,"audioRecoveryCommitRevision":1,"videoClockVersion":1,"receiverOptions":{"version":1,"supported":["playbackStats","futureOption"]}}""");
+            ? Json($"{{\"role\":\"sender\",\"versions\":[4],\"name\":\"fixture\",\"streamRecovery\":true,\"streamRecoveryVersion\":2,\"audioRecoveryCommitRevision\":2,\"videoClockVersion\":1,\"receiverOptions\":{extension}}}")
+            : Json("""{"role":"sender","versions":[4],"name":"fixture","streamRecovery":true,"streamRecoveryVersion":2,"audioRecoveryCommitRevision":2,"videoClockVersion":1,"receiverOptions":{"version":1,"supported":["playbackStats","futureOption"]}}""");
         await RawJsonAsync(client.GetStream(), PacketType.Hello, 0, hello.GetRawText(), limit.Token);
         var reply = await Wire.ReadAsync(client.GetStream(), limit.Token);
         if (!helloInvalid)
@@ -245,7 +399,7 @@ public sealed class ReceiverOptionsTests
         await Wire.WriteAsync(client.GetStream(), Packet.Control(PacketType.Hello, 0, new
         {
             role = "sender", versions = new[] { 4 }, name = "future sender",
-            streamRecovery = true, streamRecoveryVersion = 2, audioRecoveryCommitRevision = 1, videoClockVersion = 1,
+            streamRecovery = true, streamRecoveryVersion = 2, audioRecoveryCommitRevision = 2, videoClockVersion = 1,
             receiverOptions = new { version = revision, supported = new[] { "playbackStats", "videoQueueLimitMs", "futureOption" } }
         }), limit.Token);
         var hello = (await Wire.ReadAsync(client.GetStream(), limit.Token)).Object();
@@ -281,16 +435,20 @@ public sealed class ReceiverOptionsTests
         public string Description => "portable typed statistics fixture";
         public bool SupportsStreamRecovery => recovery;
         public bool SupportsIndependentVideoClock => recovery;
-        public ReceiverOptionCapabilities ReceiverOptions => new(supported);
+        public bool QueueLimits { get; init; }
+        public OptionalFeatureCapabilities OptionalFeatures { get; init; } = OptionalFeatureCapabilities.None;
+        public OptionalFeatureCapabilities? SessionFeatures { get; init; }
+        public ReceiverOptionCapabilities ReceiverOptions => new(supported, QueueLimits, QueueLimits);
         public ConcurrentQueue<CastRequest> Requests { get; } = new();
         public ValueTask<IPlayback> OpenAsync(CastRequest request, CancellationToken token)
         {
             Requests.Enqueue(request);
-            return ValueTask.FromResult<IPlayback>(new Output());
+            return ValueTask.FromResult<IPlayback>(new Output { OptionalFeatures = SessionFeatures ?? OptionalFeatures });
         }
     }
     private sealed class Output : IStreamRecoveryPlayback, IVideoPlaybackProgress
     {
+        public OptionalFeatureCapabilities OptionalFeatures { get; init; } = OptionalFeatureCapabilities.None;
         public bool HasPresentedVideo { get; private set; }
         public long? DecodedRecoveryKeyPtsUs { get; private set; }
         public long? FirstRecoverySourceAudioPtsUs => null;

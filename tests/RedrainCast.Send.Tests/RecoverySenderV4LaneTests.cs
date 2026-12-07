@@ -532,6 +532,216 @@ public sealed class RecoverySenderV4LaneTests
     }
 
     [Theory]
+    [InlineData("state")]
+    [InlineData("message")]
+    [InlineData("track")]
+    [InlineData("generation")]
+    [InlineData("incarnation")]
+    [InlineData("keyPtsUs")]
+    [InlineData("audioPtsUs")]
+    public async Task RecoveryStatusDispatchRejectsEachMissingProofField(string field)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var sockets = await SocketPair.CreateAsync(limit.Token);
+        var sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(AudioCodec: "raw"), new Source(), new PacketAudioSource(),
+                (Action<string>)(_ => { }), 19L, sockets.Local, null, null]);
+        var track = field == "audioPtsUs" ? 2u : 1u;
+        var recovery = Recovery(sender, track);
+        Set(recovery, "Incarnation", 1);
+        Set(recovery, "Phase", Enum.Parse(Get<Enum>(recovery, "Phase").GetType(), "WaitProof"));
+        Set(recovery, "SentKey", 123L);
+        var proof = JsonNode.Parse(track == 1 ? AndroidFixedKeyStatus : AndroidFixedAudioCompleteStatus)!.AsObject();
+        Assert.True(proof.Remove(field));
+        var reader = InvokeTask(sender, "Monitor",
+            InvokeTask(sender, "ReadControlsCoreAsync", (object?)null), "PROTOCOL");
+        try
+        {
+            await Wire.WriteAsync(sockets.Remote, Message.Control(MessageType.Status, 19, proof), limit.Token);
+            await reader.WaitAsync(limit.Token);
+            var terminal = Get<object>(sender, "terminal");
+            var error = Assert.IsType<ProtocolException>(terminal.GetType().GetProperty("Error")!.GetValue(terminal));
+            Assert.Contains(field, error.Message);
+            Assert.False(Get<bool>(recovery, "KeyProven"));
+            Assert.Equal(-1L, Get<long>(recovery, "Completed"));
+            Assert.True(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+        }
+        finally
+        {
+            Invoke(sender, "StopMedia");
+            Get<CancellationTokenSource>(sender, "transport").Cancel();
+            await reader.WaitAsync(limit.Token);
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+            await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    [Theory]
+    [InlineData(2048, true)]
+    [InlineData(2049, false)]
+    public async Task RecoveryStatusDispatchEnforcesMessageLength(int length, bool accepted)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var sockets = await SocketPair.CreateAsync(limit.Token);
+        var sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(EnableAudio: false), new Source(), null,
+                (Action<string>)(_ => { }), 19L, sockets.Local, null, null]);
+        var recovery = ConfigureVideoRecovery(sender, "WaitProof", 1);
+        Set(recovery, "SentKey", 123L);
+        var proof = JsonNode.Parse(AndroidFixedKeyStatus)!.AsObject();
+        proof["message"] = new string('x', length);
+        var reader = InvokeTask(sender, "Monitor",
+            InvokeTask(sender, "ReadControlsCoreAsync", (object?)null), "PROTOCOL");
+        try
+        {
+            await Wire.WriteAsync(sockets.Remote, Message.Control(MessageType.Status, 19, proof), limit.Token);
+            if (accepted)
+            {
+                await Wire.WriteAsync(sockets.Remote, Message.Control(MessageType.Ping, 19, new { nonce = 42 }),
+                    limit.Token);
+                Assert.Equal(MessageType.Pong, (await Wire.ReadAsync(sockets.Remote, limit.Token)).Type);
+                Assert.True(Get<bool>(recovery, "KeyProven"));
+                Assert.False(reader.IsCompleted);
+                Assert.False(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+            }
+            else
+            {
+                await reader.WaitAsync(limit.Token);
+                var terminal = Get<object>(sender, "terminal");
+                var error = Assert.IsType<ProtocolException>(terminal.GetType().GetProperty("Error")!.GetValue(terminal));
+                Assert.Equal("message is too long.", error.Message);
+                Assert.False(Get<bool>(recovery, "KeyProven"));
+                Assert.True(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+            }
+        }
+        finally
+        {
+            Invoke(sender, "StopMedia");
+            Get<CancellationTokenSource>(sender, "transport").Cancel();
+            await reader.WaitAsync(limit.Token);
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    // Actual Android ProofReceipt.message/WireV4 exports; synthetic inputs, not captured device packets.
+    // Baseline serializer SHA256: CAE3CC9A9B6AD45C5E1AABDB5D1C79CAA306BA0AD71DD2FDB3541DE9EFD0B48C
+    // Fixed serializer SHA256: 1F542CBF1CA06BC56FC244B94B074DFE6AC20FD7FCBE7ED8876779B76B0E5B91
+    private const string AndroidFixedKeyStatus =
+        """{"generation":1,"keyPtsUs":"123","state":"stream-recovery-key","incarnation":1,"message":"Independent track recovery","track":1}""";
+    private const string AndroidFixedVideoCompleteStatus =
+        """{"generation":1,"keyPtsUs":"123","state":"stream-recovery-complete","incarnation":1,"message":"Independent track recovery","track":1}""";
+    private const string AndroidFixedAudioCompleteStatus =
+        """{"generation":1,"audioPtsUs":"1000000","state":"stream-recovery-complete","incarnation":1,"message":"Independent track recovery","track":2}""";
+
+    [Theory]
+    [InlineData("""{"generation":1,"keyPtsUs":"123","state":"stream-recovery-key","incarnation":1,"track":1}""", false)]
+    [InlineData("""{"generation":1,"keyPtsUs":"123","state":"stream-recovery-complete","incarnation":1,"track":1}""", false)]
+    [InlineData("""{"generation":1,"audioPtsUs":"1000000","state":"stream-recovery-complete","incarnation":1,"track":2}""", false)]
+    [InlineData(AndroidFixedKeyStatus, true)]
+    [InlineData(AndroidFixedVideoCompleteStatus, true)]
+    [InlineData(AndroidFixedAudioCompleteStatus, true)]
+    public async Task AndroidSerializedRecoveryStatusUsesStrictDispatch(string payload, bool accepted)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var sockets = await SocketPair.CreateAsync(limit.Token);
+        var sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(AudioCodec: "raw"), new Source(), new PacketAudioSource(),
+                (Action<string>)(_ => { }), 19L, sockets.Local, null, null]);
+        var json = StrictJson.Parse(System.Text.Encoding.UTF8.GetBytes(payload));
+        var track = (uint)StrictJson.Integer(json, "track");
+        var state = StrictJson.String(json, "state", 80);
+        var pts = StreamRecovery.Timestamp(json, track == 1 ? "keyPtsUs" : "audioPtsUs");
+        var recovery = Recovery(sender, track);
+        Set(recovery, "Incarnation", 1);
+        Set(recovery, "ReadyIncarnation", 1);
+        Set(recovery, "ReadyGeneration", 1u);
+        Set(recovery, "Phase", Enum.Parse(Get<Enum>(recovery, "Phase").GetType(), "WaitProof"));
+        if (track == 1)
+        {
+            Set(recovery, "SentKey", pts);
+        }
+        var reader = InvokeTask(sender, "Monitor",
+            InvokeTask(sender, "ReadControlsCoreAsync", (object?)null), "PROTOCOL");
+        try
+        {
+            if (track == 1 && state == StreamRecovery.Complete)
+            {
+                await Wire.WriteAsync(sockets.Remote,
+                    new Message(MessageType.Status, 19, 0, 0, -1, 0,
+                        System.Text.Encoding.UTF8.GetBytes(AndroidFixedKeyStatus)), limit.Token);
+                await Wire.WriteAsync(sockets.Remote, Message.Control(MessageType.Ping, 19, new { nonce = 41 }),
+                    limit.Token);
+                Assert.Equal(MessageType.Pong, (await Wire.ReadAsync(sockets.Remote, limit.Token)).Type);
+                Assert.True(Get<bool>(recovery, "KeyProven"));
+                Assert.Equal(-1L, Get<long>(recovery, "Completed"));
+            }
+            if (track == 2)
+            {
+                using var media = await SocketPair.CreateAsync(limit.Token);
+                using var attempt = new CancellationTokenSource();
+                EnqueueTracked(sender, new(MessageType.AudioPacket, 19, 2, 1, pts, 0, new byte[1920]));
+                EnqueueTracked(sender, new(MessageType.AudioPacket, 19, 2, 1, pts + 20_000, 0, new byte[1920]));
+                var writer = InvokeTask(sender, "WriteLaneAttemptAsync", 2u, 1, media.Local, attempt.Token);
+                try
+                {
+                    Assert.Equal(pts, (await Wire.ReadAsync(media.Remote, limit.Token)).PtsUs);
+                    Assert.Equal(pts + 20_000, (await Wire.ReadAsync(media.Remote, limit.Token)).PtsUs);
+                }
+                finally
+                {
+                    attempt.Cancel();
+                    await writer.WaitAsync(limit.Token);
+                }
+                Assert.Contains(Get<List<(long Start, long End)>>(sender, "writtenAudio"),
+                    interval => pts >= interval.Start && pts < interval.End);
+            }
+            await Wire.WriteAsync(sockets.Remote,
+                new Message(MessageType.Status, 19, 0, 0, -1, 0, System.Text.Encoding.UTF8.GetBytes(payload)),
+                limit.Token);
+            if (accepted)
+            {
+                await Wire.WriteAsync(sockets.Remote, Message.Control(MessageType.Ping, 19, new { nonce = 42 }),
+                    limit.Token);
+                Assert.Equal(MessageType.Pong, (await Wire.ReadAsync(sockets.Remote, limit.Token)).Type);
+                Assert.False(reader.IsCompleted);
+                Assert.False(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+                Assert.False(Get<bool>(recovery, "Failed"));
+                if (state == StreamRecovery.Key)
+                {
+                    Assert.True(Get<bool>(recovery, "KeyProven"));
+                    Assert.Equal("WaitProof", Get<Enum>(recovery, "Phase").ToString());
+                    Assert.Equal(-1L, Get<long>(recovery, "Completed"));
+                }
+                else
+                {
+                    Assert.Equal("Active", Get<Enum>(recovery, "Phase").ToString());
+                    Assert.Equal(pts, Get<long>(recovery, "Completed"));
+                }
+                var sibling = Recovery(sender, 3u - track);
+                Assert.Equal(1u, Get<uint>(sibling, "Generation"));
+                Assert.Equal(-1L, Get<long>(sibling, "Completed"));
+            }
+            else
+            {
+                await reader.WaitAsync(limit.Token);
+                var terminal = Get<object>(sender, "terminal");
+                var error = Assert.IsType<ProtocolException>(terminal.GetType().GetProperty("Error")!.GetValue(terminal));
+                Assert.Equal("Missing or invalid message.", error.Message);
+                Assert.Equal(-1L, Get<long>(recovery, "Completed"));
+                Assert.True(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+            }
+        }
+        finally
+        {
+            Invoke(sender, "StopMedia");
+            Get<CancellationTokenSource>(sender, "transport").Cancel();
+            await reader.WaitAsync(limit.Token);
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+            await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    [Theory]
     [InlineData(1u)]
     [InlineData(2u)]
     public async Task DiagnosticAccountingSurvivesConfigDequeueRecoveryReplacementAndFailure(uint track)
@@ -553,10 +763,12 @@ public sealed class RecoverySenderV4LaneTests
         Invoke(sender, "Dequeue", queue);
         AssertQueueAccounting(sender);
         Assert.Equal(200, Get<Queue<Message>>(Recovery(sender, track), "QueuedMedia").Peek().PtsUs);
+        if (track == 2) Set(Recovery(sender, 2), "RestartLane",
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
         Invoke(sender, "BeginAttempt", track, "accounting regression", null, -1L, -1L);
         AssertQueueAccounting(sender);
         Assert.All(queue, packet => Assert.Equal(MessageType.StreamConfig, packet.Type));
-        Assert.Equal(2, queue.Count);
+        Assert.Equal(track == 1 ? 2 : 0, queue.Count);
         EnqueueTracked(sender, new(type, 19, track, 2, 300, 0, new byte[12]));
         Invoke(sender, "PrepareLaneAttempt", track);
         AssertQueueAccounting(sender);
@@ -585,7 +797,9 @@ public sealed class RecoverySenderV4LaneTests
             AssertQueueAccounting(sender);
             var recovery = Recovery(sender, 2);
             Assert.Equal(700_000, Assert.Single(Get<Queue<Message>>(recovery, "QueuedMedia")).PtsUs);
+            Set(recovery, "RestartLane", new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
             Invoke(sender, "BeginAttempt", 2u, "recover audio", null, -1L, -1L);
+            Set(recovery, "Incarnation", 2);
             var queue = Get<Queue<Message>>(sender, "audio");
             while (queue.TryPeek(out var packet) && packet.Type == MessageType.StreamConfig)
                 Invoke(sender, "Dequeue", queue);

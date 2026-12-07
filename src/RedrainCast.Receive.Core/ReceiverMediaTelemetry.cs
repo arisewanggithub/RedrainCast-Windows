@@ -12,6 +12,11 @@ public interface IReceiverTelemetryPlayback
     void AttachTelemetry(IReceiverMediaTelemetrySink sink);
 }
 
+public interface IReceiverTelemetryCausalPlayback
+{
+    void FreezeCausal(uint generation, uint triggerTrack, long atNs);
+}
+
 public interface IReceiverMediaTelemetrySink
 {
     bool QueueMutation(ReceiverTelemetryQueueMutation mutation);

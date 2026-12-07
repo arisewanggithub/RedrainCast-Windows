@@ -50,7 +50,7 @@ public sealed class ProtocolTests
     public async Task AudioRecoveryCommitUsesTrackedV4AudioHeader()
     {
         var packet = new Packet(PacketType.AudioRecoveryCommit, 5, 2, 3, -1, 0,
-            """{"incarnation":1,"readyNonce":"0123456789abcdef0123456789abcdef","recoveryPtsUs":"42"}"""u8.ToArray());
+            """{"incarnation":1,"readyNonce":"0123456789abcdef0123456789abcdef","recoveryPtsUs":"42","bootstrap":"midstream"}"""u8.ToArray());
         using var output = new MemoryStream();
         await Wire.WriteAsync(output, packet);
         Assert.Equal(16, BinaryPrimitives.ReadUInt16BigEndian(output.ToArray().AsSpan(6)));
@@ -61,11 +61,11 @@ public sealed class ProtocolTests
     }
 
     [Theory]
-    [InlineData("1.0")]
-    [InlineData("1e0")]
+    [InlineData("2.0")]
+    [InlineData("2e0")]
     [InlineData("true")]
-    [InlineData("\"1\"")]
-    [InlineData("2")]
+    [InlineData("\"2\"")]
+    [InlineData("1")]
     public void InvalidHelloCommitRevisionReportsVersion(string value)
     {
         var packet = new Packet(PacketType.Hello, 0, 0, 0, -1, 0,

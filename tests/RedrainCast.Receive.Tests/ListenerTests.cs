@@ -38,6 +38,41 @@ public sealed class ListenerTests
         }
     }
 
+    [Fact]
+    public async Task ControlEofAfterSessionAcceptanceDoesNotPoisonRetirement()
+    {
+        var notices = new ConcurrentQueue<ReceiverNotice>();
+        var leaseReleased = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var leasesDisposed = 0;
+        await using var server = new ReceiverServer("EOF test", new TestFactory(), notices.Enqueue,
+            0, IPAddress.Loopback, () => new TestLease(() =>
+            {
+                Interlocked.Increment(ref leasesDisposed);
+                leaseReleased.TrySetResult();
+            }));
+        server.Start(false);
+        var peer = await ConnectAsync(server);
+        try
+        {
+            await HelloAsync(peer, telemetry: true);
+            await RequestAsync(peer, telemetry: true);
+            Assert.Equal(PacketType.SessionAccept, (await ReadAsync(peer)).Type);
+            peer.Dispose();
+
+            var retirement = await Task.WhenAny(leaseReleased.Task, Task.Delay(TimeSpan.FromSeconds(15)));
+            Assert.True(ReferenceEquals(leaseReleased.Task, retirement),
+                string.Join(Environment.NewLine, notices.Select(notice => $"{notice.State}: {notice.Detail}")));
+
+            Assert.Equal(1, Volatile.Read(ref leasesDisposed));
+            Assert.False(server.IsBusy);
+            Assert.Contains(notices, notice => notice.State == "Listening" &&
+                notice.Detail == "Cast resources released; ready for a new sender.");
+            Assert.Contains(notices, notice => notice.State == "Control closed");
+            Assert.DoesNotContain(notices, notice => notice.State is "Cleanup failed" or "Cleanup pending");
+        }
+        finally { peer.Dispose(); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -132,7 +167,7 @@ public sealed class ListenerTests
         await SendAsync(peer, Packet.Control(PacketType.Hello, 0, new
         {
             role = "sender", versions = new[] { 4 }, name = "Native video-only test",
-            streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 1,
+            streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 2,
             receiverOptions = ReceiverOptionCapabilities.Implemented.WireValue
         }));
         Assert.Equal(PacketType.Hello, (await ReadAsync(peer)).Type);
@@ -304,15 +339,16 @@ public sealed class ListenerTests
                 ? (packet.Track == 1 ? peer.Video : peer.Audio).GetStream() : client.GetStream(), packet).AsTask();
     }
 
-    private static async Task HelloAsync(TcpClient client, bool recovery = false)
+    private static async Task HelloAsync(TcpClient client, bool recovery = false, bool telemetry = false)
     {
         var hello = JsonData.Object(("role", "sender"), ("versions", JsonData.Value(new[] { 4 })),
             ("name", "Test sender"), ("sessionCode", "ignored"),
             ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
         hello["streamRecovery"] = true;
         hello["streamRecoveryVersion"] = StreamRecovery.Version;
-        hello["audioRecoveryCommitRevision"] = 1;
+        hello["audioRecoveryCommitRevision"] = 2;
         hello["videoClockVersion"] = 1;
+        if (telemetry) hello["sessionTelemetry"] = SessionTelemetryV2.Capability();
         await SendAsync(client, Packet.Control(PacketType.Hello, 0, hello));
         Assert.Equal(PacketType.Hello, (await ReadAsync(client)).Type);
     }
@@ -359,9 +395,16 @@ public sealed class ListenerTests
         return new(PacketType.VideoFrame, 1, 1, 1, pts, 1, Convert.FromBase64String(data));
     }
 
-    private static async Task RequestAsync(TcpClient client, long session = 1, bool audio = false)
+    private static async Task RequestAsync(TcpClient client, long session = 1, bool audio = false, bool telemetry = false)
     {
-        await SendAsync(client, Packet.Control(PacketType.SessionRequest, session, RequestTests.Settings(audio)));
+        object settings = RequestTests.Settings(audio);
+        if (telemetry)
+        {
+            var telemetrySettings = System.Text.Json.JsonSerializer.SerializeToNode(settings)!.AsObject();
+            telemetrySettings["sessionTelemetry"] = SessionTelemetryV2.Capability();
+            settings = telemetrySettings;
+        }
+        await SendAsync(client, Packet.Control(PacketType.SessionRequest, session, settings));
     }
 
     [Theory]
@@ -406,7 +449,8 @@ public sealed class ListenerTests
         var hello = new Dictionary<string, object>
         {
             ["role"] = "sender", ["versions"] = new[] { 4 }, ["name"] = "Android uncapped test",
-            ["streamRecovery"] = true, ["streamRecoveryVersion"] = StreamRecovery.Version, ["audioRecoveryCommitRevision"] = 1
+            ["streamRecovery"] = true, ["streamRecoveryVersion"] = StreamRecovery.Version,
+            ["audioRecoveryCommitRevision"] = 2, ["videoClockVersion"] = 1
         };
         if (offer is { } value) hello["uncappedFps"] = value;
         await SendAsync(peer, Packet.Control(PacketType.Hello, 0, hello));
@@ -430,9 +474,14 @@ public sealed class ListenerTests
         server.Start(false);
         using var peer = await ConnectAsync(server);
         var payload = System.Text.Encoding.UTF8.GetBytes(
-            "{\"role\":\"sender\",\"versions\":[4],\"name\":\"Malformed\",\"streamRecovery\":true,\"streamRecoveryVersion\":2,\"audioRecoveryCommitRevision\":1,\"uncappedFps\":" + value + "}");
+            "{\"role\":\"sender\",\"versions\":[4],\"name\":\"Malformed\",\"streamRecovery\":true," +
+            "\"streamRecoveryVersion\":2,\"audioRecoveryCommitRevision\":2,\"videoClockVersion\":1,\"uncappedFps\":" + value + "}");
         // Write raw bytes so malformed JSON reaches the receiver rather than the writer's validator.
-        var valid = Packet.Control(PacketType.Hello, 0, new { role = "sender", versions = new[] { 4 }, name = "Malformed" });
+        var valid = Packet.Control(PacketType.Hello, 0, new
+        {
+            role = "sender", versions = new[] { 4 }, name = "Malformed", streamRecovery = true,
+            streamRecoveryVersion = 2, audioRecoveryCommitRevision = 2, videoClockVersion = 1
+        });
         using var bytes = new MemoryStream();
         await Wire.WriteAsync(bytes, valid);
         var header = bytes.ToArray()[..Wire.HeaderSize];
@@ -460,7 +509,7 @@ public sealed class ListenerTests
         {
             ["role"] = "sender", ["versions"] = new[] { 4 }, ["name"] = "Android rotation test",
             ["receiverOptions"] = ReceiverOptionCapabilities.Implemented.WireValue,
-            ["streamRecovery"] = true, ["streamRecoveryVersion"] = StreamRecovery.Version, ["audioRecoveryCommitRevision"] = 1
+            ["streamRecovery"] = true, ["streamRecoveryVersion"] = StreamRecovery.Version, ["audioRecoveryCommitRevision"] = 2
         };
         if (offer is { } offered) hello["videoRotation"] = offered;
         await SendAsync(client, Packet.Control(PacketType.Hello, 0, hello));
@@ -496,7 +545,12 @@ public sealed class ListenerTests
         server.Start(false);
         using var client = await ConnectAsync(server);
         await SendAsync(client, Packet.Control(PacketType.Hello, 0,
-            new { role = "sender", versions = new[] { 4 }, name = "Test", videoRotation = capability }));
+            new
+            {
+                role = "sender", versions = new[] { 4 }, name = "Test", videoRotation = capability,
+                streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version,
+                audioRecoveryCommitRevision = 2, videoClockVersion = 1
+            }));
         Assert.Equal(PacketType.Reject, (await ReadAsync(client)).Type);
     }
 
@@ -508,7 +562,7 @@ public sealed class ListenerTests
         using var client = await ConnectAsync(server);
         await SendAsync(client, Packet.Control(PacketType.Hello, 0,
             new { role = "sender", versions = new[] { 4 }, name = "Test",
-                streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 1 }));
+                streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 2 }));
         var rejected = await ReadAsync(client);
         Assert.Equal(PacketType.Reject, rejected.Type);
         Assert.Equal(0, rejected.Session);
@@ -547,7 +601,7 @@ public sealed class ListenerTests
         using var other = await ConnectAsync(server);
         await SendAsync(other, Packet.Control(PacketType.Hello, 0,
             new { role = "sender", versions = new[] { 4 }, name = "Other sender",
-                streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 1 }));
+                streamRecovery = true, streamRecoveryVersion = StreamRecovery.Version, audioRecoveryCommitRevision = 2 }));
         Assert.Equal("BUSY", JsonObject.Text((await ReadAsync(other)).Object(), "code"));
         await SendAsync(first, Packet.Control(PacketType.Stop, 1, new { reason = "user" }));
         var ended = await ReadAsync(first);
@@ -1330,7 +1384,9 @@ public sealed class ListenerTests
     [InlineData("duplicate")]
     public async Task InvalidOrDuplicateMediaAttachmentDoesNotEvictTheActiveCast(string fault)
     {
-        await using var server = Server(new TestFactory());
+        var notices = new ConcurrentQueue<ReceiverNotice>();
+        await using var server = new ReceiverServer("Test receiver", new TestFactory(), notices.Enqueue,
+            0, IPAddress.Loopback);
         server.Start(false);
         using var peer = await ConnectAsync(server);
         await HelloAsync(peer);
@@ -1344,10 +1400,52 @@ public sealed class ListenerTests
                 JsonObject.Text(accepted.Object(), "mediaToken", 64), incarnation = 1 }), timeout.Token);
         Assert.Equal(PacketType.Reject, (await Wire.ReadAsync(rogue.GetStream(), timeout.Token)).Type);
         Assert.True(server.IsBusy);
+        Assert.Contains(notices, notice => notice.State == "Media connection rejected");
+        Assert.Null(notices.Aggregate(new ReceiverUiState(), (state, notice) => state.Apply(notice)).ProblemCode);
         await SendAsync(peer, Packet.Control(PacketType.Ping, 1, new { nonce = 42 }));
         Assert.Equal(PacketType.Pong, (await ReadAsync(peer)).Type);
         await SendAsync(peer, Packet.Control(PacketType.Stop, 1, new { reason = "done" }));
         Assert.Equal(PacketType.SessionEnd, (await ReadTerminalAsync(peer)).Type);
+    }
+
+    [Theory]
+    [InlineData("video")]
+    [InlineData("audio")]
+    public async Task LateMediaAttachmentAfterStopDoesNotReplaceReadyWithPlaybackFailure(string channel)
+    {
+        var notices = new ConcurrentQueue<ReceiverNotice>();
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = new ReceiverServer("Test receiver", new TestFactory(), notice =>
+        {
+            notices.Enqueue(notice);
+            if (notice.State == "Listening" && notice.Detail.StartsWith("Cast resources released", StringComparison.Ordinal))
+                released.TrySetResult();
+        }, 0, IPAddress.Loopback);
+        server.Start(false);
+        using var peer = await ConnectAsync(server);
+        await HelloAsync(peer);
+        await RequestAsync(peer);
+        var accepted = await ReadAsync(peer);
+        await SendAsync(peer, Packet.Control(PacketType.Stop, 1, new { reason = "user" }));
+        Assert.Equal(PacketType.SessionEnd, (await ReadTerminalAsync(peer)).Type);
+        await released.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        using var late = new TcpClient();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await late.ConnectAsync(IPAddress.Loopback, server.Port, timeout.Token);
+        await Wire.WriteAsync(late.GetStream(), Packet.Control(PacketType.Hello, 1,
+            new { role = "media", channel, token = JsonObject.Text(accepted.Object(), "mediaToken", 64),
+                incarnation = 2 }), timeout.Token);
+        var rejection = await Wire.ReadAsync(late.GetStream(), timeout.Token);
+        Assert.Equal(PacketType.Reject, rejection.Type);
+        Assert.Equal("PROTOCOL", JsonObject.Text(rejection.Object(), "code"));
+        Assert.Contains(notices, notice => notice.State == "Media connection rejected" &&
+            notice.Detail.Contains("Unknown or retired media session.", StringComparison.Ordinal));
+        var state = notices.Aggregate(new ReceiverUiState { AddressesKnown = true, Addresses = ["127.0.0.1"] },
+            (current, notice) => current.Apply(notice));
+        Assert.Equal(ReceiverUiPhase.Ready, state.Phase);
+        Assert.Null(state.ProblemCode);
+        Assert.False(server.IsBusy);
     }
 
     [Theory]

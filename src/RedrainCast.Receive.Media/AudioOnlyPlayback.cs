@@ -2,7 +2,8 @@ using RedrainCast.Receive.Core;
 
 namespace RedrainCast.Receive.Media;
 
-public sealed class AudioOnlyPlayback : IStreamRecoveryPlayback, IReceiverTelemetryPlayback
+public sealed class AudioOnlyPlayback : IStreamRecoveryPlayback, IReceiverTelemetryPlayback,
+    IReceiverTelemetryCausalPlayback
 {
     private readonly AudioPlayback audio;
     private IReceiverMediaTelemetrySink? telemetry;
@@ -28,6 +29,8 @@ public sealed class AudioOnlyPlayback : IStreamRecoveryPlayback, IReceiverTeleme
         telemetry = sink;
         audio.AttachTelemetry(sink);
     }
+    public void FreezeCausal(uint generation, uint triggerTrack, long atNs) =>
+        audio.FreezeCausal(generation, triggerTrack, atNs);
     public long? SourcePositionUs => clock.CurrentUs;
     public long? AudioRecoveryPositionUs => clock.AudioRecoveryPositionUs;
     public long? DecodedRecoveryKeyPtsUs => null;
@@ -59,6 +62,7 @@ public sealed class AudioOnlyPlayback : IStreamRecoveryPlayback, IReceiverTeleme
     public void CheckTrackHealth(uint track) { RequireAudio(track); audio.CheckHealth(); }
     public void BeginTrackRecovery(uint track) { RequireAudio(track); audio.SuspendForRecovery(); }
     public void BeginSessionStop() => audio.StopSession();
+    public void SetAudioRecoveryBootstrap(bool initial) => audio.SetRecoveryBootstrap(initial);
     public void SetAudioRecoveryCutoff(long cutoffPtsUs) => audio.SetRecoveryCutoff(cutoffPtsUs);
     public void UpdateEncodedQueueDepth(uint track, int packets) { RequireAudio(track); audio.SetEncodedQueueDepth(packets); }
     public void SetRecoveryKey(long keyPtsUs) =>

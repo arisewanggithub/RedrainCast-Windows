@@ -6,6 +6,7 @@ using System.Text.Json;
 using RedrainCast.Protocol;
 using RedrainCast.Receive.Core;
 using Xunit;
+using JsonNode = System.Text.Json.Nodes.JsonNode;
 
 namespace RedrainCast.Receive.Tests;
 
@@ -16,10 +17,12 @@ public sealed class ReceiverSessionV4Tests
         public ConcurrentQueue<(uint Track, uint Generation, bool Restart)> Configured { get; } = new();
         public ConcurrentQueue<Packet> Presented { get; } = new();
         public TaskCompletionSource PresentedVideo { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource PresentedAudio { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public long? DecodedRecoveryKeyPtsUs => null;
+        public bool EmitVideoProof { get; set; }
+        public long? DecodedRecoveryKeyPtsUs { get; private set; }
         public long? FirstRecoverySourceAudioPtsUs => null;
-        public long? PresentedRecoveryKeyPtsUs => null;
+        public long? PresentedRecoveryKeyPtsUs { get; private set; }
         public long? PresentedRecoverySourceAudioPtsUs => null;
         public ValueTask RetireRecoveryTrackAsync(uint track) => ValueTask.CompletedTask;
         public Action<uint>? OnTrackHealth { get; set; }
@@ -27,9 +30,11 @@ public sealed class ReceiverSessionV4Tests
         public string Diagnostics => OnDiagnostics?.Invoke() ?? "";
         public void CheckTrackHealth(uint track) => OnTrackHealth?.Invoke(track);
         public void SetAudioRecoveryCutoff(long cutoffPtsUs) { }
+        public void SetAudioRecoveryBootstrap(bool initial) { }
         public void SetRecoveryKey(long keyPtsUs) { }
         public ValueTask ConfigureRecoveryTrackAsync(Packet configuration, bool midstream, CancellationToken token)
         {
+            if (configuration.Track == 1) DecodedRecoveryKeyPtsUs = PresentedRecoveryKeyPtsUs = null;
             Configured.Enqueue((configuration.Track, configuration.Generation, midstream));
             return ValueTask.CompletedTask;
         }
@@ -40,7 +45,10 @@ public sealed class ReceiverSessionV4Tests
         public ValueTask PresentAsync(Packet media, CancellationToken token)
         {
             Presented.Enqueue(media);
+            if (media.Track == 1 && EmitVideoProof)
+                DecodedRecoveryKeyPtsUs = PresentedRecoveryKeyPtsUs = media.PtsUs;
             if (media.Track == 1) PresentedVideo.TrySetResult();
+            if (media.Track == 2) PresentedAudio.TrySetResult();
             return ValueTask.CompletedTask;
         }
         public ValueTask DisposeAsync()
@@ -65,7 +73,7 @@ public sealed class ReceiverSessionV4Tests
     private static Packet Hello(bool? videoRotation = null, bool audioOnly = false)
     {
         var body = JsonData.Object(("role", "sender"), ("name", "V4 test"), ("versions", JsonData.Value(new[] { 4 })),
-            ("streamRecovery", true), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 1), ("videoClockVersion", 1),
+            ("streamRecovery", true), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 2), ("videoClockVersion", 1),
             ("uncappedFps", true), ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
         if (videoRotation is { } offered) body["videoRotation"] = offered;
         if (audioOnly) body["audioOnlyVersion"] = 1;
@@ -79,7 +87,8 @@ public sealed class ReceiverSessionV4Tests
         catch { client.Dispose(); throw; }
     }
 
-    private static async Task<string> StartSession(TcpClient control, CancellationToken token, bool rotationSupported = true)
+    private static async Task<string> StartSession(TcpClient control, CancellationToken token, bool rotationSupported = true,
+        string audioCodec = "raw")
     {
         var stream = control.GetStream();
         await Wire.WriteAsync(stream, Hello(videoRotation: true), token);
@@ -91,7 +100,7 @@ public sealed class ReceiverSessionV4Tests
         Assert.Equal(1, JsonObject.Number(hello.Object(), "videoClockVersion"));
         Assert.Equal(rotationSupported, hello.Object().TryGetProperty("videoRotation", out var rotation) && rotation.GetBoolean());
         Assert.False(hello.Object().TryGetProperty("audioOnlyVersion", out _));
-        var request = JsonSerializer.SerializeToNode(RequestTests.Settings())!.AsObject();
+        var request = JsonSerializer.SerializeToNode(RequestTests.Settings(audioCodec: audioCodec))!.AsObject();
         request["video"]!["maxSize"] = 640;
         await Wire.WriteAsync(stream, Packet.Control(PacketType.SessionRequest, 9, request), token);
         var accepted = await Wire.ReadAsync(stream, token);
@@ -100,8 +109,69 @@ public sealed class ReceiverSessionV4Tests
         return JsonObject.Text(accepted.Object(), "mediaToken", 64);
     }
 
+    [Fact]
+    public async Task DeepUnknownSessionRequestOptionsDoNotUseTelemetryDepthLimit()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await using var server = new ReceiverServer("Test", new Factory(), _ => { }, bindAddress: IPAddress.Loopback);
+        server.Start(false);
+        using var control = await Connect(server, timeout.Token);
+        await Wire.WriteAsync(control.GetStream(), Hello(), timeout.Token);
+        Assert.Equal(PacketType.Hello, (await Wire.ReadAsync(control.GetStream(), timeout.Token)).Type);
+        var request = JsonSerializer.SerializeToNode(RequestTests.Settings(false))!.AsObject();
+        request["unknownOption"] = JsonNode.Parse(
+            new string('[', 18) + "0" + new string(']', 18));
+        await Wire.WriteAsync(control.GetStream(), Packet.Control(PacketType.SessionRequest, 9, request), timeout.Token);
+        var accepted = await Wire.ReadAsync(control.GetStream(), timeout.Token);
+        Assert.Equal(PacketType.SessionAccept, accepted.Type);
+        Assert.False(accepted.Object().TryGetProperty("sessionTelemetry", out _));
+        await Wire.WriteAsync(control.GetStream(), Packet.Control(PacketType.Stop, 9,
+            JsonData.Object(("reason", "test"))), timeout.Token);
+        Assert.Equal(PacketType.SessionEnd, (await ReadControl(control.GetStream(), timeout.Token)).Type);
+    }
+
+    [Fact]
+    public async Task EarlyCompressedMediaWaitsForControlCommitWithoutBlockingControl()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var factory = new Factory();
+        await using var server = new ReceiverServer("Test", factory, _ => { }, bindAddress: IPAddress.Loopback);
+        server.Start(false);
+        using var control = await Connect(server, timeout.Token);
+        var ownerToken = await StartSession(control, timeout.Token, audioCodec: "opus");
+        using var audio = await Connect(server, timeout.Token);
+        await Wire.WriteAsync(audio.GetStream(), MediaHello(ownerToken), timeout.Token);
+        Assert.Equal(PacketType.Hello, (await Wire.ReadAsync(audio.GetStream(), timeout.Token)).Type);
+        var configuration = QueueAndTrackTests.Configuration(2, codec: "opus") with { Session = 9 };
+        var body = JsonSerializer.SerializeToNode(configuration.Object())!.AsObject();
+        body["audioRecovery"] = "deferred-v1";
+        await Wire.WriteAsync(audio.GetStream(), configuration with { Payload = JsonData.Bytes(body) }, timeout.Token);
+        var ready = await ReadControl(control.GetStream(), timeout.Token);
+        var nonce = JsonObject.Text(ready.Object(), "readyNonce");
+        var first = new Packet(PacketType.AudioPacket, 9, 2, 1, 100_000, 0, [0xf8, 0xff, 0xfe]);
+        await Wire.WriteAsync(audio.GetStream(), first, timeout.Token);
+        await Wire.WriteAsync(control.GetStream(), Packet.Control(PacketType.Ping, 9,
+            JsonData.Object(("nonce", 17))), timeout.Token);
+        Assert.Equal(PacketType.Pong, (await ReadControl(control.GetStream(), timeout.Token)).Type);
+        Assert.Empty(factory.Playback.Presented);
+        var commit = new Packet(PacketType.AudioRecoveryCommit, 9, 2, 1, -1, 0,
+            JsonData.Bytes(JsonData.Object(("incarnation", 1), ("readyNonce", nonce),
+                ("recoveryPtsUs", "100000"), ("bootstrap", "initial"))));
+        await Wire.WriteAsync(control.GetStream(), commit, timeout.Token);
+        await factory.Playback.PresentedAudio.Task.WaitAsync(timeout.Token);
+        Assert.Equal(first.PtsUs, Assert.Single(factory.Playback.Presented).PtsUs);
+    }
+
     private static Packet MediaHello(string token, string channel = "audio", int incarnation = 1) => Packet.Control(PacketType.Hello, 9,
         JsonData.Object(("role", "media"), ("channel", channel), ("token", token), ("incarnation", incarnation)));
+
+    private static Packet VideoConfiguration(uint generation = 1, int incarnation = 1) =>
+        new(PacketType.StreamConfig, 9, 1, generation, -1, 0,
+            JsonData.Bytes(JsonData.Object(("incarnation", incarnation), ("codec", "h264"), ("width", 640),
+                ("height", 480), ("csd", JsonData.Value(new[] { "AAAAAWdCAB70BQHtAAAAAWiA" })))));
+
+    private static Packet VideoFrame(long pts = 0, uint generation = 1) =>
+        new(PacketType.VideoFrame, 9, 1, generation, pts, 1, Convert.FromHexString("000000016588"));
 
     private static async Task<Packet> ReadControl(NetworkStream stream, CancellationToken token)
     {
@@ -112,6 +182,212 @@ public sealed class ReceiverSessionV4Tests
             await Wire.WriteAsync(stream, Packet.Control(PacketType.Pong, packet.Session,
                 JsonData.Object(("nonce", JsonObject.Number(packet.Object(), "nonce")))), token);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task VideoAggregateExpiryClosesControlAndAudioWithAttachedOrDetachedVideo(bool detached)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var factory = new Factory();
+        await using var server = new ReceiverServer("Test", factory, _ => { },
+            bindAddress: IPAddress.Loopback, enableSessionTelemetry: false);
+        server.Start(false);
+        using var control = await Connect(server, timeout.Token);
+        var ownerToken = await StartSession(control, timeout.Token);
+        using var video = await Connect(server, timeout.Token);
+        using var audio = await Connect(server, timeout.Token);
+        foreach (var (client, channel) in new[] { (video, "video"), (audio, "audio") })
+        {
+            await Wire.WriteAsync(client.GetStream(), MediaHello(ownerToken, channel), timeout.Token);
+            Assert.Equal(PacketType.Hello, (await Wire.ReadAsync(client.GetStream(), timeout.Token)).Type);
+        }
+        var configuration = new Packet(PacketType.StreamConfig, 9, 1, 1, -1, 0,
+            JsonData.Bytes(JsonData.Object(("incarnation", 1), ("codec", "h264"), ("width", 640), ("height", 480),
+                ("csd", JsonData.Value(new[] { "AAAAAWdCAB70BQHtAAAAAWiA" })))));
+        await Wire.WriteAsync(video.GetStream(), configuration, timeout.Token);
+        Assert.Equal(PacketType.StreamReady, (await ReadControl(control.GetStream(), timeout.Token)).Type);
+        await Wire.WriteAsync(audio.GetStream(), QueueAndTrackTests.Configuration(2) with { Session = 9 }, timeout.Token);
+        Assert.Equal(PacketType.StreamReady, (await ReadControl(control.GetStream(), timeout.Token)).Type);
+        await Wire.WriteAsync(audio.GetStream(), new(PacketType.AudioPacket, 9, 2, 1, 100_000, 0, new byte[1920]), timeout.Token);
+        await factory.Playback.PresentedAudio.Task.WaitAsync(timeout.Token);
+
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var connection = typeof(ReceiverServer).GetField("active", flags)!.GetValue(server)!;
+        var recovery = (RecoveryPlayback)connection.GetType().GetField("playbackForMedia", flags)!.GetValue(connection)!;
+        var tracks = (Array)typeof(RecoveryPlayback).GetField("tracks", flags)!.GetValue(recovery)!;
+        var track = tracks.GetValue(0)!;
+        factory.Playback.EmitVideoProof = true;
+        await Wire.WriteAsync(video.GetStream(), new(PacketType.VideoFrame, 9, 1, 1, 0, 1,
+            Convert.FromHexString("000000016588")), timeout.Token);
+        Assert.Equal(StreamRecovery.Key, JsonObject.Text((await ReadControl(control.GetStream(), timeout.Token)).Object(), "state"));
+        Assert.Equal(StreamRecovery.Complete, JsonObject.Text((await ReadControl(control.GetStream(), timeout.Token)).Object(), "state"));
+        Task? proof;
+        lock (track.GetType().GetField("Gate")!.GetValue(track)!)
+            proof = (Task?)track.GetType().GetField("Proof")!.GetValue(track);
+        if (proof is not null) await proof.WaitAsync(timeout.Token);
+        Assert.False(recovery.State.VideoRecovering);
+        factory.Playback.EmitVideoProof = false;
+        await Wire.WriteAsync(video.GetStream(), configuration with { Generation = 2 }, timeout.Token);
+        Assert.Equal(PacketType.StreamReady, (await ReadControl(control.GetStream(), timeout.Token)).Type);
+        lock (track.GetType().GetField("Gate")!.GetValue(track)!)
+        {
+            if (detached) Assert.True(recovery.RetireLane(1, 1));
+            var deadline = (RecoveryDeadline)track.GetType().GetField("Deadline")!.GetValue(track)!;
+            typeof(RecoveryDeadline).GetField("started", flags)!.SetValue(deadline, Environment.TickCount64 - 10_000);
+        }
+        var failure = await ReadControl(control.GetStream(), timeout.Token);
+        Assert.Equal(PacketType.Error, failure.Type);
+        Assert.Equal((0u, 0u), (failure.Track, failure.Generation));
+        Assert.Equal("TIMEOUT", JsonObject.Text(failure.Object(), "code"));
+        Assert.Equal("Video recovery exceeded its original ten-second deadline", JsonObject.Text(failure.Object(), "message"));
+        Assert.True(JsonObject.Boolean(failure.Object(), "fatal"));
+        Assert.Equal(3, failure.Object().EnumerateObject().Count());
+        await factory.Playback.Disposed.Task.WaitAsync(timeout.Token);
+        Assert.Equal(0, await audio.GetStream().ReadAsync(new byte[1], timeout.Token));
+        Assert.Equal(0, await video.GetStream().ReadAsync(new byte[1], timeout.Token));
+        Assert.Equal(0, await control.GetStream().ReadAsync(new byte[1], timeout.Token));
+    }
+
+    [Fact]
+    public async Task InitialVideoReaderTimeoutRetiresOnlyTheAttemptAndAllowsLaneRetry()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var factory = new Factory();
+        await using var server = new ReceiverServer("Test", factory, _ => { }, bindAddress: IPAddress.Loopback);
+        server.Start(false);
+        using var control = await Connect(server, timeout.Token);
+        var ownerToken = await StartSession(control, timeout.Token);
+        using var video = await Connect(server, timeout.Token);
+        using var audio = await Connect(server, timeout.Token);
+        foreach (var (client, channel) in new[] { (video, "video"), (audio, "audio") })
+        {
+            await Wire.WriteAsync(client.GetStream(), MediaHello(ownerToken, channel), timeout.Token);
+            Assert.Equal(PacketType.Hello, (await Wire.ReadAsync(client.GetStream(), timeout.Token)).Type);
+        }
+
+        await Wire.WriteAsync(video.GetStream(), VideoConfiguration(), timeout.Token);
+        Assert.Equal(PacketType.StreamReady, (await ReadControl(control.GetStream(), timeout.Token)).Type);
+        await Wire.WriteAsync(audio.GetStream(), QueueAndTrackTests.Configuration(2) with { Session = 9 },
+            timeout.Token);
+        Assert.Equal(PacketType.StreamReady, (await ReadControl(control.GetStream(), timeout.Token)).Type);
+
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+        var connection = typeof(ReceiverServer).GetField("active", flags)!.GetValue(server)!;
+        var recovery = (RecoveryPlayback)connection.GetType().GetField("playbackForMedia", flags)!.GetValue(connection)!;
+        var tracks = (Array)typeof(RecoveryPlayback).GetField("tracks", flags)!.GetValue(recovery)!;
+        var track = tracks.GetValue(0)!;
+        var startup = track.GetType().GetField("Startup", flags)!.GetValue(track)!;
+        typeof(RecoveryDeadline).GetField("started", flags)!.SetValue(startup, Environment.TickCount64 - 10_000);
+        await Wire.WriteAsync(video.GetStream(), VideoFrame(), timeout.Token);
+
+        await Wire.WriteAsync(control.GetStream(), Packet.Control(PacketType.Ping, 9,
+            JsonData.Object(("nonce", 29))), timeout.Token);
+        while (true)
+        {
+            var response = await ReadControl(control.GetStream(), timeout.Token);
+            Assert.NotEqual(PacketType.Error, response.Type);
+            if (response.Type == PacketType.Pong)
+            {
+                Assert.Equal(29, JsonObject.Number(response.Object(), "nonce"));
+                break;
+            }
+        }
+
+        await Wire.WriteAsync(audio.GetStream(), new(PacketType.AudioPacket, 9, 2, 1, 100_000, 0,
+            new byte[1920]), timeout.Token);
+        await factory.Playback.PresentedAudio.Task.WaitAsync(timeout.Token);
+        await Assert.ThrowsAsync<EndOfStreamException>(async () =>
+            await video.GetStream().ReadExactlyAsync(new byte[1], timeout.Token));
+
+        using var replacementVideo = await Connect(server, timeout.Token);
+        await Wire.WriteAsync(replacementVideo.GetStream(), MediaHello(ownerToken, "video", incarnation: 2),
+            timeout.Token);
+        Assert.Equal(PacketType.Hello,
+            (await Wire.ReadAsync(replacementVideo.GetStream(), timeout.Token)).Type);
+        await Wire.WriteAsync(replacementVideo.GetStream(), VideoConfiguration(2, 2), timeout.Token);
+        Assert.Equal(PacketType.StreamReady, (await ReadControl(control.GetStream(), timeout.Token)).Type);
+    }
+
+    [Fact]
+    public async Task EstablishedVideoReaderExpiryKeepsCanonicalFatalErrorContract()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var factory = new Factory();
+        await using var server = new ReceiverServer("Test", factory, _ => { }, bindAddress: IPAddress.Loopback,
+            enableSessionTelemetry: false);
+        server.Start(false);
+        using var control = await Connect(server, timeout.Token);
+        var ownerToken = await StartSession(control, timeout.Token);
+        using var video = await Connect(server, timeout.Token);
+        await Wire.WriteAsync(video.GetStream(), MediaHello(ownerToken, "video"), timeout.Token);
+        Assert.Equal(PacketType.Hello, (await Wire.ReadAsync(video.GetStream(), timeout.Token)).Type);
+        factory.Playback.EmitVideoProof = true;
+        await Wire.WriteAsync(video.GetStream(), VideoConfiguration(), timeout.Token);
+        Assert.Equal(PacketType.StreamReady, (await ReadControl(control.GetStream(), timeout.Token)).Type);
+        await Wire.WriteAsync(video.GetStream(), VideoFrame(), timeout.Token);
+        Assert.Equal(StreamRecovery.Key, JsonObject.Text((await ReadControl(control.GetStream(), timeout.Token)).Object(), "state"));
+        Assert.Equal(StreamRecovery.Complete, JsonObject.Text((await ReadControl(control.GetStream(), timeout.Token)).Object(), "state"));
+        await Wire.WriteAsync(video.GetStream(), VideoConfiguration(2), timeout.Token);
+        Assert.Equal(PacketType.StreamReady, (await ReadControl(control.GetStream(), timeout.Token)).Type);
+
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+        var connection = typeof(ReceiverServer).GetField("active", flags)!.GetValue(server)!;
+        var recovery = (RecoveryPlayback)connection.GetType().GetField("playbackForMedia", flags)!.GetValue(connection)!;
+        var tracks = (Array)typeof(RecoveryPlayback).GetField("tracks", flags)!.GetValue(recovery)!;
+        var track = tracks.GetValue(0)!;
+        var deadline = (RecoveryDeadline)track.GetType().GetField("Deadline", flags)!.GetValue(track)!;
+        typeof(RecoveryDeadline).GetField("started", flags)!.SetValue(deadline, Environment.TickCount64 - 10_000);
+        await Wire.WriteAsync(video.GetStream(), VideoFrame(generation: 2), timeout.Token);
+        var failure = await ReadControl(control.GetStream(), timeout.Token);
+        Assert.Equal(PacketType.Error, failure.Type);
+        Assert.Equal((9L, 0u, 0u, -1L, 0u),
+            (failure.Session, failure.Track, failure.Generation, failure.PtsUs, failure.Flags));
+        Assert.Equal("TIMEOUT", JsonObject.Text(failure.Object(), "code"));
+        Assert.Equal("Video recovery exceeded its original ten-second deadline",
+            JsonObject.Text(failure.Object(), "message", 256));
+        Assert.True(JsonObject.Boolean(failure.Object(), "fatal"));
+        Assert.Equal(3, failure.Object().EnumerateObject().Count());
+    }
+
+    [Fact]
+    public async Task LocalMediaRetirementLeavesControlAndSiblingAudioUsable()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var factory = new Factory();
+        await using var server = new ReceiverServer("Test", factory, _ => { }, bindAddress: IPAddress.Loopback);
+        server.Start(false);
+        using var control = await Connect(server, timeout.Token);
+        var ownerToken = await StartSession(control, timeout.Token);
+        using var video = await Connect(server, timeout.Token);
+        using var audio = await Connect(server, timeout.Token);
+        foreach (var (client, channel) in new[] { (video, "video"), (audio, "audio") })
+        {
+            await Wire.WriteAsync(client.GetStream(), MediaHello(ownerToken, channel), timeout.Token);
+            Assert.Equal(PacketType.Hello, (await Wire.ReadAsync(client.GetStream(), timeout.Token)).Type);
+        }
+        await Wire.WriteAsync(audio.GetStream(), QueueAndTrackTests.Configuration(2) with { Session = 9 }, timeout.Token);
+        Assert.Equal(PacketType.StreamReady, (await ReadControl(control.GetStream(), timeout.Token)).Type);
+
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var gate = typeof(ReceiverServer).GetField("gate", flags)!.GetValue(server)!;
+        lock (gate)
+        {
+            var owner = typeof(ReceiverServer).GetField("active", flags)!.GetValue(server)!;
+            var channels = (Array)owner.GetType().GetField("mediaChannels", flags)!.GetValue(owner)!;
+            var retired = channels.GetValue(0)!;
+            retired.GetType().GetMethod("Abort")!.Invoke(retired, null);
+            // Hold admission while checking the cancelled lane, before its reader removes it.
+            Assert.False((bool)owner.GetType().GetMethod("IsCurrentMediaLane", flags)!.Invoke(owner, [retired])!);
+        }
+
+        await Wire.WriteAsync(audio.GetStream(), new(PacketType.AudioPacket, 9, 2, 1, 100_000, 0, new byte[1920]), timeout.Token);
+        await factory.Playback.PresentedAudio.Task.WaitAsync(timeout.Token);
+        await Wire.WriteAsync(control.GetStream(), Packet.Control(PacketType.Ping, 9,
+            JsonData.Object(("nonce", 23))), timeout.Token);
+        Assert.Equal(PacketType.Pong, (await ReadControl(control.GetStream(), timeout.Token)).Type);
+        Assert.False(factory.Playback.Disposed.Task.IsCompleted);
     }
 
     [Fact]

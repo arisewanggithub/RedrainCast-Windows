@@ -21,6 +21,7 @@ public sealed record Message(MessageType Type, long Session, uint Track, uint Ge
     long PtsUs, uint Flags, byte[] Payload)
 {
     internal bool InboundControl { get; init; }
+    internal bool? EncoderEpochFirstAccessUnit { get; init; }
 
     public bool Equals(Message? other) => other is not null &&
         Type == other.Type && Session == other.Session && Track == other.Track &&

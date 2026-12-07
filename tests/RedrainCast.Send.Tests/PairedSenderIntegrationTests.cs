@@ -17,7 +17,7 @@ public sealed class PairedSenderIntegrationTests
     private static long Now() => (long)(Stopwatch.GetTimestamp() * (1_000_000_000.0 / Stopwatch.Frequency));
     private static JsonObject ReceiverHello(bool diagnostics) => JsonData.Object(
         ("role", "receiver"), ("name", "fixture"), ("versions", JsonData.Value(new[] { Wire.Version })),
-        ("streamRecovery", true), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 1), ("videoClockVersion", 1),
+        ("streamRecovery", true), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 2), ("videoClockVersion", 1),
         ("audioOnlyVersion", 1), ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue),
         ("diagProxy", diagnostics ? DiagnosticProxyProtocol.ReceiverCapability(["session"]) : null));
 

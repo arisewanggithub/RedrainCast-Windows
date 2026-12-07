@@ -239,7 +239,8 @@ public sealed class RecoverySenderAssociationRejectionTests
             Assert.Equal(MessageType.Hello, (await ReadAsync()).Type);
             var acknowledgement = JsonData.Object(("role", "receiver"), ("versions", JsonData.Value(new[] { 4 })),
                 ("name", "Test receiver"), ("uncappedFps", true), ("streamRecovery", true),
-                ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 1), ("videoClockVersion", 1),
+                ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", StreamRecovery.AudioCommitRevision),
+                ("videoClockVersion", 1),
                 ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
             if (channel == "audio") acknowledgement["audioOnlyVersion"] = 1;
             await SendAsync(MessageType.Hello, acknowledgement);

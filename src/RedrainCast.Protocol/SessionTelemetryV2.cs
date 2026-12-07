@@ -41,11 +41,12 @@ public static class SessionTelemetryV2
 
     public static bool Negotiated(JsonElement hello)
     {
-        ProtocolJson.Validate(hello, 16);
+        ProtocolJson.Validate(hello, 32);
         Require(hello.ValueKind == JsonValueKind.Object, "Telemetry handshake must be an object.");
         if (!hello.TryGetProperty("sessionTelemetry", out var capability)) return false;
         Require(capability.ValueKind == JsonValueKind.Object &&
             capability.TryGetProperty("version", out _), "Invalid telemetry capability.");
+        ProtocolJson.Validate(capability, 16);
         var version = Integer(capability.GetProperty("version"));
         Require(version > 0, "Invalid telemetry capability version.");
         if (version != Version) return false;

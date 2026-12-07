@@ -31,6 +31,8 @@ internal sealed class RecoverySender
     private int failedTrackMask;
     private readonly CaptureSettings settings;
     private ReceiverOptions effectiveOptions = ReceiverOptions.None;
+    private OptionalFeatureCapabilities optionalFeatures = OptionalFeatureCapabilities.None;
+    private Action<OptionalFeatureCapabilities>? featuresDiscovered;
     private readonly IRecoverableVideoSource? source;
     private readonly IAudioSource? audioSource;
     private readonly Action<string> status;
@@ -75,17 +77,19 @@ internal sealed class RecoverySender
         public bool WritingStarted;
         public Message? PendingReady;
         public CancellationToken AttemptEnded;
+        public TaskCompletionSource? RestartLane;
     }
     private readonly TrackRecovery videoRecovery = new(), audioRecovery = new();
     private readonly List<(long Start, long End)> writtenAudio = [];
     private long? pendingAudioCompletion;
+    private bool audioMediaWritten;
     private byte[]? audioConfiguration;
     private AudioPacketFormat audioFormat = new("raw");
-    private readonly EncodedAudioHistory audioHistory = new();
     private bool initialAudioReady;
     private long? communicatedAudioCutoff;
     private string? audioReadyNonce;
     private bool initialAudioCutoffPending;
+    private bool audioWriteFailed;
     private volatile bool stopping;
     private long lastInput = Environment.TickCount64, lastSync = long.MinValue;
     private bool remoteStop;
@@ -467,10 +471,13 @@ internal sealed class RecoverySender
         IAudioSource? audio, Action<string> status, long session, NetworkStream control, CancellationToken stop,
         ReceiverOptions? effectiveOptions = null, SenderLocalTelemetry? telemetry = null, Action? ownerRetired = null,
         LiveDiagnosticCollector? pairedDiagnostics = null, LiveDiagnosticCollector.Claim? pairedClaim = null,
-        long pairedSetupDeadlineNs = 0, Action? retireDiagnostics = null) =>
+        long pairedSetupDeadlineNs = 0, Action? retireDiagnostics = null,
+        OptionalFeatureCapabilities? optionalFeatures = null,
+        Action<OptionalFeatureCapabilities>? featuresDiscovered = null) =>
         RunWithLiveDiagnosticBridgeAsync(endpoint, settings, source, audio, status, session, control, stop, null,
             effectiveOptions, telemetry, ownerRetired, pairedDiagnostics, pairedClaim, pairedSetupDeadlineNs,
-            retireDiagnostics: retireDiagnostics);
+            retireDiagnostics: retireDiagnostics, optionalFeatures: optionalFeatures,
+            featuresDiscovered: featuresDiscovered);
 
     public static Task RunWithLiveDiagnosticBridgeAsync(ReceiverEndpoint endpoint, CaptureSettings settings,
         IRecoverableVideoSource? source, IAudioSource? audio, Action<string> status, long session,
@@ -479,10 +486,12 @@ internal sealed class RecoverySender
         LiveDiagnosticCollector? pairedDiagnostics = null, LiveDiagnosticCollector.Claim? pairedClaim = null,
         long pairedSetupDeadlineNs = 0, VerifiedLiveDiagnosticsHello? liveDiagnosticsHello = null,
         DirectTelemetryObserver? directObserver = null, long directConnectionOrdinal = 0,
-        Action? retireDiagnostics = null) =>
+        Action? retireDiagnostics = null, OptionalFeatureCapabilities? optionalFeatures = null,
+        Action<OptionalFeatureCapabilities>? featuresDiscovered = null) =>
         RunWithIntakeObservationAsync(endpoint, settings, source, audio, status, session, control, stop,
             liveDiagnosticBridge, effectiveOptions, telemetry, ownerRetired, pairedDiagnostics, pairedClaim,
-            pairedSetupDeadlineNs, liveDiagnosticsHello, directObserver, directConnectionOrdinal, retireDiagnostics);
+            pairedSetupDeadlineNs, liveDiagnosticsHello, directObserver, directConnectionOrdinal, retireDiagnostics,
+            optionalFeatures: optionalFeatures, featuresDiscovered: featuresDiscovered);
 
     internal static async Task RunWithIntakeObservationAsync(ReceiverEndpoint endpoint, CaptureSettings settings,
         IRecoverableVideoSource? source, IAudioSource? audio, Action<string> status, long session,
@@ -491,7 +500,9 @@ internal sealed class RecoverySender
         LiveDiagnosticCollector? pairedDiagnostics = null, LiveDiagnosticCollector.Claim? pairedClaim = null,
         long pairedSetupDeadlineNs = 0, VerifiedLiveDiagnosticsHello? liveDiagnosticsHello = null,
         DirectTelemetryObserver? directObserver = null, long directConnectionOrdinal = 0,
-        Action? retireDiagnostics = null, SenderPostAdmissionObservation? intakeObservation = null)
+        Action? retireDiagnostics = null, SenderPostAdmissionObservation? intakeObservation = null,
+        OptionalFeatureCapabilities? optionalFeatures = null,
+        Action<OptionalFeatureCapabilities>? featuresDiscovered = null)
     {
         var sender = new RecoverySender(settings, source, audio, status, session, control, telemetry, ownerRetired)
         {
@@ -503,7 +514,9 @@ internal sealed class RecoverySender
             retireDiagnostics = retireDiagnostics,
             pairedDiagnostics = pairedDiagnostics,
             pairedClaim = pairedClaim,
-            pairedSetupDeadlineNs = pairedSetupDeadlineNs
+            pairedSetupDeadlineNs = pairedSetupDeadlineNs,
+            optionalFeatures = optionalFeatures ?? OptionalFeatureCapabilities.None,
+            featuresDiscovered = featuresDiscovered
         };
         sender.effectiveOptions = effectiveOptions ?? new ReceiverOptions(false,
             settings.EnableVideo ? settings.VideoQueueLimitMs : null, settings.EnableAudio ? settings.AudioQueueLimitMs : null);
@@ -574,6 +587,9 @@ internal sealed class RecoverySender
                 HdrVideoProtocol.RequireAcknowledgement(acceptance.Json(), source?.ColorFormat ?? HdrVideoFormat.Sdr);
                 ReceiverOptionProtocol.RequireAcknowledgement(acceptance.Json(), effectiveOptions);
                 TrackNegotiation.RequireTracks(acceptance.Json(), settings.EnableVideo, settings.EnableAudio);
+                var sessionFeatures = OptionalFeatureProtocol.SessionCapabilities(acceptance.Json(), optionalFeatures);
+                if (!settings.EnableVideo && sessionFeatures.Names.Any(DiagnosticFeatureIds.VideoDropPoints.Supports))
+                    throw new FormatException("Audio-only sessions cannot advertise video drop points.");
                 if (acceptance.Json().TryGetProperty("mediaTransport", out _))
                     throw new ProtocolException("Only custom TCP media is supported; transport overrides are not accepted.");
                 var receiverTelemetry = SessionTelemetryV2.Negotiated(acceptance.Json());
@@ -584,6 +600,7 @@ internal sealed class RecoverySender
                 if (receiverTelemetry) telemetry!.EnableReceiverTelemetry();
                 token = StrictJson.String(acceptance.Json(), "mediaToken", 64);
                 if (token.Length != 64 || !token.All(Uri.IsHexDigit)) throw new ProtocolException("Invalid media token.");
+                featuresDiscovered?.Invoke(sessionFeatures);
             }
             catch (Exception error) when (error is FormatException or ProtocolException)
             {
@@ -884,11 +901,18 @@ internal sealed class RecoverySender
         CancellationTokenSource attempt)
     {
         Task? writer = null, watcher = null;
+        var restart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var attemptEnded = new CancellationTokenSource();
         Exception? primaryError = null;
         var siblingErrors = new List<Exception>();
         try
         {
+            using (EnterLane(Track(track)))
+            {
+                if (Track(track).Incarnation != incarnation)
+                    throw new OperationCanceledException("Lane attempt was superseded.");
+                Track(track).RestartLane = restart;
+            }
             writer = WriteLaneAttemptAsync(track, incarnation, stream, attemptEnded.Token);
             watcher = WatchLaneAsync(stream);
             Task ready;
@@ -900,16 +924,20 @@ internal sealed class RecoverySender
                 ready = recovery.Ready.Task;
             }
             var readyWait = WaitForLaneReadyAsync(ready, attempt.Token);
-            var first = await Task.WhenAny(readyWait, writer, watcher);
+            var first = await Task.WhenAny(readyWait, writer, watcher, restart.Task);
             if (first == readyWait)
             {
                 await readyWait;
                 attempt.CancelAfter(Timeout.InfiniteTimeSpan);
                 if (attempt.IsCancellationRequested && !media.IsCancellationRequested)
                     throw new OperationCanceledException(attempt.Token);
-                first = await Task.WhenAny(writer, watcher);
+                first = await Task.WhenAny(writer, watcher, restart.Task);
             }
-            if (media.IsCancellationRequested)
+            if (first == restart.Task)
+            {
+                await first;
+            }
+            else if (media.IsCancellationRequested)
             {
                 try { await writer; }
                 catch (OperationCanceledException) when (media.IsCancellationRequested) { }
@@ -926,6 +954,8 @@ internal sealed class RecoverySender
         {
             attempt.Cancel();
             attemptEnded.Cancel();
+            using (EnterLane(Track(track)))
+                if (ReferenceEquals(Track(track).RestartLane, restart)) Track(track).RestartLane = null;
             // Attached media must not announce retirement before control STOP arbitration finishes.
             if (media.IsCancellationRequested)
                 await laneRetirementAllowed.Task;
@@ -991,6 +1021,8 @@ internal sealed class RecoverySender
                 audioReadyNonce = null;
                 writtenAudio.Clear();
                 pendingAudioCompletion = null;
+                audioMediaWritten = false;
+                audioWriteFailed = false;
             }
             var queue = track == 1 ? video : audio;
             var wake = track == 1 ? videoWake : audioWake;
@@ -1119,7 +1151,9 @@ internal sealed class RecoverySender
             var started = QpcUs();
             try
             {
-                var writing = track == 2
+                var writing = track == 2 && next.Type == MessageType.AudioRecoveryCommit
+                    ? WriteAudioCommitAsync(next, incarnation, attemptEnded)
+                    : track == 2
                     ? StartAudioLaneWrite(stream, next, incarnation, attemptEnded)
                     : WriteAsync(stream, next, laneWrites.Token);
                 if (writing is null)
@@ -1158,6 +1192,19 @@ internal sealed class RecoverySender
                 if (writeFailure is not null) FailLane(2, writeFailure, "TIMEOUT");
                 if (pendingReady is not null) HandleReady(pendingReady, pendingReady.Json());
             }
+            catch
+            {
+                if (track == 2 && next.Type == MessageType.AudioPacket)
+                {
+                    using (EnterLane(recovery))
+                        if (recovery.Incarnation == incarnation)
+                        {
+                            audioWriteFailed = true;
+                            pendingAudioCompletion = null;
+                        }
+                }
+                throw;
+            }
             finally
             {
                 using (EnterLane(recovery))
@@ -1185,6 +1232,28 @@ internal sealed class RecoverySender
             }
             return WriteAsync(stream, packet, laneWrites.Token);
         }
+    }
+
+    private async Task WriteAudioCommitAsync(Message packet, int incarnation, CancellationToken attemptEnded)
+    {
+        await controlGate.WaitAsync(attemptEnded);
+        try
+        {
+            Task writing;
+            lock (audioWriteStartGate)
+            lock (audioRecovery.Gate)
+            {
+                if (stopping || media.IsCancellationRequested || attemptEnded.IsCancellationRequested ||
+                    audioRecovery.Failed || audioRecovery.Incarnation != incarnation ||
+                    audioRecovery.Generation != packet.Generation)
+                    throw new OperationCanceledException(attemptEnded);
+                if (controlBroken) throw new IOException("Recovery control writer is unusable.");
+                writing = WriteAsync(control, packet, transport.Token);
+            }
+            try { await writing; }
+            catch { controlBroken = true; throw; }
+        }
+        finally { controlGate.Release(); }
     }
 
     private void StopMedia()
@@ -1580,12 +1649,13 @@ internal sealed class RecoverySender
         var recovery = Track(track);
         if (track == 1 ? configuration is null : audioConfiguration is null)
             throw new ProtocolException("Recovery requested before track configuration.");
-        if (recovery.Generation == int.MaxValue) throw new ProtocolException("Track recovery generation exhausted.");
+        if (track == 1 && recovery.Generation == int.MaxValue)
+            throw new ProtocolException("Track recovery generation exhausted.");
         if (pressure is { } limit)
             telemetry?.Pressure(track, recovery.Generation, incomingPts, attemptedBytes, recovery.Cutoff, limit);
         var timing = TransportTiming(track);
         ReportStatus(() => $"Recovery pressure timing: reason={reason}; {timing()}");
-        recovery.Generation++;
+        if (track == 1) recovery.Generation++;
         telemetry?.RecoveryObserved(track, recovery.Generation, 10, recovery.Cutoff);
         recovery.Deadline.Begin(Environment.TickCount64);
         recovery.Phase = RecoveryPhase.WaitReady;
@@ -1601,14 +1671,17 @@ internal sealed class RecoverySender
         if (track == 2)
         {
             audioRecovery.Cutoff = QpcUs();
-            initialAudioReady = false;
             communicatedAudioCutoff = null;
             audioReadyNonce = null;
             initialAudioCutoffPending = false;
             writtenAudio.Clear();
             pendingAudioCompletion = null;
+            audioMediaWritten = false;
+            audioWriteFailed = false;
+            ClearQueue(queue);
+            (recovery.RestartLane ?? throw new IOException("Audio lane is unavailable for retirement.")).TrySetResult();
         }
-        Enqueue(queue, wake, Configuration(track));
+        else Enqueue(queue, wake, Configuration(track));
         var generation = recovery.Generation;
         ReportStatus(() => $"Recovering track {track} generation {generation}: {reason}");
     }
@@ -1619,7 +1692,7 @@ internal sealed class RecoverySender
         {
             var json = System.Text.Json.Nodes.JsonNode.Parse(audioConfiguration!)!.AsObject();
             json["incarnation"] = audioRecovery.Incarnation;
-            if (audioFormat.Codec != "raw" && AudioRestart)
+            if (audioFormat.Codec != "raw")
                 json["audioRecovery"] = "deferred-v1";
             else if (initialAudioReady)
                 json["recoveryPtsUs"] = StreamRecovery.Timestamp(audioRecovery.Cutoff);
@@ -1703,8 +1776,17 @@ internal sealed class RecoverySender
             Enqueue(audio, audioWake, Configuration(2));
         }
         long previous = -1;
+        var encodedAccessUnitSeen = false;
         await foreach (var packet in audioSource.ReadPacketsAsync(token))
         {
+            if (format.Codec != "raw")
+            {
+                if (packet.EncoderEpochFirstAccessUnit is null)
+                    throw new IOException("AUDIO_FAILED: encoded audio epoch start is unknown.");
+                if (encodedAccessUnitSeen && packet.EncoderEpochFirstAccessUnit == true)
+                    throw new IOException("AUDIO_FAILED: a new encoder epoch requires a new session.");
+                encodedAccessUnitSeen = true;
+            }
             var receipt = QpcUs();
             if (packet.PtsUs < 0 || format.Codec != "opus" && packet.PtsUs < previous)
                 throw new ProtocolException("Source audio timestamps are invalid or moved backwards.");
@@ -1722,10 +1804,12 @@ internal sealed class RecoverySender
                 {
                     if (stopping || media.IsCancellationRequested || audioRecovery.Failed) return;
                     CheckDeadline(2);
-                    if (format.Codec != "raw") audioHistory.Add(part);
                     telemetry?.SourceObserved(2, audioRecovery.Generation, part.PtsUs, part.Data.Length);
                     audioTiming.ReceivedAt(part.PtsUs, receipt, QpcUs());
-                    var message = new Message(MessageType.AudioPacket, session, 2, audioRecovery.Generation, part.PtsUs, 0, part.Data);
+                    var message = new Message(MessageType.AudioPacket, session, 2, audioRecovery.Generation, part.PtsUs, 0, part.Data)
+                    {
+                        EncoderEpochFirstAccessUnit = part.EncoderEpochFirstAccessUnit
+                    };
                     if (audioRecovery.ReadyIncarnation == audioRecovery.Incarnation &&
                         audioRecovery.ReadyGeneration == audioRecovery.Generation && initialAudioCutoffPending)
                     {
@@ -1801,45 +1885,38 @@ internal sealed class RecoverySender
         }
     }
 
-    private bool AudioRestart => audioRecovery.Generation > 1 || audioRecovery.Incarnation > 1;
-
     private void ReleaseCompressedAudio()
     {
-        AudioPacket[] packets;
-        if (AudioRestart)
+        var packets = audio.Where(packet => packet.Type == MessageType.AudioPacket).ToArray();
+        if (packets.Length == 0) return;
+        var warmupUs = RecoveryAudio.PrerollUs(audioFormat.Codec, audioFormat.SamplesPerFrame);
+        long bufferedUs = 0;
+        var first = packets.Length;
+        while (first > 0 && bufferedUs < warmupUs)
         {
-            var history = audioHistory.Snapshot();
-            if (history.Length == 0) return;
-            var firstSource = history[0].FirstSourcePtsUs;
-            if (firstSource is null or < 0 || history.Any(packet => packet.FirstSourcePtsUs != firstSource))
-                throw new IOException("AUDIO_FAILED: compressed recovery lacks a consistent source-start timestamp.");
-            var cutoff = history[^1].PtsUs;
-            if (cutoff < firstSource.Value) return;
-            var start = Math.Max(0, cutoff - RecoveryAudio.PrerollUs(audioFormat.Codec, audioFormat.SamplesPerFrame));
-            packets = audioHistory.From(start, audioFormat);
-            var coverage = RecoveryAudio.Coverage(packets.Select(packet => (packet.PtsUs, audioFormat.Frames(packet.Data))),
-                start, cutoff, allowsPtsReversal: audioFormat.Codec == "opus");
-            if (coverage != RecoveryAudioCoverage.Covered) return;
-            var nonce = audioReadyNonce ?? throw new ProtocolException("Compressed recovery READY lacked its nonce.");
-            audioRecovery.Cutoff = cutoff;
-            var commit = new Message(MessageType.AudioRecoveryCommit, session, 2, audioRecovery.Generation, -1, 0,
-                JsonData.Bytes(JsonData.Object(("incarnation", audioRecovery.Incarnation),
-                    ("readyNonce", nonce), ("recoveryPtsUs", StreamRecovery.Timestamp(cutoff)))));
-            var configurations = audio.Where(packet => packet.Type == MessageType.StreamConfig).ToArray();
-            RebuildQueue(audio, configurations.Append(commit).Concat(packets.Select(packet =>
-                new Message(MessageType.AudioPacket, session, 2, audioRecovery.Generation, packet.PtsUs, 0, packet.Data))));
+            first--;
+            bufferedUs += audioFormat.Frames(packets[first].Payload) * 1_000_000L / RecoveryAudio.Rate;
         }
-        else
+        if (first > 0) packets = packets[first..];
+        if (packets[0].EncoderEpochFirstAccessUnit == false && bufferedUs < warmupUs) return;
+        var bootstrap = packets[0].EncoderEpochFirstAccessUnit switch
         {
-            packets = audio.Where(packet => packet.Type == MessageType.AudioPacket)
-                .Select(packet => new AudioPacket(packet.Payload, packet.PtsUs)).ToArray();
-            if (packets.Length == 0) return;
-            audioRecovery.Cutoff = packets[0].PtsUs;
-        }
+            true => "initial",
+            false => "midstream",
+            null => throw new IOException("AUDIO_FAILED: encoded audio epoch start is unknown.")
+        };
+        var nonce = audioReadyNonce ?? throw new ProtocolException("Compressed audio READY lacked its nonce.");
+        audioRecovery.Cutoff = packets[0].PtsUs;
+        var commit = new Message(MessageType.AudioRecoveryCommit, session, 2, audioRecovery.Generation, -1, 0,
+            JsonData.Bytes(JsonData.Object(("incarnation", audioRecovery.Incarnation),
+                ("readyNonce", nonce), ("recoveryPtsUs", StreamRecovery.Timestamp(audioRecovery.Cutoff)),
+                ("bootstrap", bootstrap))));
+        var configurations = audio.Where(packet => packet.Type == MessageType.StreamConfig).ToArray();
+        RebuildQueue(audio, configurations.Append(commit).Concat(packets));
         initialAudioReady = true;
         audioRecovery.Phase = RecoveryPhase.WaitProof;
         var generation = audioRecovery.Generation;
-        ReportStatus(() => $"Recovery audio released: track=2, generation={generation}, firstSourceSamplePtsUs={packets[0].PtsUs}");
+        ReportStatus(() => $"Recovery audio released: track=2, generation={generation}, firstPacketPtsUs={packets[0].PtsUs}");
         StreamingIfActive();
         audioWake.Release();
     }
@@ -1974,7 +2051,6 @@ internal sealed class RecoverySender
         var readyIncarnation = StrictJson.Integer(json, "incarnation");
         if (readyIncarnation <= 0) throw new ProtocolException("Invalid recovery readiness incarnation.");
         var startAudio = false;
-        var unverifiedAudioRecovery = false;
         using (EnterLane(Track(packet.Track)))
         {
             if (stopping || media.IsCancellationRequested) return;
@@ -2006,30 +2082,25 @@ internal sealed class RecoverySender
             {
                 var first = audio.FirstOrDefault(p => p.Type == MessageType.AudioPacket);
                 initialAudioCutoffPending = first is null;
-                if (audioFormat.Codec != "raw" && AudioRestart)
+                if (audioFormat.Codec != "raw")
                 {
                     audioReadyNonce = StrictJson.String(json, "readyNonce", 32);
                     if (!StreamRecovery.IsAudioReadyNonce(audioReadyNonce))
                         throw new ProtocolException("Invalid compressed audio READY nonce.");
-                    audioHistory.Clear();
-                    initialAudioCutoffPending = true;
-                    unverifiedAudioRecovery = true;
                 }
                 if (audioFormat.Codec == "raw")
                     audioRecovery.Cutoff = Math.Max(QpcUs(), first?.PtsUs ?? 0);
                 if (packet.Generation == 1 && !transmissionStarted)
                     startAudio = true;
             }
-            recovery.Phase = unverifiedAudioRecovery ? RecoveryPhase.WaitReady : RecoveryPhase.WaitSource;
+            recovery.Phase = RecoveryPhase.WaitSource;
             recovery.Deadline.Begin(Environment.TickCount64);
             if (packet.Track == 1) recovery.Cutoff = QpcUs();
-            if (packet.Track == 2 && !unverifiedAudioRecovery) ReleaseAudio();
+            if (packet.Track == 2) ReleaseAudio();
             videoWake.Release();
             audioWake.Release();
         }
-        if (unverifiedAudioRecovery)
-            FailLane(2, new IOException("Compressed audio recovery has no validated encoder-to-source mapping."), "AUDIO_FAILED");
-        else if (startAudio) StartAudioTransmission();
+        if (startAudio) StartAudioTransmission();
     }
 
     private void HandleProof(string state, JsonElement json)
@@ -2060,6 +2131,9 @@ internal sealed class RecoverySender
                     throw new ProtocolException("Future recovery proof incarnation.");
                 if (proofGeneration > recovery.Generation) throw new ProtocolException("Future recovery proof generation.");
                 if (proofGeneration < recovery.Generation) return;
+                if (track == 2 && audioFormat.Codec != "raw" &&
+                    (audioWriteFailed || recovery.AttemptEnded.IsCancellationRequested ||
+                    recovery.RestartLane?.Task.IsCompleted == true)) return;
                 if (state == StreamRecovery.Request)
                 {
                     CheckDeadline(track);
@@ -2067,8 +2141,14 @@ internal sealed class RecoverySender
                     BeginAttempt(track, "receiver requested epoch recovery"); return;
                 }
                 if (track == 1 && (pts != recovery.SentKey || recovery.SentKey < 0) ||
-                    track == 2 && pts < AudioProofCutoff)
+                    track == 2 && audioFormat.Codec == "raw" && pts < AudioProofCutoff)
                     throw new ProtocolException("Recovery proof does not match the track source window.");
+                if (track == 2 && audioFormat.Codec != "raw" && state == StreamRecovery.Complete &&
+                    (json.EnumerateObject().Count() != 7 ||
+                     communicatedAudioCutoff is not { } marker || pts != marker ||
+                     StrictJson.String(json, "readyNonce", 32) != audioReadyNonce ||
+                     StrictJson.String(json, "message", 2048) != "Independent track recovery"))
+                    throw new ProtocolException("Audio completion does not match the current recovery commit.");
                 if (state == StreamRecovery.Key)
                 {
                     if (recovery.Phase is not (RecoveryPhase.WaitProof or RecoveryPhase.Active))
@@ -2116,6 +2196,20 @@ internal sealed class RecoverySender
         {
             if (pendingAudioCompletion is { } pending && pending != pts)
                 throw new ProtocolException("Conflicting in-flight audio completion proof.");
+            if (audioFormat.Codec != "raw")
+            {
+                if (!audioMediaWritten)
+                {
+                    if (recovery.Writing is not { Type: MessageType.AudioPacket } writing ||
+                        writing.Generation != proofGeneration || !recovery.WritingStarted)
+                        throw new ProtocolException("Audio completion has no current media write.");
+                    pendingAudioCompletion = pts;
+                    return;
+                }
+                pendingAudioCompletion = null;
+            }
+            else
+            {
             if (!writtenAudio.Any(interval => pts >= interval.Start && pts < interval.End))
             {
                 var writing = recovery.Writing;
@@ -2127,6 +2221,7 @@ internal sealed class RecoverySender
             }
             pendingAudioCompletion = null;
             writtenAudio.Clear();
+            }
         }
         recovery.Deadline.Complete(Environment.TickCount64);
         recovery.Completed = pts;
@@ -2188,6 +2283,12 @@ internal sealed class RecoverySender
         if (packet.Generation != audioRecovery.Generation ||
             audioRecovery.Phase != RecoveryPhase.WaitProof) return;
         CheckDeadline(2);
+        if (audioFormat.Codec != "raw")
+        {
+            audioMediaWritten = true;
+            if (pendingAudioCompletion is { } completion) Complete(2, packet.Generation, completion);
+            return;
+        }
         var start = Math.Max(packet.PtsUs, AudioProofCutoff);
         var end = AudioEnd(packet);
         if (start >= end) return;

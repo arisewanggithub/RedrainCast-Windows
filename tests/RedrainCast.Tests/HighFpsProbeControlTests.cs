@@ -81,7 +81,7 @@ public sealed class HighFpsProbeControlTests
             await control.SendAsync(Packet.Control(PacketType.Hello, 0,
                 JsonData.Object(("role", "sender"), ("versions", JsonData.Value(new[] { 4 })),
                     ("name", "Synthetic probe"), ("streamRecovery", true), ("streamRecoveryVersion", 2),
-                    ("audioRecoveryCommitRevision", 1),
+                    ("audioRecoveryCommitRevision", 2),
                     ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue))), limit.Token);
             var hello = await control.ReadAsync(PacketType.Hello, limit.Token);
             var options = ReceiverOptionProtocol.Capabilities(hello.Object()).Select(false, true, false, 250, 250);

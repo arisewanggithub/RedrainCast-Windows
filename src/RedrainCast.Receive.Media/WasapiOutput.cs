@@ -29,7 +29,6 @@ public sealed unsafe partial class WasapiOutput : IDisposable
     private nint apartment, enumerator, client, render, clock;
     private string endpoint = "";
     private ulong frequency, origin;
-    private AudioPosition.AudioPresentationClock? proofClock;
     private long written, lastDefaultCheck;
     private ulong lastPosition;
     private long progressAt;
@@ -166,30 +165,13 @@ public sealed unsafe partial class WasapiOutput : IDisposable
         }
         return count;
     }
-    private ulong Position(out ulong qpc) => Position(out qpc, out _);
-    private ulong Position(out ulong qpc, out int status)
+    private ulong Position(out ulong qpc)
     {
         ulong position, time;
-        status = ((delegate* unmanaged[Stdcall]<nint, ulong*, ulong*, int>)Method(clock, 4))(clock, &position, &time);
+        var status = ((delegate* unmanaged[Stdcall]<nint, ulong*, ulong*, int>)Method(clock, 4))(clock, &position, &time);
         Marshal.ThrowExceptionForHR(status);
         qpc = time;
         return position;
-    }
-    private static ulong Now100Ns() =>
-        (ulong)((UInt128)(ulong)Stopwatch.GetTimestamp() * 10_000_000 / (ulong)Stopwatch.Frequency);
-
-    public long? QualifiedPlayedFrames()
-    {
-        lock (gate)
-        {
-            ObjectDisposedException.ThrowIf(disposed, this);
-            if (!started || proofClock is null) return null;
-            ulong position, timestamp;
-            var status = ((delegate* unmanaged[Stdcall]<nint, ulong*, ulong*, int>)Method(clock, 4))(
-                clock, &position, &timestamp);
-            if (status < 0) return null;
-            return proofClock.Observe(status, position, timestamp, Now100Ns(), frequency, written);
-        }
     }
     public long PlayedFrames()
     {
@@ -263,8 +245,7 @@ public sealed unsafe partial class WasapiOutput : IDisposable
     {
         lock (gate)
         {
-            origin = Position(out var timestamp, out var status);
-            proofClock = new(status, origin, timestamp, Now100Ns());
+            origin = Position(out _);
             lastPosition = origin;
             progressAt = Environment.TickCount64;
             consumedAt = progressAt;
@@ -325,7 +306,6 @@ public sealed unsafe partial class WasapiOutput : IDisposable
             if (!started) return;
             Marshal.ThrowExceptionForHR(((delegate* unmanaged[Stdcall]<nint, int>)Method(client, 11))(client));
             started = false;
-            proofClock = null;
         }
     }
     public void Dispose()

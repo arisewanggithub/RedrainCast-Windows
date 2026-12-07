@@ -11,7 +11,6 @@ public sealed class AudioPresentation
     private readonly Queue<Span> spans = new();
     private long submitted, played, completedContent;
     private long? lastPts;
-    public int PendingSpans { get { lock (gate) return spans.Count; } }
 
     public void Submit(long outputPosition, AudioBlock block)
     {

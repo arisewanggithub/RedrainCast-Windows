@@ -135,7 +135,7 @@ public sealed partial class IndependentRecoveryTests
         Assert.Equal("Restoring", harness.Playback.VideoCutSnapshot!.State);
         Assert.Throws<InvalidOperationException>(() => harness.Playback.SetVideoCut(cut, DebugVideoCutMode.Normal, 0));
         harness.Time = 10_000;
-        harness.Playback.CheckRecoveryHealth(1);
+        Assert.Equal("TIMEOUT", Assert.Throws<ProtocolException>(() => harness.Playback.CheckRecoveryHealth(1)).Code);
         Assert.Equal("Incomplete", harness.Playback.VideoCutSnapshot!.State);
         Assert.False(harness.Playback.VideoCutSnapshot!.Covered);
         Assert.NotEqual("Normal", harness.Playback.VideoCutSnapshot!.State);

@@ -36,6 +36,7 @@ public sealed class RecoveryPlaybackV4LaneTests
         public long Cutoff { get; private set; } = -1;
         public bool EmitVideoProof { get; set; } = true;
         public bool EmitAudioProof { get; set; } = true;
+        public bool? BootstrapInitial { get; private set; }
         private long key = -1;
         public void CompleteVideoDecode(long pts) => DecodedRecoveryKeyPtsUs = pts;
         public void CompleteAudioSubmission(long pts) => FirstRecoverySourceAudioPtsUs = pts;
@@ -71,6 +72,7 @@ public sealed class RecoveryPlaybackV4LaneTests
 
         public void SetRecoveryKey(long pts) => key = pts;
         public void SetAudioRecoveryCutoff(long pts) => Cutoff = pts;
+        public void SetAudioRecoveryBootstrap(bool initial) => BootstrapInitial = initial;
         public ValueTask ConfigureAsync(Packet packet, CancellationToken token) =>
             throw new InvalidOperationException("Configuration must be per track.");
         public ValueTask ConfigureRecoveryAsync(Packet video, Packet? audio, bool midstream, CancellationToken token) =>
@@ -92,6 +94,9 @@ public sealed class RecoveryPlaybackV4LaneTests
         public ConcurrentQueue<Packet> Proofs { get; } = new();
         public Func<Packet, CancellationToken, Task>? OnSend;
         public Action<Packet>? OnWritten;
+        public Func<Packet, Task>? OnWrite;
+        public Func<Packet, Task>? OnCompleted;
+        public Func<long>? ReadTime;
         public RecoveryPlayback Playback { get; }
         public long Time;
         private readonly string? audioCodec;
@@ -115,22 +120,18 @@ public sealed class RecoveryPlaybackV4LaneTests
                     {
                         Proofs.Enqueue(packet);
                         OnWritten?.Invoke(packet);
-                        return Task.CompletedTask;
+                        return OnWrite?.Invoke(packet) ?? Task.CompletedTask;
                     }, token);
-                }, _ => { }, default, () => Time, validateVideo: (_, _, _, _, _) => { },
+                    if (OnCompleted is { } completed) await completed(packet);
+                }, _ => { }, default, () => ReadTime?.Invoke() ?? Time, validateVideo: (_, _, _, _, _) => { },
                 validateVideoFrame: (_, _, _) => true);
             Playback.BeginSetup();
         }
 
-        public async Task<Packet> Configure(uint track, int incarnation, uint generation = 1, long? cutoff = null)
+        public async Task<Packet> Configure(uint track, int incarnation, uint generation = 1, long? cutoff = null,
+            bool commit = true, long marker = 0)
         {
             var packet = Configuration(track, generation, cutoff, audioCodec ?? "raw", incarnation);
-            if (track == 2 && audioCodec is "aac" or "opus" && (generation > 1 || incarnation > 1))
-            {
-                var json = JsonSerializer.SerializeToNode(packet.Object())!;
-                json["audioRecovery"] = "deferred-v1";
-                packet = packet with { Payload = JsonSerializer.SerializeToUtf8Bytes(json) };
-            }
             Assert.True(Playback.Admit(packet, incarnation));
             Assert.True(Playback.Enqueue(packet));
             Assert.Same(packet, await Queue.TakeAsync(track, default));
@@ -141,8 +142,20 @@ public sealed class RecoveryPlaybackV4LaneTests
                 var ready = Playback.CreateReady(packet);
                 await Playback.StartControlWrite(ready, () => Task.CompletedTask, Playback.ReadinessToken(packet));
                 Playback.ReadyWritten(packet);
+                if (track == 2 && audioCodec != "raw" && commit)
+                    Commit(ready, incarnation, generation, marker);
             }
             finally { Queue.Complete(packet); }
+            return packet;
+        }
+
+        public Packet Commit(Packet ready, int incarnation, uint generation, long marker, string bootstrap = "initial")
+        {
+            var nonce = JsonObject.Text(ready.Object(), "readyNonce");
+            var packet = new Packet(PacketType.AudioRecoveryCommit, 1, 2, generation, -1, 0,
+                JsonData.Bytes(JsonData.Object(("incarnation", incarnation), ("readyNonce", nonce),
+                    ("recoveryPtsUs", StreamRecovery.Timestamp(marker)), ("bootstrap", bootstrap))));
+            Assert.True(Playback.AdmitAudioControlCommit(packet, incarnation));
             return packet;
         }
 
@@ -170,6 +183,7 @@ public sealed class RecoveryPlaybackV4LaneTests
         if (incarnation is not null) json["incarnation"] = incarnation.Value;
         else json.AsObject().Remove("incarnation");
         if (cutoff is not null) json["recoveryPtsUs"] = RedrainCast.Protocol.StreamRecovery.Timestamp(cutoff.Value);
+        if (track == 2 && codec != "raw") json["audioRecovery"] = "deferred-v1";
         return packet with { Payload = JsonSerializer.SerializeToUtf8Bytes(json) };
     }
 
@@ -179,13 +193,10 @@ public sealed class RecoveryPlaybackV4LaneTests
     private static Packet CompressedAudio(long pts, string codec = "opus") =>
         QueueAndTrackTests.Media(pts, 2) with { Payload = codec == "opus" ? [0xf8, 0xff, 0xfe] : [1, 2, 3] };
 
-    [Theory]
-    [InlineData("raw")]
-    [InlineData("aac")]
-    [InlineData("opus")]
-    public async Task InitialAudioLegacyProgressCompletesTheExistingLifecycle(string codec)
+    [Fact]
+    public async Task InitialRawAudioLegacyProgressCompletesTheExistingLifecycle()
     {
-        await using var h = new Harness(audio: codec, video: false);
+        await using var h = new Harness(audio: "raw", video: false);
         Assert.True(h.Playback.BeginLane(2, 1));
         await h.Configure(2, 1);
         await h.Playback.PollProofAsync(default);
@@ -205,63 +216,54 @@ public sealed class RecoveryPlaybackV4LaneTests
     [Theory]
     [InlineData("aac")]
     [InlineData("opus")]
-    public async Task DeferredAudioCommitWaitsForReadyAndFailsClosedWithoutDecoderMapping(string codec)
+    public async Task CompressedCommitWaitsForReadyAndCompletesAfterDecodedOutput(string codec)
     {
         await using var h = new Harness(audio: codec);
-        var failureWritten = new TaskCompletionSource<Packet>(TaskCreationOptions.RunContinuationsAsynchronously);
-        h.OnWritten = packet => { if (packet.Type == PacketType.Error) failureWritten.TrySetResult(packet); };
         Assert.True(h.Playback.BeginLane(1, 1));
         await h.Configure(1, 1);
         Assert.True(h.Playback.BeginLane(2, 1));
-        await h.Configure(2, 1);
-        var old = Configuration(2, 2, codec: codec);
-        var json = JsonSerializer.SerializeToNode(old.Object())!;
-        json["audioRecovery"] = "deferred-v1";
-        var config = old with { Payload = JsonSerializer.SerializeToUtf8Bytes(json) };
+        var config = Configuration(2, codec: codec);
         Assert.True(h.Playback.Admit(config, 1));
         Assert.True(h.Playback.Enqueue(config));
         Assert.Same(config, await h.Queue.TakeAsync(2, default));
-        h.Time += 1_000;
         await h.Playback.ConfigureAsync(config, default);
         h.Playback.MarkReady(config);
         var ready = h.Playback.CreateReady(config);
-        var nonce = ready.Object().GetProperty("readyNonce").GetString()!;
+        var nonce = JsonObject.Text(ready.Object(), "readyNonce");
         Assert.True(StreamRecovery.IsAudioReadyNonce(nonce));
-        var frames = codec == "opus" ? 960 : 1024;
-        var count = codec == "opus" ? 4 : 2;
-        const long origin = 2_000_000;
-        var cutoff = origin + count * frames * 1_000_000L / RecoveryAudio.Rate;
-        var commit = new Packet(PacketType.AudioRecoveryCommit, 1, 2, 2, -1, 0,
+        const long marker = 2_000_000;
+        var commit = new Packet(PacketType.AudioRecoveryCommit, 1, 2, 1, -1, 0,
             JsonData.Bytes(JsonData.Object(("incarnation", 1), ("readyNonce", nonce),
-                ("recoveryPtsUs", StreamRecovery.Timestamp(cutoff)))));
-        h.Time += 1_000;
+                ("recoveryPtsUs", StreamRecovery.Timestamp(marker)), ("bootstrap", "midstream"))));
         var publication = h.Playback.WaitForReadyPublicationAsync(commit, 1, default).AsTask();
         Assert.False(publication.IsCompleted);
-        Assert.Throws<ProtocolException>(() => h.Playback.Admit(commit, 1));
+        Assert.Throws<ProtocolException>(() => h.Playback.AdmitAudioControlCommit(commit, 1));
         await h.Playback.StartControlWrite(ready, () => Task.CompletedTask, h.Playback.ReadinessToken(config));
         h.Playback.ReadyWritten(config);
         await publication;
         h.Queue.Complete(config);
-        h.Native.CompleteAudioPresentation(cutoff);
-        await h.Playback.PollProofAsync(default);
-        Assert.DoesNotContain(h.Proofs, packet => packet.Type == PacketType.Status &&
-            JsonObject.Number(packet.Object(), "track") == 2 &&
-            JsonObject.Text(packet.Object(), "state") == StreamRecovery.Complete);
-        Assert.True(h.Playback.State.AudioRecovering);
-        Assert.Contains("audioCompletion=unqualified-deferred", h.Playback.Diagnostics);
+        var first = CompressedAudio(marker, codec);
+        var early = h.Playback.WaitForAudioCommitAsync(first, 1, default).AsTask();
+        Assert.False(early.IsCompleted);
         var wrongNonce = commit with { Payload = JsonData.Bytes(JsonData.Object(("incarnation", 1),
-            ("readyNonce", "ffffffffffffffffffffffffffffffff"), ("recoveryPtsUs", StreamRecovery.Timestamp(cutoff)))) };
-        Assert.Throws<ProtocolException>(() => h.Playback.Admit(wrongNonce, 1));
-        Assert.False(h.Playback.Admit(commit, 1));
-        var failure = StreamRecovery.ParseAudioTrackFailure((await failureWritten.Task.WaitAsync(TimeSpan.FromSeconds(5))).Object());
-        Assert.Equal("AUDIO_FAILED", failure.Code);
-        Assert.Equal(2, failure.Generation);
-        Assert.Equal(1, failure.Incarnation);
-        Assert.False(h.Playback.Admit(commit, 1));
-        var rejected = Assert.Throws<ProtocolException>(() => h.Playback.BeginLane(2, 2));
-        Assert.Equal("AUDIO_FAILED", rejected.Code);
-        Assert.Contains(h.Native.Configured, item => item.Track == 2 && item.Generation == 2 && item.Restart);
-        Assert.DoesNotContain(h.Native.Presented, packet => packet.Track == 2);
+            ("readyNonce", "ffffffffffffffffffffffffffffffff"), ("recoveryPtsUs", StreamRecovery.Timestamp(marker)),
+            ("bootstrap", "midstream"))) };
+        Assert.Throws<ProtocolException>(() => h.Playback.AdmitAudioControlCommit(wrongNonce, 1));
+        Assert.True(h.Playback.AdmitAudioControlCommit(commit, 1));
+        Assert.True(await early);
+        Assert.Throws<ProtocolException>(() => h.Playback.AdmitAudioControlCommit(commit, 1));
+        await h.Playback.PollProofAsync(default);
+        Assert.Empty(h.Proofs);
+        h.Native.EmitAudioProof = false;
+        await h.Present(first, 1);
+        Assert.False(h.Native.BootstrapInitial);
+        Assert.True(h.Playback.State.AudioRecovering);
+        h.Native.CompleteAudioSubmission(marker + 123);
+        await h.Playback.PollProofAsync(default);
+        var proof = Assert.Single(h.Proofs);
+        Assert.Equal(StreamRecovery.Complete, JsonObject.Text(proof.Object(), "state"));
+        Assert.Equal(StreamRecovery.Timestamp(marker), JsonObject.Text(proof.Object(), "audioPtsUs"));
+        Assert.Equal(nonce, JsonObject.Text(proof.Object(), "readyNonce"));
         await h.Present(Video(), 1);
         Assert.Contains(h.Native.Presented, packet => packet.Track == 1);
     }
@@ -269,42 +271,80 @@ public sealed class RecoveryPlaybackV4LaneTests
     [Theory]
     [InlineData("aac")]
     [InlineData("opus")]
-    public async Task DeferredAudioCannotUseLegacyProgressToClearOriginalDeadline(string codec)
+    public async Task CompressedCommitRejectsWrongFirstAccessUnit(string codec)
     {
         await using var h = new Harness(audio: codec, video: false);
-        var failureWritten = new TaskCompletionSource<Packet>(TaskCreationOptions.RunContinuationsAsynchronously);
-        h.OnWritten = packet => { if (packet.Type == PacketType.Error) failureWritten.TrySetResult(packet); };
+        Assert.True(h.Playback.BeginLane(2, 1));
+        await h.Configure(2, 1, marker: 100_000);
+        Assert.Throws<ProtocolException>(() => h.Playback.Admit(CompressedAudio(100_001, codec), 1));
+        Assert.Empty(h.Native.Presented);
+    }
+
+    [Theory]
+    [InlineData("raw")]
+    [InlineData("aac")]
+    [InlineData("opus")]
+    public async Task AudioGenerationRequiresNewLane(string codec)
+    {
+        await using var h = new Harness(audio: codec, video: false);
         Assert.True(h.Playback.BeginLane(2, 1));
         await h.Configure(2, 1);
-        h.Native.CompleteAudioPresentation(100);
-        await h.Playback.PollProofAsync(default);
-        h.Proofs.Clear();
-        h.Time = 1_000;
-        var packet = Configuration(2, 2, codec: codec);
-        var json = JsonSerializer.SerializeToNode(packet.Object())!;
-        json["audioRecovery"] = "deferred-v1";
-        var config = packet with { Payload = JsonSerializer.SerializeToUtf8Bytes(json) };
-        Assert.True(h.Playback.Admit(config, 1));
-        Assert.True(h.Playback.Enqueue(config));
-        Assert.Same(config, await h.Queue.TakeAsync(2, default));
-        await h.Playback.ConfigureAsync(config, default);
-        h.Playback.MarkReady(config);
+        Assert.Throws<ProtocolException>(() => h.Playback.Admit(Configuration(2, 2, codec: codec), 1));
+        Assert.True(h.Playback.RetireLane(2, 1));
+        await h.Playback.TrackRetirementCompletion(2);
+        Assert.True(h.Playback.BeginLane(2, 2));
+        await h.Configure(2, 2, generation: 2);
+        Assert.Equal(2u, h.Playback.State.ActiveAudioGeneration);
+    }
+
+    [Theory]
+    [InlineData("raw")]
+    [InlineData("opus")]
+    public async Task SecondAudioConfigOnLaneIsRejectedBeforeReady(string codec)
+    {
+        await using var h = new Harness(audio: codec, video: false);
+        Assert.True(h.Playback.BeginLane(2, 1));
+        Assert.True(h.Playback.Admit(Configuration(2, codec: codec), 1));
+        Assert.Throws<ProtocolException>(() => h.Playback.Admit(Configuration(2, 2, codec: codec), 1));
+    }
+
+    [Fact]
+    public async Task NewAudioGenerationCannotChangeCodecConfiguration()
+    {
+        await using var h = new Harness(audio: "aac", video: false);
+        Assert.True(h.Playback.BeginLane(2, 1));
+        await h.Configure(2, 1);
+        Assert.True(h.Playback.RetireLane(2, 1));
+        await h.Playback.TrackRetirementCompletion(2);
+        Assert.True(h.Playback.BeginLane(2, 2));
+        var config = Configuration(2, 2, codec: "aac", incarnation: 2);
+        var json = JsonSerializer.SerializeToNode(config.Object())!;
+        json["csd"] = JsonData.Value(new[] { "EZQ=" });
+        var changed = config with { Payload = JsonSerializer.SerializeToUtf8Bytes(json) };
+        Assert.Throws<ProtocolException>(() => h.Playback.Admit(changed, 2));
+    }
+
+    [Fact]
+    public async Task RetiringAudioLaneReleasesEarlyPacketWithoutAdmittingOldCommit()
+    {
+        await using var h = new Harness(audio: "opus", video: false);
+        Assert.True(h.Playback.BeginLane(2, 1));
+        var config = await h.Configure(2, 1, commit: false);
         var ready = h.Playback.CreateReady(config);
-        await h.Playback.StartControlWrite(ready, () => Task.CompletedTask, h.Playback.ReadinessToken(config));
-        h.Playback.ReadyWritten(config);
-        h.Queue.Complete(config);
-        h.Native.CompleteAudioPresentation(200);
-        h.Time = 10_999;
-        await h.Playback.PollProofAsync(default);
-        h.Playback.CheckHealth();
-        Assert.True(h.Playback.State.AudioRecovering);
-        Assert.Empty(h.Proofs);
-        h.Time = 11_000;
-        h.Playback.CheckHealth();
-        var failure = StreamRecovery.ParseAudioTrackFailure((await failureWritten.Task.WaitAsync(TimeSpan.FromSeconds(5))).Object());
-        Assert.Equal("TIMEOUT", failure.Code);
-        Assert.DoesNotContain(h.Proofs, item => item.Type == PacketType.Status &&
-            JsonObject.Text(item.Object(), "state") == StreamRecovery.Complete);
+        var packet = CompressedAudio(100_000);
+        var waiting = h.Playback.WaitForAudioCommitAsync(packet, 1, default).AsTask();
+        Assert.False(waiting.IsCompleted);
+        Assert.True(h.Playback.RetireLane(2, 1));
+        Assert.False(await waiting);
+        await h.Playback.TrackRetirementCompletion(2);
+        Assert.True(h.Playback.BeginLane(2, 2));
+        await h.Configure(2, 2);
+        var stale = new Packet(PacketType.AudioRecoveryCommit, 1, 2, 1, -1, 0,
+            JsonData.Bytes(JsonData.Object(("incarnation", 1),
+                ("readyNonce", JsonObject.Text(ready.Object(), "readyNonce")),
+                ("recoveryPtsUs", "100000"), ("bootstrap", "initial"))));
+        Assert.False(h.Playback.AdmitAudioControlCommit(stale, 1));
+        Assert.Empty(h.Native.Presented);
     }
 
     [Fact]
@@ -432,14 +472,10 @@ public sealed class RecoveryPlaybackV4LaneTests
         var admission = h.Playback.EnqueueAsync(next, default).AsTask();
         Assert.False(admission.IsCompleted);
 
-        if (replaceGeneration) await h.Configure(2, 1, generation: 2);
-        else
-        {
-            Assert.True(h.Playback.RetireLane(2, 1));
-            await h.Playback.TrackRetirementCompletion(2).WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.True(h.Playback.BeginLane(2, 2));
-            await h.Configure(2, 2);
-        }
+        Assert.True(h.Playback.RetireLane(2, 1));
+        await h.Playback.TrackRetirementCompletion(2).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(h.Playback.BeginLane(2, 2));
+        await h.Configure(2, 2, generation: replaceGeneration ? 2u : 1u);
         Assert.False(await admission.WaitAsync(TimeSpan.FromSeconds(2)));
         Assert.Equal(0, h.Queue.Snapshot(2).Entries);
         Assert.Empty(h.Native.Presented);
@@ -488,7 +524,7 @@ public sealed class RecoveryPlaybackV4LaneTests
     }
 
     [Fact]
-    public async Task RetiredTimedOutAdmissionCannotPressureReplacementGenerationOnTheSameLane()
+    public async Task RetiredTimedOutAdmissionCannotPressureReplacementGenerationOnNewLane()
     {
         await using var h = new Harness(audio: "opus", video: false, queueLimitMs: 250);
         Assert.True(h.Playback.BeginLane(2, 1));
@@ -503,13 +539,19 @@ public sealed class RecoveryPlaybackV4LaneTests
         var failure = await Assert.ThrowsAsync<ProtocolException>(
             () => h.Playback.EnqueueAsync(old, default).AsTask().WaitAsync(TimeSpan.FromSeconds(2)));
         Assert.Equal("CONGESTION", failure.Code);
-        await h.Configure(2, 1, generation: 2);
+        Assert.True(h.Playback.RetireLane(2, 1));
+        await h.Playback.TrackRetirementCompletion(2).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(h.Playback.BeginLane(2, 2));
+        await h.Configure(2, 2, generation: 2, marker: 300_000);
         var freezes = sink.Events.Count(item => item.Event == "freeze");
         Assert.False(h.Playback.Pressure(old, 1, failure.Message));
         Assert.Equal(freezes, sink.Events.Count(item => item.Event == "freeze"));
         Assert.Equal(2u, h.Playback.State.ActiveAudioGeneration);
         var current = QueueAndTrackTests.Media(300_000, 2, generation: 2) with { Payload = [0xf8, 0xff, 0xfe] };
-        Assert.Throws<ProtocolException>(() => h.Playback.Admit(current, 1));
+        Assert.True(h.Playback.Admit(current, 2));
+        Assert.True(await h.Playback.EnqueueAsync(current, default));
+        Assert.Same(current, await h.Queue.TakeAsync(2, default));
+        h.Queue.Complete(current);
     }
 
     [Theory]
@@ -693,6 +735,36 @@ public sealed class RecoveryPlaybackV4LaneTests
         {
             var failure = await Assert.ThrowsAsync<IOException>(() => h.DisposeAsync().AsTask());
             Assert.Same(cleanupFailure, canceled ? failure.InnerException : failure);
+        }
+    }
+
+    [Fact]
+    public async Task FailedAudioCleanupQuarantinesReplacementWhileVideoAndControlContinue()
+    {
+        var h = new Harness(audio: "opus");
+        var cleanupFailure = new IOException("audio native cleanup failed");
+        try
+        {
+            Assert.True(h.Playback.BeginLane(1, 1));
+            Assert.True(h.Playback.BeginLane(2, 1));
+            await h.Configure(1, 1);
+            await h.Configure(2, 1);
+            h.Native.OnRetire = track => track == 2
+                ? Task.FromException(cleanupFailure) : Task.CompletedTask;
+            Assert.True(h.Playback.RetireLane(2, 1));
+            Assert.Same(cleanupFailure, await Assert.ThrowsAsync<IOException>(
+                () => h.Playback.TrackRetirementCompletion(2)));
+            h.Playback.CheckHealth();
+            Assert.Equal("AUDIO_FAILED", Assert.Throws<ProtocolException>(() => h.Playback.BeginLane(2, 2)).Code);
+            Assert.Single(h.Native.Configured, configuration => configuration.Track == 2);
+            await h.Present(Video(), 1);
+            Assert.Contains(h.Native.Presented, packet => packet.Track == 1);
+            Assert.Contains(h.Proofs, packet => JsonObject.Text(packet.Object(), "state") == StreamRecovery.Complete &&
+                JsonObject.Number(packet.Object(), "track") == 1);
+        }
+        finally
+        {
+            Assert.Same(cleanupFailure, await Assert.ThrowsAsync<IOException>(() => h.DisposeAsync().AsTask()));
         }
     }
 
@@ -894,13 +966,22 @@ public sealed class RecoveryPlaybackV4LaneTests
         Assert.True(h.Playback.BeginLane(track, 1));
         await h.Configure(track, 1);
         h.Time = 1001;
-        await h.Configure(track, 1, generation: 2, cutoff: track == 2 ? 100_000 : null);
+        var incarnation = 1;
+        if (track == 2)
+        {
+            Assert.True(h.Playback.RetireLane(track, incarnation));
+            await h.Playback.TrackRetirementCompletion(track).WaitAsync(TimeSpan.FromSeconds(5));
+            incarnation = 2;
+            Assert.True(h.Playback.BeginLane(track, incarnation));
+        }
+        await h.Configure(track, incarnation, generation: 2, cutoff: track == 2 ? 100_000 : null);
         var stale = track == 1 ? Video(1000) : QueueAndTrackTests.Media(1000, 2);
-        Assert.False(h.Playback.Admit(stale, 1));
+        Assert.False(h.Playback.Admit(stale, incarnation));
+        if (track == 2) Assert.False(h.Playback.Admit(stale, 1));
     }
 
     [Fact]
-    public async Task InvalidConfigurationIsRejectedAndRecoveryExpiryRetiresTheLane()
+    public async Task InvalidConfigurationIsRejectedAndActiveVideoRecoveryExpiryIsFatal()
     {
         await using var h = new Harness(audio: null);
         Assert.True(h.Playback.BeginLane(1, 1));
@@ -918,7 +999,7 @@ public sealed class RecoveryPlaybackV4LaneTests
         h.Playback.Pressure(1, 1);
         await requested.Task.WaitAsync(TimeSpan.FromSeconds(5));
         h.Time = 10_000;
-        h.Playback.CheckHealth();
+        Assert.Equal("TIMEOUT", Assert.Throws<ProtocolException>(() => h.Playback.CheckHealth()).Code);
         Assert.True(h.Playback.State.VideoRecovering);
         Assert.False(h.Playback.Admit(Video(100_000), 1));
     }
@@ -949,9 +1030,12 @@ public sealed class RecoveryPlaybackV4LaneTests
         h.Proofs.Clear();
         h.Native.EmitAudioProof = false;
         h.Time = 1001;
-        await h.Configure(2, 1, generation: 2, cutoff: 100_000);
+        Assert.True(h.Playback.RetireLane(2, 1));
+        await h.Playback.TrackRetirementCompletion(2);
+        Assert.True(h.Playback.BeginLane(2, 2));
+        await h.Configure(2, 2, generation: 2, cutoff: 100_000);
         await h.Present(Video(120_000, key: false), 1);
-        await h.Present(QueueAndTrackTests.Media(100_000, 2, generation: 2), 1);
+        await h.Present(QueueAndTrackTests.Media(100_000, 2, generation: 2), 2);
         Assert.Empty(h.Proofs);
         h.Native.CompleteAudioSubmission(100_000);
         await h.Playback.PollProofAsync(default);
@@ -961,7 +1045,7 @@ public sealed class RecoveryPlaybackV4LaneTests
         var proof = Assert.Single(h.Proofs);
         Assert.Equal(RedrainCast.Protocol.StreamRecovery.Complete, JsonObject.Text(proof.Object(), "state"));
         Assert.Equal("100000", JsonObject.Text(proof.Object(), "audioPtsUs"));
-        Assert.Equal(1, JsonObject.Number(proof.Object(), "incarnation"));
+        Assert.Equal(2, JsonObject.Number(proof.Object(), "incarnation"));
         Assert.False(h.Playback.State.AudioRecovering);
         Assert.Contains("audioCompletion=legacy-lifecycle", h.Playback.Diagnostics);
         Assert.Equal(1u, h.Playback.State.ActiveGeneration);
@@ -1079,12 +1163,14 @@ public sealed class RecoveryPlaybackV4LaneTests
     }
 
     [Fact]
-    public async Task NewLaneGetsItsOwnDeadlineAfterPreviousAttemptExpired()
+    public async Task InitialReadyWithoutProofExpiryStillAllowsANewLane()
     {
         await using var h = new Harness(audio: null);
         Assert.True(h.Playback.BeginLane(1, 1));
         await h.Configure(1, 1);
         h.Time = 11_000;
+        h.Playback.CheckHealth();
+        await h.Playback.TrackRetirementCompletion(1).WaitAsync(TimeSpan.FromSeconds(5));
         Assert.True(h.Playback.BeginLane(1, 2));
         h.Playback.CheckHealth();
         await h.Configure(1, 2);
@@ -1092,26 +1178,268 @@ public sealed class RecoveryPlaybackV4LaneTests
         h.Playback.CheckHealth();
     }
 
-    [Fact]
-    public async Task ExpiredVideoAttemptDoesNotStopHealthyAudio()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task VideoAggregateExpiryIsFatalWithAttachedOrDetachedLane(bool detached)
     {
         await using var h = new Harness();
         Assert.True(h.Playback.BeginLane(1, 1));
         Assert.True(h.Playback.BeginLane(2, 1));
         await h.Configure(1, 1);
-        await h.Configure(2, 1);
-        await h.Present(QueueAndTrackTests.Media(0, 2), 1);
-        h.Time = 11_000;
-        h.Playback.CheckHealth();
-        Assert.True(h.Playback.State.VideoRecovering);
-        await h.Present(QueueAndTrackTests.Media(100_000, 2), 1);
-        Assert.Equal(2, h.Native.Presented.Count(packet => packet.Track == 2));
-        Assert.False(h.Playback.Admit(Video(), 1));
+        await h.Present(Video(), 1);
+        Assert.True(h.Playback.RetireLane(1, 1));
         await h.Playback.TrackRetirementCompletion(1);
         Assert.True(h.Playback.BeginLane(1, 2));
         await h.Configure(1, 2);
-        await h.Present(Video(100_000), 2);
+        await h.Configure(2, 1);
+        await h.Present(QueueAndTrackTests.Media(0, 2), 1);
+        h.Time = 9_000;
+        if (detached) Assert.True(h.Playback.RetireLane(1, 2));
+        h.Playback.CheckHealth();
+        await h.Present(QueueAndTrackTests.Media(100_000, 2), 1);
+        Assert.Equal(2, h.Native.Presented.Count(packet => packet.Track == 2));
+        h.Time = 10_000;
+        Assert.Equal("TIMEOUT", Assert.Throws<ProtocolException>(() => h.Playback.CheckHealth()).Code);
+        Assert.Equal("TIMEOUT", Assert.Throws<ProtocolException>(() => h.Playback.BeginLane(1, 3)).Code);
+        Assert.Equal("TIMEOUT", Assert.Throws<ProtocolException>(() => h.Playback.CheckRecoveryHealth(2)).Code);
+    }
+
+    [Fact]
+    public async Task SiblingTrackWatchdogKeepsTheCanonicalVideoExpiryMessage()
+    {
+        await using var h = new Harness();
+        Assert.True(h.Playback.BeginLane(1, 1));
+        Assert.True(h.Playback.BeginLane(2, 1));
+        await h.Configure(1, 1);
+        await h.Present(Video(), 1);
+        Assert.True(h.Playback.RetireLane(1, 1));
+        await h.Playback.TrackRetirementCompletion(1);
+        Assert.True(h.Playback.BeginLane(1, 2));
+        await h.Configure(1, 2);
+        await h.Configure(2, 1);
+        await h.Present(QueueAndTrackTests.Media(0, 2), 1);
+        h.Time = 10_000;
+
+        var videoError = Assert.Throws<ProtocolException>(() => h.Playback.CheckRecoveryHealth(1));
+        Assert.Equal("TIMEOUT", videoError.Code);
+        Assert.Equal("Video recovery exceeded its original ten-second deadline", videoError.Message);
+        var siblingError = Assert.Throws<ProtocolException>(() => h.Playback.CheckRecoveryHealth(2));
+        Assert.Equal(videoError.Code, siblingError.Code);
+        Assert.Equal(videoError.Message, siblingError.Message);
+    }
+
+    [Fact]
+    public async Task ReplacementVideoLaneCannotExtendOriginalUnresolvedBudget()
+    {
+        await using var h = new Harness(audio: null);
+        Assert.True(h.Playback.BeginLane(1, 1));
+        await h.Configure(1, 1);
+        await h.Present(Video(), 1);
+        Assert.True(h.Playback.RetireLane(1, 1));
+        h.Time = 9_000;
+        await h.Playback.TrackRetirementCompletion(1);
+        Assert.True(h.Playback.BeginLane(1, 2));
+        await h.Configure(1, 2);
+        h.Time = 10_000;
+        Assert.Equal("TIMEOUT", Assert.Throws<ProtocolException>(() => h.Playback.CheckHealth()).Code);
+    }
+
+    [Theory]
+    [InlineData(9_999, false)]
+    [InlineData(10_000, true)]
+    public async Task CurrentVideoProofMustCommitBeforeOriginalBudgetExpires(long completionTime, bool expires)
+    {
+        await using var h = new Harness(audio: null);
+        Assert.True(h.Playback.BeginLane(1, 1));
+        await h.Configure(1, 1);
+        await h.Present(Video(), 1);
+        Assert.True(h.Playback.RetireLane(1, 1));
+        await h.Playback.TrackRetirementCompletion(1);
+        Assert.True(h.Playback.BeginLane(1, 2));
+        await h.Configure(1, 2);
+        h.OnWritten = packet =>
+        {
+            if (packet.Type == PacketType.Status && JsonObject.Text(packet.Object(), "state") == StreamRecovery.Complete)
+                h.Time = completionTime;
+        };
+        if (expires)
+        {
+            var error = await Assert.ThrowsAsync<ProtocolException>(() => h.Present(Video(), 2));
+            Assert.Equal("TIMEOUT", error.Code);
+            Assert.Equal("TIMEOUT", Assert.Throws<ProtocolException>(() => h.Playback.CheckHealth()).Code);
+            return;
+        }
+        await h.Present(Video(), 2);
         Assert.False(h.Playback.State.VideoRecovering);
+        h.Time = 10_000;
+        h.Playback.CheckHealth();
+    }
+
+    [Fact]
+    public async Task TimelyVideoWriterPublicationWinsWithTrackGateSettlementBlockedPastExpiry()
+    {
+        await using var h = new Harness(audio: null);
+        Assert.True(h.Playback.BeginLane(1, 1));
+        await h.Configure(1, 1);
+        await h.Present(Video(), 1);
+        Assert.True(h.Playback.BeginLane(1, 2));
+        await h.Configure(1, 2);
+        var published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSend = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.OnCompleted = async packet =>
+        {
+            if (JsonObject.Text(packet.Object(), "state") != StreamRecovery.Complete) return;
+            published.TrySetResult();
+            await releaseSend.Task;
+        };
+        h.Time = 9_999;
+        var present = h.Present(Video(), 2);
+        await published.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var tracks = (Array)typeof(RecoveryPlayback).GetField("tracks", flags)!.GetValue(h.Playback)!;
+        var track = tracks.GetValue(0)!;
+        var gate = track.GetType().GetField("Gate")!.GetValue(track)!;
+        var gateHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holder = Task.Run(() =>
+        {
+            lock (gate)
+            {
+                gateHeld.TrySetResult();
+                releaseGate.Task.GetAwaiter().GetResult();
+            }
+        });
+        await gateHeld.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var checking = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task health;
+        try
+        {
+            h.Time = 10_001;
+            releaseSend.TrySetResult();
+            health = Task.Run(() =>
+            {
+                checking.TrySetResult();
+                h.Playback.CheckHealth();
+            });
+            await checking.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(health.IsCompleted);
+        }
+        finally
+        {
+            releaseSend.TrySetResult();
+            releaseGate.TrySetResult();
+        }
+        await Task.WhenAll(holder, health, present).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(h.Playback.State.VideoRecovering);
+        h.Playback.CheckHealth();
+    }
+
+    [Fact]
+    public async Task ExpiryFirstRejectsWriterPublicationEvenWithEarlierSampledTimestamp()
+    {
+        await using var h = new Harness(audio: null);
+        Assert.True(h.Playback.BeginLane(1, 1));
+        await h.Configure(1, 1);
+        await h.Present(Video(), 1);
+        Assert.True(h.Playback.BeginLane(1, 2));
+        await h.Configure(1, 2);
+        var writer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.OnWrite = packet =>
+        {
+            if (JsonObject.Text(packet.Object(), "state") != StreamRecovery.Complete) return Task.CompletedTask;
+            started.TrySetResult();
+            return writer.Task;
+        };
+        var present = h.Present(Video(), 2);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var sampled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSample = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var capture = 1;
+        h.ReadTime = () =>
+        {
+            if (Interlocked.Exchange(ref capture, 0) != 1) return h.Time;
+            sampled.TrySetResult();
+            releaseSample.Task.GetAwaiter().GetResult();
+            return 9_999;
+        };
+        writer.TrySetResult();
+        try
+        {
+            await sampled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            h.Time = 10_000;
+            Assert.Equal("TIMEOUT", Assert.Throws<ProtocolException>(() => h.Playback.CheckHealth()).Code);
+        }
+        finally { releaseSample.TrySetResult(); }
+        Assert.Equal("TIMEOUT", (await Assert.ThrowsAsync<ProtocolException>(() =>
+            present.WaitAsync(TimeSpan.FromSeconds(5)))).Code);
+        Assert.True(h.Playback.State.VideoRecovering);
+        Assert.Equal("TIMEOUT", Assert.Throws<ProtocolException>(() => h.Playback.CheckHealth()).Code);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BlockedOrFailedVideoWriterCannotPublishCompletion(bool failed)
+    {
+        await using var h = new Harness(audio: null);
+        Assert.True(h.Playback.BeginLane(1, 1));
+        await h.Configure(1, 1);
+        await h.Present(Video(), 1);
+        Assert.True(h.Playback.BeginLane(1, 2));
+        await h.Configure(1, 2);
+        var writer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.OnWrite = packet =>
+        {
+            if (JsonObject.Text(packet.Object(), "state") != StreamRecovery.Complete) return Task.CompletedTask;
+            started.TrySetResult();
+            return writer.Task;
+        };
+        var present = h.Present(Video(), 2);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        if (failed)
+        {
+            writer.TrySetException(new IOException("Application writer failed"));
+            await Assert.ThrowsAsync<IOException>(() => present.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+        h.Time = 10_000;
+        Assert.Equal("TIMEOUT", Assert.Throws<ProtocolException>(() => h.Playback.CheckHealth()).Code);
+        if (!failed)
+        {
+            writer.TrySetResult();
+            await Assert.ThrowsAsync<ProtocolException>(() => present.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+        Assert.True(h.Playback.State.VideoRecovering);
+    }
+
+    [Fact]
+    public async Task RetiredVideoWriterPublicationCannotResolveCurrentOriginalBudget()
+    {
+        await using var h = new Harness(audio: null);
+        Assert.True(h.Playback.BeginLane(1, 1));
+        await h.Configure(1, 1);
+        await h.Present(Video(), 1);
+        Assert.True(h.Playback.BeginLane(1, 2));
+        await h.Configure(1, 2);
+        var writer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.OnWrite = packet =>
+        {
+            if (JsonObject.Text(packet.Object(), "state") != StreamRecovery.Complete) return Task.CompletedTask;
+            started.TrySetResult();
+            return writer.Task;
+        };
+        var present = h.Present(Video(), 2);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(h.Playback.BeginLane(1, 3));
+        h.Time = 9_999;
+        writer.TrySetResult();
+        await present.WaitAsync(TimeSpan.FromSeconds(5));
+        h.Time = 10_000;
+        Assert.Equal("TIMEOUT", Assert.Throws<ProtocolException>(() => h.Playback.CheckHealth()).Code);
+        Assert.True(h.Playback.State.VideoRecovering);
     }
 
     [Fact]
@@ -1291,7 +1619,7 @@ public sealed class RecoveryPlaybackV4LaneTests
         }
         h.Native.EmitAudioProof = false;
         await h.Configure(2, incarnation, generation, cutoff ? 90_000 : null);
-        Assert.Equal(cutoff, h.Native.Configured.Last().Restart);
+        Assert.Equal(replacement || cutoff, h.Native.Configured.Last().Restart);
         await h.Present(QueueAndTrackTests.Media(100_000, 2, generation: generation), incarnation);
         h.Native.CompleteAudioSubmission(100_000);
         await h.Playback.PollProofAsync(default);
@@ -1342,7 +1670,7 @@ public sealed class RecoveryPlaybackV4LaneTests
     }
 
     [Fact]
-    public async Task SameGenerationAacRestartRejectsPrematureAudioWithoutBlockingVideo()
+    public async Task SameGenerationAacRestartAcceptsWarmupWithoutBlockingVideo()
     {
         await using var h = new Harness(audio: "aac");
         Assert.True(h.Playback.BeginLane(1, 1));
@@ -1351,11 +1679,12 @@ public sealed class RecoveryPlaybackV4LaneTests
         await h.Configure(2, 1);
         await h.Present(QueueAndTrackTests.Media(0, 2), 1);
         Assert.True(h.Playback.BeginLane(2, 2));
-        await h.Configure(2, 2);
-        Assert.Throws<ProtocolException>(() => h.Playback.Admit(QueueAndTrackTests.Media(78_666, 2), 2));
-        Assert.Single(h.Native.Presented);
+        await h.Configure(2, 2, marker: 78_666);
+        await h.Present(QueueAndTrackTests.Media(78_666, 2), 2);
+        Assert.Equal(2, h.Native.Presented.Count(packet => packet.Track == 2));
         await h.Present(Video(100_000), 1);
         Assert.Single(h.Native.Presented, packet => packet.Track == 1);
-        Assert.Single(h.Native.Presented, packet => packet.Track == 2);
+        await h.Present(QueueAndTrackTests.Media(100_000, 2), 2);
+        Assert.Equal(3, h.Native.Presented.Count(packet => packet.Track == 2));
     }
 }

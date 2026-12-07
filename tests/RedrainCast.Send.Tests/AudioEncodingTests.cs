@@ -298,6 +298,8 @@ public sealed class AudioEncodingTests
             packets.AddRange(encoder.Encode(new(new byte[encoder.FrameSize * 4],
                 5_000_000 + index * encoder.FrameSize * 1_000_000L / 48000)));
         Assert.NotEmpty(packets);
+        Assert.True(packets[0].EncoderEpochFirstAccessUnit);
+        Assert.All(packets.Skip(1), packet => Assert.False(packet.EncoderEpochFirstAccessUnit));
     }
 
     [Theory]
@@ -342,32 +344,28 @@ public sealed class AudioEncodingTests
     [Theory]
     [InlineData("aac")]
     [InlineData("opus")]
-    public void HistoryRetainsBoundedContinuousCodecPreroll(string codec)
+    public void ReceiverBootstrapAppliesOpusPreSkipOnlyForInitialAccessUnit(string codec)
     {
-        var format = new AudioPacketFormat(codec);
-        var history = new EncodedAudioHistory();
-        var frames = codec == "opus" ? 960 : 1024;
-        for (var index = 0; index < 1000; index++)
-            history.Add(new(codec == "opus" ? [0xf8, 0xff, 0xfe] : [1, 2, 3],
-                5_000_000 + index * frames * 1_000_000L / 48000));
-        var cutoff = 5_000_000 + 998 * frames * 1_000_000L / 48000;
-        var start = cutoff - RecoveryAudio.PrerollUs(codec);
-        var retained = history.From(start, format);
-        Assert.InRange(retained.Length, 3, 16);
-        Assert.Equal(RecoveryAudioCoverage.Covered,
-            RecoveryAudio.Coverage(retained.Select(packet => (packet.PtsUs, format.Frames(packet.Data))), start, cutoff));
-        Assert.Empty(history.From(cutoff + 1_000_000, format));
-    }
-
-    [Fact]
-    public void ReorderedOpusHistoryRetainsAdmissionOrderAndBoundsItsFullSpan()
-    {
-        var history = new EncodedAudioHistory();
-        foreach (var pts in new[] { 1_000_000L, 1_200_000, 1_100_000, 1_300_001 })
-            history.Add(new([0xf8, 0xff, 0xfe], pts));
-        var retained = history.Snapshot();
-        Assert.Equal(new[] { 1_200_000L, 1_100_000, 1_300_001 }, retained.Select(packet => packet.PtsUs));
-        Assert.True(retained.Max(packet => packet.PtsUs) - retained.Min(packet => packet.PtsUs) <= 250_000);
+        using var encoder = new FFmpegAudioEncoder(codec, 128000);
+        var format = RedrainCast.Receive.Core.AudioFormat.Parse(
+            StrictJson.Parse(JsonData.Bytes(encoder.Configuration)), codec);
+        var encoded = new List<AudioPacket>();
+        for (var index = 0; index < 6; index++)
+            encoded.AddRange(encoder.Encode(new(new byte[encoder.FrameSize * 4],
+                5_000_000 + index * encoder.FrameSize * 1_000_000L / 48000)));
+        Assert.True(encoded.Count >= 2);
+        using var initial = new RedrainCast.Receive.Media.AudioDecoder(format);
+        using var midstream = new RedrainCast.Receive.Media.AudioDecoder(format);
+        initial.SetRecoveryBootstrap(true);
+        midstream.SetRecoveryBootstrap(false);
+        var first = encoded[0];
+        var packet = new RedrainCast.Receive.Core.Packet(RedrainCast.Receive.Core.PacketType.AudioPacket,
+            1, 2, 1, first.PtsUs, 0, first.Data);
+        var initialFrames = initial.Decode(packet).Data.Length / 4;
+        var midstreamFrames = midstream.Decode(packet).Data.Length / 4;
+        Assert.True(midstreamFrames > 0);
+        Assert.Equal(codec == "opus" ? format.PreSkip : 0, midstreamFrames - initialFrames);
+        Assert.Throws<InvalidOperationException>(() => initial.SetRecoveryBootstrap(false));
     }
 
     [Theory]
@@ -402,7 +400,6 @@ public sealed class AudioEncodingTests
         for (var index = 0; index < packets.Count; index++)
         {
             Assert.Equal(origin + (index * frameSize - encoder.InitialPadding) * 1_000_000L / 48000, packets[index].PtsUs);
-            Assert.Equal(origin, packets[index].FirstSourcePtsUs);
             Assert.Equal(frameSize, format.Frames(packets[index].Data));
         }
         var extra = Convert.FromBase64String(json.GetProperty("csd")[0].GetString()!);
@@ -515,7 +512,6 @@ public sealed class AudioEncodingTests
             }
             encoded.AddRange(encoder.Encode(new(input, origin + offset * 1_000_000L / 48000)));
         }
-        Assert.All(encoded, packet => Assert.Equal(origin, packet.FirstSourcePtsUs));
         AudioPacket[]? retained = null;
         long cutoff = -1;
         for (var index = 0; index < encoded.Count; index++)

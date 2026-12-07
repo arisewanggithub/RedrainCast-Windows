@@ -34,7 +34,7 @@ public sealed class TrackContractTests
     private static System.Text.Json.Nodes.JsonObject Hello(bool recovery, bool acknowledgeAudio = true, bool clock = true)
     {
         var hello = JsonData.Object(("role", "receiver"), ("versions", JsonData.Value(new[] { 4 })),
-            ("name", "Synthetic"), ("uncappedFps", true), ("audioRecoveryCommitRevision", 1));
+            ("name", "Synthetic"), ("uncappedFps", true), ("audioRecoveryCommitRevision", 2));
         if (clock) hello["videoClockVersion"] = 1;
         hello["receiverOptions"] = ReceiverOptionCapabilities.Implemented.WireValue;
         if (acknowledgeAudio) hello["audioOnlyVersion"] = 1;

@@ -37,7 +37,7 @@ public sealed class MandatoryV4SessionTests
     {
         var body = JsonData.Object(("role", "sender"), ("name", "Mandatory v4 test"),
             ("versions", JsonData.Value(new[] { 4 })),
-            ("audioRecoveryCommitRevision", 1),
+            ("audioRecoveryCommitRevision", 2),
             ("receiverOptions", new ReceiverOptionCapabilities(false, true, true).WireValue));
         if (offerRecovery)
         {
