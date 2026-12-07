@@ -38,18 +38,21 @@ public sealed class ListenerTests
         }
     }
 
-    [Fact]
-    public async Task ControlEofAfterSessionAcceptanceDoesNotPoisonRetirement()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ControlEofAfterSessionAcceptanceDoesNotPoisonRetirement(bool observe)
     {
         var notices = new ConcurrentQueue<ReceiverNotice>();
         var leaseReleased = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var leasesDisposed = 0;
+        var observer = observe ? new DirectTelemetryObserver() : null;
         await using var server = new ReceiverServer("EOF test", new TestFactory(), notices.Enqueue,
             0, IPAddress.Loopback, () => new TestLease(() =>
             {
                 Interlocked.Increment(ref leasesDisposed);
                 leaseReleased.TrySetResult();
-            }));
+            }), directTelemetryObserver: observer);
         server.Start(false);
         var peer = await ConnectAsync(server);
         try
@@ -69,6 +72,12 @@ public sealed class ListenerTests
                 notice.Detail == "Cast resources released; ready for a new sender.");
             Assert.Contains(notices, notice => notice.State == "Control closed");
             Assert.DoesNotContain(notices, notice => notice.State is "Cleanup failed" or "Cleanup pending");
+            if (observe)
+            {
+                await server.DisposeAsync();
+                await server.ControlWriteObservationCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.True(server.ControlWriteObservationFailed);
+            }
         }
         finally { peer.Dispose(); }
     }

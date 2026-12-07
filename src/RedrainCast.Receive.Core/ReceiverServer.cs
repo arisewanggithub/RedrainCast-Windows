@@ -517,6 +517,8 @@ public sealed class ReceiverServer : IAsyncDisposable
         private int telemetryTerminalDecision;
         private long nextTelemetryOperation;
         private bool brokenWriter;
+        private int controlInputEof;
+        private bool eofTerminalDeliveryFailed;
         private Task<Packet>? pendingControlRead;
         private readonly HashSet<Task> pendingWrites = [];
         private Task retirementWorkers = Task.CompletedTask;
@@ -582,12 +584,26 @@ public sealed class ReceiverServer : IAsyncDisposable
                 }, cancellation.Token);
         }
 
-        private Task WriteTelemetryAsync(Packet packet, CancellationToken token) =>
-            owner.directControlWriteProjection is { } projection && directWriteOperations is { } operations
-                ? projection.WriteTelemetryAsync(packet,
-                    () => Wire.WriteAsync(stream, packet, token, wireVersion).AsTask(),
-                    operations, directConnectionOrdinal)
-                : Wire.WriteAsync(stream, packet, token, wireVersion).AsTask();
+        private async Task WriteTelemetryAsync(Packet packet, CancellationToken token)
+        {
+            try
+            {
+                if (owner.directControlWriteProjection is { } projection && directWriteOperations is { } operations)
+                    await projection.WriteTelemetryAsync(packet,
+                        () => Wire.WriteAsync(stream, packet, token, wireVersion).AsTask(),
+                        operations, directConnectionOrdinal);
+                else
+                    await Wire.WriteAsync(stream, packet, token, wireVersion);
+            }
+            catch (Exception error) when (Volatile.Read(ref controlInputEof) != 0 &&
+                error is IOException or SocketException or ObjectDisposedException)
+            {
+                throw new ControlEofDeliveryException(error);
+            }
+        }
+
+        private sealed class ControlEofDeliveryException(Exception inner)
+            : IOException("Control delivery failed after input EOF.", inner);
 
         private Task TrackControlWriteRoot(Func<Task> start)
         {
@@ -1215,6 +1231,11 @@ public sealed class ReceiverServer : IAsyncDisposable
             }
             catch (ControlWriteRetiredException) { }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+            catch (EndOfStreamException error)
+            {
+                Volatile.Write(ref controlInputEof, 1);
+                await FailAsync(error, playback);
+            }
             catch (Exception error) when (error is IOException or SocketException or OperationCanceledException)
             {
                 if (error is ProtocolException) ObserveHandshakeRejection();
@@ -1251,9 +1272,13 @@ public sealed class ReceiverServer : IAsyncDisposable
                     var remaining = Math.Max(0, 2000 - (Environment.TickCount64 - retirementStarted));
                     await retiringResources.WaitAsync(TimeSpan.FromMilliseconds(remaining));
                     // SendAsync serializes whole frames; acquire after all producers have retired.
-                    using var flushing = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                    await telemetryWriter.WaitAsync(flushing.Token);
-                    telemetryWriter.Release();
+                    // A failed terminal write already retired the broken writer; its transaction has joined.
+                    if (!eofTerminalDeliveryFailed)
+                    {
+                        using var flushing = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                        await telemetryWriter.WaitAsync(flushing.Token);
+                        telemetryWriter.Release();
+                    }
                 }
                 catch (Exception error)
                 {
@@ -1672,6 +1697,11 @@ public sealed class ReceiverServer : IAsyncDisposable
                     timeout => owner.notify(new("Telemetry preparation timeout", timeout.Diagnostic)), publicationStopped);
                 publishedTerminal = await telemetryWriter.WriteTerminalAsync(final, Write, teardown);
                 publishedTerminalType = type;
+            }
+            catch (ControlEofDeliveryException error)
+            {
+                eofTerminalDeliveryFailed = true;
+                owner.notify(new("Control closed", $"Could not deliver terminal telemetry: {error.InnerException!.GetType().Name}"));
             }
             catch (ReceiverTelemetryFinalWriteSkippedException)
             {

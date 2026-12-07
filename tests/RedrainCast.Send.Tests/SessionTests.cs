@@ -1114,13 +1114,13 @@ public sealed class SessionTests
         public async IAsyncEnumerable<AudioPacket> ReadPacketsAsync([EnumeratorCancellation] CancellationToken token)
         {
             var data = new byte[5760 * 4];
-            var start = recovery ? (long)((Int128)System.Diagnostics.Stopwatch.GetTimestamp() * 1_000_000 /
-                System.Diagnostics.Stopwatch.Frequency) : 0;
-            for (long pts = start; ; pts += 120000)
+            for (long pts = 0; ; pts += 120000)
             {
                 token.ThrowIfCancellationRequested();
-                yield return new(data, pts);
-                await Task.Yield();
+                var timestamp = recovery ? (long)((Int128)System.Diagnostics.Stopwatch.GetTimestamp() * 1_000_000 /
+                    System.Diagnostics.Stopwatch.Frequency) : pts;
+                yield return new(data, timestamp);
+                await Task.Delay(120, token);
             }
         }
         public ValueTask DisposeAsync() { Disposed = true; Muted = false; return ValueTask.CompletedTask; }
