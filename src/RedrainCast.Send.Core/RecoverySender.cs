@@ -33,6 +33,7 @@ internal sealed class RecoverySender
     private ReceiverOptions effectiveOptions = ReceiverOptions.None;
     private OptionalFeatureCapabilities optionalFeatures = OptionalFeatureCapabilities.None;
     private Action<OptionalFeatureCapabilities>? featuresDiscovered;
+    private SetupControlReader? setupControls;
     private readonly IRecoverableVideoSource? source;
     private readonly IAudioSource? audioSource;
     private readonly Action<string> status;
@@ -502,7 +503,7 @@ internal sealed class RecoverySender
         DirectTelemetryObserver? directObserver = null, long directConnectionOrdinal = 0,
         Action? retireDiagnostics = null, SenderPostAdmissionObservation? intakeObservation = null,
         OptionalFeatureCapabilities? optionalFeatures = null,
-        Action<OptionalFeatureCapabilities>? featuresDiscovered = null)
+        Action<OptionalFeatureCapabilities>? featuresDiscovered = null, SetupControlReader? setupControls = null)
     {
         var sender = new RecoverySender(settings, source, audio, status, session, control, telemetry, ownerRetired)
         {
@@ -516,7 +517,8 @@ internal sealed class RecoverySender
             pairedClaim = pairedClaim,
             pairedSetupDeadlineNs = pairedSetupDeadlineNs,
             optionalFeatures = optionalFeatures ?? OptionalFeatureCapabilities.None,
-            featuresDiscovered = featuresDiscovered
+            featuresDiscovered = featuresDiscovered,
+            setupControls = setupControls
         };
         sender.effectiveOptions = effectiveOptions ?? new ReceiverOptions(false,
             settings.EnableVideo ? settings.VideoQueueLimitMs : null, settings.EnableAudio ? settings.AudioQueueLimitMs : null);
@@ -576,7 +578,12 @@ internal sealed class RecoverySender
                 return new ValueTask(WriteAsync(control, requestMessage, setup.Token));
             });
             ObserveDirectWrite(directObserver, directConnectionOrdinal, DirectTelemetryStage.SessionRequest, requestMessage);
-            var acceptance = await Wire.ReadAsync(control, setup.Token);
+            Message acceptance;
+            await using (var setupReader = setupControls ?? new SetupControlReader(control,
+                (packet, token) => WriteAsync(control, packet, token), setup.Token))
+            {
+                acceptance = await setupReader.ReadReplyAsync(setup.Token);
+            }
             if (acceptance.Type == MessageType.Reject) throw new IOException($"Receiver rejected recovery session: {acceptance.Json()}");
             if (acceptance.Type != MessageType.SessionAccept || acceptance.Session != session)
                 throw new ProtocolException("Invalid recovery session acceptance.");

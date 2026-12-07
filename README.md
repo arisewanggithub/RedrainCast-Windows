@@ -821,6 +821,11 @@ separate 30-second capture-preparation budget, then reconnects and renegotiates
 recovery and receiver options under a fresh 10-second setup deadline. Late HDR
 capabilities do not upgrade already-prepared SDR resources. Non-HDR-eligible
 sources retain preparation before connecting; capture starts only after SESSION_ACCEPT.
+While preparing on the negotiated control connection, the sender services setup
+PING/PONG with session zero and exact signed-int32 nonces. The same reader carries
+any partially received frame into session acceptance and handles queued setup
+liveness before SESSION_ACCEPT, without extending setup deadlines. Invalid setup
+identity, malformed liveness and unexpected controls remain protocol errors.
 The shared [HDR wire fixture](protocol/fixtures/hdr-video.json) gives the exact
 tuple and integer metadata units, including chromaticities normalized to 50,000
 and minimum mastering luminance in 0.0001-nit units.
