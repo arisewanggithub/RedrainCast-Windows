@@ -6,7 +6,8 @@ using RedrainCast.Receive.Core;
 namespace RedrainCast.Receive.Media;
 
 internal sealed record VideoTraceEvent(long Sequence, string Stage, long Session, uint Generation,
-    long PtsUs, long Qpc, string? Reason);
+    long PtsUs, long Qpc, string? Reason,
+    (long ReadId, int Bytes, int AsyncReads, int SyncReads, string? Outcome)? ReadMetadata = null);
 
 internal sealed record VideoTraceSnapshot(long Session, long QpcFrequency, long StartQpc, long EndQpc,
     string EndReason, bool Complete, bool Overflow, long Dropped,
@@ -37,7 +38,7 @@ internal sealed record VideoTraceSettings(bool Enabled, int DurationSeconds, boo
 }
 
 internal sealed class VideoTraceBuffer(bool enabled, int capacity = 16384, long? durationTicks = null,
-    int durationSeconds = 30)
+    int durationSeconds = 30, Action? snapshotDetached = null)
 {
     private readonly object gate = new();
     private readonly List<VideoTraceEvent> events = new();
@@ -51,7 +52,8 @@ internal sealed class VideoTraceBuffer(bool enabled, int capacity = 16384, long?
         lock (gate) return enabled && started && !stopped && qpc - start < duration;
     }
 
-    public bool Add(string stage, long session, uint generation, long ptsUs, long qpc, string? reason = null)
+    public bool Add(string stage, long session, uint generation, long ptsUs, long qpc, string? reason = null,
+        (long ReadId, int Bytes, int AsyncReads, int SyncReads, string? Outcome)? readMetadata = null)
     {
         if (!enabled) return false;
         lock (gate)
@@ -69,7 +71,7 @@ internal sealed class VideoTraceBuffer(bool enabled, int capacity = 16384, long?
             counts[stage] = count + 1;
             var ordinal = ++sequence;
             if (events.Count < capacity)
-                events.Add(new(ordinal, stage, session, generation, ptsUs, qpc, reason));
+                events.Add(new(ordinal, stage, session, generation, ptsUs, qpc, reason, readMetadata));
             else dropped++;
             return ordinal == 1;
         }
@@ -77,15 +79,25 @@ internal sealed class VideoTraceBuffer(bool enabled, int capacity = 16384, long?
 
     public VideoTraceSnapshot? Stop(string reason, long qpc)
     {
+        List<VideoTraceEvent> capturedEvents;
+        Dictionary<string, long> capturedCounts;
+        long capturedSession, capturedStart, capturedDropped, end;
+        bool complete;
         lock (gate)
         {
             if (stopped || !started) { stopped = true; return null; }
             stopped = true;
-            var end = Math.Min(qpc, start + duration);
-            var complete = qpc - start >= duration && dropped == 0;
-            return new(session, Stopwatch.Frequency, start, end, reason, complete, dropped > 0, dropped,
-                new(counts), events.ToArray(), durationSeconds, capacity);
+            capturedEvents = events;
+            capturedCounts = counts;
+            capturedSession = session;
+            capturedStart = start;
+            capturedDropped = dropped;
+            end = Math.Min(qpc, start + duration);
+            complete = qpc - start >= duration && dropped == 0;
         }
+        snapshotDetached?.Invoke();
+        return new(capturedSession, Stopwatch.Frequency, capturedStart, end, reason, complete,
+            capturedDropped > 0, capturedDropped, new(capturedCounts), capturedEvents.ToArray(), durationSeconds, capacity);
     }
 }
 
@@ -133,7 +145,10 @@ internal static class VideoTraceJson
         },
         session = item.Session, generation = item.Generation, ptsUs = item.PtsUs,
         atNs = (long)((Int128)(item.Qpc - snapshot.StartQpc) * 1_000_000_000 / snapshot.QpcFrequency),
-        qpc = item.Qpc, reason = item.Reason
+        qpc = item.Qpc, reason = item.ReadMetadata is { } read
+            ? JsonSerializer.Serialize(new { readId = read.ReadId, bytes = read.Bytes,
+                asyncReads = read.AsyncReads, syncReads = read.SyncReads, outcome = read.Outcome })
+            : item.Reason
     });
 
     public static string Summary(VideoTraceSnapshot snapshot) => JsonSerializer.Serialize(new
@@ -172,8 +187,8 @@ internal sealed class VideoFrameTrace : IAsyncDisposable
     {
         if (!ReadsActive) return;
         buffer.Add(observation.Stage, session, observation.Generation, observation.PtsUs, observation.Qpc,
-            JsonSerializer.Serialize(new { readId = observation.ReadId, bytes = observation.Bytes,
-                asyncReads = observation.AsyncReads, syncReads = observation.SyncReads, outcome = observation.Outcome }));
+            readMetadata: (observation.ReadId, observation.Bytes, observation.AsyncReads,
+                observation.SyncReads, observation.Outcome));
     }
 
     public void StatisticsSample(long session, PlaybackStatistics sample,

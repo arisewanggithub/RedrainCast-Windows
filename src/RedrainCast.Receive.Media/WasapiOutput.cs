@@ -25,6 +25,7 @@ public sealed unsafe partial class WasapiOutput : IDisposable
     }
 
     private readonly object gate = new();
+    private readonly object healthGate = new();
     private nint apartment, enumerator, client, render, clock;
     private string endpoint = "";
     private ulong frequency, origin;
@@ -67,7 +68,18 @@ public sealed unsafe partial class WasapiOutput : IDisposable
     {
         get { lock (gate) return disposed || !started ? null : (lastPadding, lastPlayed); }
     }
-    public string Diagnostics { get { lock (gate) return $"deviceHz={frequency}, capacity={Capacity}, written={written}, played={lastPlayed}, padding={lastPadding}, clockSource={clockSource}, runMs={(started ? Environment.TickCount64 - startedAt : 0)}, writeGapMaxMs={maximumWriteGapMs}, emptyEpisodes={emptyEpisodes}, emptyMaxMs={maximumEmptyMs}"; } }
+    public string Diagnostics
+    {
+        get
+        {
+            (ulong Frequency, uint Capacity, long Written, long Played, uint Padding, string ClockSource,
+                bool Started, long StartedAt, long MaximumWriteGapMs, long EmptyEpisodes, long MaximumEmptyMs) snapshot;
+            lock (gate)
+                snapshot = (frequency, Capacity, written, lastPlayed, lastPadding, clockSource,
+                    started, startedAt, maximumWriteGapMs, emptyEpisodes, maximumEmptyMs);
+            return $"deviceHz={snapshot.Frequency}, capacity={snapshot.Capacity}, written={snapshot.Written}, played={snapshot.Played}, padding={snapshot.Padding}, clockSource={snapshot.ClockSource}, runMs={(snapshot.Started ? Environment.TickCount64 - snapshot.StartedAt : 0)}, writeGapMaxMs={snapshot.MaximumWriteGapMs}, emptyEpisodes={snapshot.EmptyEpisodes}, emptyMaxMs={snapshot.MaximumEmptyMs}";
+        }
+    }
     private static nint Method(nint value, int slot) => (*(nint**)value)[slot];
 
     public WasapiOutput()
@@ -78,7 +90,7 @@ public sealed unsafe partial class WasapiOutput : IDisposable
             var clsid = new Guid("bcde0395-e52f-467c-8e3d-c4579291692e");
             var iid = new Guid("a95664d2-9614-4f35-a746-de8db63617e6");
             Marshal.ThrowExceptionForHR(CoCreateInstance(in clsid, 0, 23, in iid, out enumerator));
-            var device = DefaultDevice();
+            var device = DefaultDevice(enumerator);
             try
             {
                 endpoint = DeviceId(device);
@@ -105,12 +117,12 @@ public sealed unsafe partial class WasapiOutput : IDisposable
             Marshal.ThrowExceptionForHR(((delegate* unmanaged[Stdcall]<nint, ulong*, int>)Method(clock, 3))(clock, &rate));
             if (rate == 0) throw new IOException("WASAPI returned a zero audio-clock frequency.");
             frequency = rate;
-            CheckDefault();
+            CheckDefault(enumerator, endpoint);
         }
         catch { Dispose(); throw; }
     }
 
-    private nint DefaultDevice()
+    private static nint DefaultDevice(nint enumerator)
     {
         nint device;
         Marshal.ThrowExceptionForHR(((delegate* unmanaged[Stdcall]<nint, int, int, nint*, int>)Method(enumerator, 4))(
@@ -156,7 +168,8 @@ public sealed unsafe partial class WasapiOutput : IDisposable
     private ulong Position(out ulong qpc)
     {
         ulong position, time;
-        Marshal.ThrowExceptionForHR(((delegate* unmanaged[Stdcall]<nint, ulong*, ulong*, int>)Method(clock, 4))(clock, &position, &time));
+        var status = ((delegate* unmanaged[Stdcall]<nint, ulong*, ulong*, int>)Method(clock, 4))(clock, &position, &time);
+        Marshal.ThrowExceptionForHR(status);
         qpc = time;
         return position;
     }
@@ -244,23 +257,44 @@ public sealed unsafe partial class WasapiOutput : IDisposable
             lastWriteAt = startedAt;
         }
     }
-    private void CheckDefault()
+    private static void CheckDefault(nint enumerator, string endpoint)
     {
-        var device = DefaultDevice();
+        var device = DefaultDevice(enumerator);
         try { if (DeviceId(device) != endpoint) throw new IOException("Default playback device changed; reconnect to use the new device."); }
         finally { Marshal.Release(device); }
     }
     public void CheckHealth()
     {
-        lock (gate)
+        _ = PlayedFrames();
+        lock (healthGate)
         {
-            ObjectDisposedException.ThrowIf(disposed, this);
-            _ = PlayedFrames();
-            if (Environment.TickCount64 - lastDefaultCheck >= 500)
+            if (Environment.TickCount64 - lastDefaultCheck < 500) return;
+            Marshal.ThrowExceptionForHR(CoIncrementMTAUsage(out var healthApartment));
+            Exception? failure = null;
+            nint ownedEnumerator = 0;
+            try
             {
-                CheckDefault();
-                lastDefaultCheck = Environment.TickCount64;
+                string ownedEndpoint;
+                lock (gate)
+                {
+                    ObjectDisposedException.ThrowIf(disposed, this);
+                    var candidate = enumerator;
+                    Marshal.AddRef(candidate);
+                    ownedEnumerator = candidate;
+                    ownedEndpoint = endpoint;
+                }
+                CheckDefault(ownedEnumerator, ownedEndpoint);
             }
+            catch (Exception error) { failure = error; }
+            finally
+            {
+                try { if (ownedEnumerator != 0) Marshal.Release(ownedEnumerator); }
+                catch (Exception error) { failure = failure is null ? error : new AggregateException(failure, error); }
+                try { Marshal.ThrowExceptionForHR(CoDecrementMTAUsage(healthApartment)); }
+                catch (Exception error) { failure = failure is null ? error : new AggregateException(failure, error); }
+            }
+            if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            lastDefaultCheck = Environment.TickCount64;
         }
     }
     public void BeginDrain() { lock (gate) draining = true; }

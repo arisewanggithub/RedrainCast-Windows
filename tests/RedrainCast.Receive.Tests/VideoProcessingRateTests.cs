@@ -26,7 +26,7 @@ public sealed class VideoProcessingRateTests
             Assert.Equal(fps, new CastRequest(codec, null, fps, "auto").VideoProcessingFramesPerSecond);
         var settings = System.Text.Json.JsonSerializer.SerializeToNode(RequestTests.Settings(false))!;
         settings["video"]!["maxFps"] = fps;
-        var parsed = CastRequest.Parse(JsonObject.Parse(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(settings)));
+        var parsed = RequestTests.Parse(JsonObject.Parse(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(settings)));
         Assert.Equal(fps, parsed.VideoProcessingFramesPerSecond);
     }
 

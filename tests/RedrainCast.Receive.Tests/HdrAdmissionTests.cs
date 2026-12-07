@@ -10,8 +10,17 @@ namespace RedrainCast.Receive.Tests;
 
 public sealed class HdrAdmissionTests
 {
-    private sealed class Playback : IPlayback
+    private sealed class Playback : IStreamRecoveryPlayback
     {
+        public long? DecodedRecoveryKeyPtsUs => null;
+        public long? FirstRecoverySourceAudioPtsUs => null;
+        public long? PresentedRecoveryKeyPtsUs => null;
+        public long? PresentedRecoverySourceAudioPtsUs => null;
+        public void SetRecoveryKey(long pts) { }
+        public void SetAudioRecoveryCutoff(long pts) { }
+        public ValueTask RetireRecoveryTrackAsync(uint track) => ValueTask.CompletedTask;
+        public ValueTask ConfigureRecoveryTrackAsync(Packet configuration, bool midstream, CancellationToken token) => ValueTask.CompletedTask;
+        public ValueTask ConfigureRecoveryAsync(Packet video, Packet? audio, bool midstream, CancellationToken token) => ValueTask.CompletedTask;
         public ValueTask ConfigureAsync(Packet configuration, CancellationToken token) => ValueTask.CompletedTask;
         public ValueTask PresentAsync(Packet media, CancellationToken token) => ValueTask.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -20,6 +29,8 @@ public sealed class HdrAdmissionTests
     private sealed class Factory : IPlaybackFactory
     {
         public string Description => "HDR admission fixture";
+        public bool SupportsStreamRecovery => true;
+        public ReceiverOptionCapabilities ReceiverOptions => ReceiverOptionCapabilities.Implemented;
         public HdrReceiverCapabilities HdrCapabilities { get; set; } = new(true, true, true);
         public CastRequest? Request { get; private set; }
         public ValueTask<IPlayback> OpenAsync(CastRequest request, CancellationToken token)
@@ -42,7 +53,10 @@ public sealed class HdrAdmissionTests
         using var peer = new TcpClient { NoDelay = true };
         await peer.ConnectAsync(IPAddress.Loopback, server.Port, timeout.Token);
         var stream = peer.GetStream();
-        var hello = JsonData.Object(("role", "sender"), ("versions", JsonData.Value(new[] { 3 })), ("name", "HDR sender"));
+        var hello = JsonData.Object(("role", "sender"), ("versions", JsonData.Value(new[] { 4 })),
+            ("name", "HDR sender"), ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue),
+            ("streamRecovery", true), ("streamRecoveryVersion", StreamRecovery.Version),
+            ("audioRecoveryCommitRevision", 2));
         if (offered) hello["hdrVideoVersion"] = HdrVideoProtocol.Version;
         await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0, hello), timeout.Token);
         var response = await Wire.ReadAsync(stream, timeout.Token);

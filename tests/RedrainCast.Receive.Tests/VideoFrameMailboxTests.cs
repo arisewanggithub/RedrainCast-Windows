@@ -10,6 +10,197 @@ public sealed class VideoFrameMailboxTests
     private static readonly TimeSpan timeout = TimeSpan.FromSeconds(10);
 
     [Fact]
+    public void PlaybackNotificationsDoNotUseTheAwaitedTraceUiSink()
+    {
+        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "VideoPlayback.cs.txt"));
+        Assert.Contains("trace = new VideoFrameTrace(status)", source);
+        Assert.DoesNotContain("await status(", source);
+        Assert.Contains("diagnosticStatus(\"Playing:", source);
+        var host = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "VideoHost.cs.txt"));
+        Assert.Contains("detail => PostDiagnosticStatus(", host);
+        var post = Block(host, "private ValueTask PostDiagnosticStatus(");
+        Assert.Contains("dispatcher.TryEnqueue", post);
+        Assert.DoesNotContain("TaskCompletionSource", post);
+        Assert.DoesNotContain("GetAwaiter", post);
+        Assert.DoesNotContain("await ", post);
+        Assert.Contains("Interlocked.Increment(ref omittedDiagnosticStatuses)", post);
+    }
+
+    [Fact]
+    public void CatchupPreservesEarlyDecodedFuturePicturesAcrossLateRenderWakeups()
+    {
+        var timeline = new VideoPresentationTimeline(() => 0);
+        timeline.Anchor(0);
+        var mailbox = Create();
+        var held = new Frame();
+        var presented = 0;
+        for (var index = 0; index < 120; index++)
+        {
+            var observedAt = index * 16_667L + 5_000;
+            var future = new Frame { PtsUs = (index + 1) * 16_667L };
+            mailbox.Publish(future, mailbox.Revision);
+            Assert.True(timeline.IsPast(held.PtsUs, observedAt));
+            Assert.Null(mailbox.TakeIf(
+                candidate => timeline.IsPast(candidate.PtsUs, observedAt), out _));
+            Assert.Equal(0, future.Releases);
+            held.Release("presented");
+            presented++;
+            held = Assert.IsType<Frame>(mailbox.Take());
+        }
+        Assert.Equal(120, presented);
+        held.Release("disposed");
+    }
+
+    [Fact]
+    public void CatchupCanConsumeAnAlreadyDueReplacement()
+    {
+        var timeline = new VideoPresentationTimeline(() => 0);
+        timeline.Anchor(0);
+        var mailbox = Create();
+        var frame = new Frame { PtsUs = 16_667 };
+        mailbox.Publish(frame, mailbox.Revision);
+        Assert.Same(frame, mailbox.TakeIf(
+            candidate => timeline.IsPast(candidate.PtsUs, 20_000), out _));
+        frame.Release("presented");
+    }
+
+    [Fact]
+    public void ConditionalTakeInspectsOutsideLockAndCannotConsumeAReplacedCandidate()
+    {
+        var mailbox = Create();
+        var candidate = new Frame();
+        var replacement = new Frame();
+        mailbox.Publish(candidate, mailbox.Revision);
+        var taken = mailbox.TakeIf(_ =>
+        {
+            Task.Run(() => mailbox.Publish(replacement, mailbox.Revision))
+                .WaitAsync(timeout).GetAwaiter().GetResult();
+            return true;
+        }, out _);
+        Assert.Null(taken);
+        Assert.Equal("pending_replaced", candidate.Reason);
+        Assert.Same(replacement, mailbox.Take());
+        replacement.Release("presented");
+    }
+
+    [Fact]
+    public async Task PacedPublicationRetainsPendingPictureUntilRendererTakesIt()
+    {
+        var mailbox = Create();
+        var future = new Frame();
+        var following = new Frame();
+        Assert.True(await mailbox.PublishAsync(future, mailbox.Revision, default));
+        var publication = mailbox.PublishAsync(following, mailbox.Revision, default).AsTask();
+        Assert.False(publication.IsCompleted);
+        Assert.Equal(0, future.Releases);
+        Assert.Same(future, mailbox.Take());
+        future.Release("presented");
+        Assert.True(await publication.WaitAsync(timeout));
+        Assert.Same(following, mailbox.Take());
+        following.Release("presented");
+        Assert.All(new[] { future, following }, frame => Assert.Equal(1, frame.Releases));
+    }
+
+    [Fact]
+    public async Task OcclusionUnblocksPublicationAndCoalescesWithoutRetiringHeldRecoveryPicture()
+    {
+        var mailbox = Create();
+        var frames = Enumerable.Range(0, 120).Select(index => new Frame { PtsUs = index * 16_667L }).ToArray();
+        var revision = mailbox.Revision;
+        Assert.True(await mailbox.PublishAsync(frames[0], revision, default));
+        var heldRecoveryPicture = mailbox.Take();
+        Assert.True(await mailbox.PublishAsync(frames[1], revision, default));
+        var waiting = mailbox.PublishAsync(frames[2], revision, default).AsTask();
+        Assert.False(waiting.IsCompleted);
+
+        mailbox.SetCoalescing(true);
+        Assert.True(await waiting.WaitAsync(timeout));
+        foreach (var frame in frames[3..])
+        {
+            var publication = mailbox.PublishAsync(frame, revision, default);
+            Assert.True(publication.IsCompletedSuccessfully);
+            Assert.True(await publication);
+        }
+
+        Assert.Equal(0, frames[0].Releases);
+        Assert.Same(frames[^1], mailbox.Take());
+        Assert.All(frames[1..^1], frame => Assert.Equal("presentation_suspended", frame.Reason));
+        Assert.Same(frames[0], heldRecoveryPicture);
+        frames[0].Release("presented");
+        frames[^1].Release("presented");
+        Assert.All(frames, frame => Assert.Equal(1, frame.Releases));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PresentationResumeOrRecoveryResetRestoresPacedPublication(bool reset)
+    {
+        var mailbox = Create();
+        mailbox.SetCoalescing(true);
+        if (reset) mailbox.Reset("recovery_reset");
+        else mailbox.SetCoalescing(false);
+        var pending = new Frame();
+        var following = new Frame();
+        Assert.True(await mailbox.PublishAsync(pending, mailbox.Revision, default));
+        var publication = mailbox.PublishAsync(following, mailbox.Revision, default).AsTask();
+        Assert.False(publication.IsCompleted);
+        Assert.Equal(0, pending.Releases);
+        Assert.Same(pending, mailbox.Take());
+        pending.Release("presented");
+        Assert.True(await publication.WaitAsync(timeout));
+        Assert.Same(following, mailbox.Take());
+        following.Release("presented");
+    }
+
+    [Fact]
+    public async Task OcclusionCoalescingReleasesSurfacesOutsideMailboxLock()
+    {
+        VideoFrameMailbox<Frame>? mailbox = null;
+        mailbox = new(() => { }, (frame, reason) =>
+        {
+            _ = Task.Run(() => mailbox!.HasPending).WaitAsync(timeout).GetAwaiter().GetResult();
+            frame.Release(reason);
+        });
+        mailbox.SetCoalescing(true);
+        var first = new Frame();
+        var latest = new Frame();
+        Assert.True(await mailbox.PublishAsync(first, mailbox.Revision, default));
+        Assert.True(await mailbox.PublishAsync(latest, mailbox.Revision, default));
+        Assert.Equal("presentation_suspended", first.Reason);
+        mailbox.Reset("disposed", close: true);
+        Assert.Equal(1, latest.Releases);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PacedPublicationRetiresWaitingOwnershipOnResetOrCancellation(bool cancel)
+    {
+        var mailbox = Create();
+        var pending = new Frame();
+        var waiting = new Frame();
+        var revision = mailbox.Revision;
+        Assert.True(await mailbox.PublishAsync(pending, revision, default));
+        using var stop = new CancellationTokenSource();
+        var publication = mailbox.PublishAsync(waiting, revision, stop.Token).AsTask();
+        Assert.False(publication.IsCompleted);
+        if (cancel)
+        {
+            stop.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publication.WaitAsync(timeout));
+        }
+        else
+        {
+            mailbox.Reset("recovery_reset");
+            Assert.False(await publication.WaitAsync(timeout));
+        }
+        mailbox.Reset("disposed", close: true);
+        Assert.Equal(1, pending.Releases);
+        Assert.Equal(1, waiting.Releases);
+    }
+
+    [Fact]
     public async Task RendererConsumesWhileProducerIsBusyDecodingNextPacket()
     {
         using var wake = new AutoResetEvent(false);
@@ -194,9 +385,14 @@ public sealed class VideoFrameMailboxTests
         Assert.DoesNotContain("decoderGate", render);
         Assert.DoesNotContain("TryEnter", render);
         Assert.Contains("lock (renderGate)", render);
-        Assert.Contains("mailbox.Take(out var revision)", render);
-        Assert.Contains("mailbox.Return(frame, revision)", render);
+        Assert.Contains("heldFrame = mailbox.Take(out heldRevision)", render);
+        Assert.Contains("heldFrame is { Protected: false }", render);
+        Assert.Contains("replacements < 8", render);
+        Assert.Contains("mailbox.TakeIf(", render);
+        Assert.Contains("candidate => videoTimeline.IsPast(candidate.PtsUs, observedAt)", render);
+        Assert.Contains("if (deadline > observedAt) continue;", render);
         Assert.Contains("presenter.Present(frame.Surface)", render);
+        Assert.Contains("mailbox.SetCoalescing(presenter.IsOccluded)", render);
         Assert.Contains("presenter.Redraw(lastFrame.Surface)", render);
         Assert.Contains("WaitForRender(token, delay, hasWork && !occluded && !videoSuspended && !sessionStopped)", render);
         Assert.Contains("presenter.WaitForRender(renderWake, token.WaitHandle, delay, readinessEligible,", render);
@@ -204,14 +400,25 @@ public sealed class VideoFrameMailboxTests
         Assert.DoesNotContain("trace.ReadinessActive\n                ? Wait", render);
         Assert.Contains("trace.ReadinessStage(\"render_gate_wait\"", render);
         Assert.Contains("trace.ReadinessStage(\"mailbox_take\"", render);
+        var wait = render[render.IndexOf("private int WaitForRender(", StringComparison.Ordinal)..];
+        var traceCall = wait.IndexOf("trace.ReadinessStage(\"render_wait\"", StringComparison.Ordinal);
+        Assert.True(traceCall > 0);
+        Assert.InRange(wait.IndexOf("if (trace.ReadinessActive)", StringComparison.Ordinal), 0, traceCall - 1);
         var lockedRender = Block(render, "lock (renderGate)");
-        Assert.DoesNotContain("audio?.Position", lockedRender);
+        Assert.DoesNotContain("audio?.Position", render);
+        Assert.DoesNotContain("clock.VideoPresented", render);
         Assert.DoesNotContain("status(", lockedRender);
+        Assert.DoesNotContain("diagnosticStatus(", lockedRender);
         Assert.Contains("sample.Revision == mailbox.Revision", render);
         var present = source[source.IndexOf("public async ValueTask PresentAsync", StringComparison.Ordinal)..
             source.IndexOf("private void RenderLoop()", StringComparison.Ordinal)];
         Assert.DoesNotContain("presenter.Present", present);
-        Assert.Contains("mailbox.Publish(", present);
+        Assert.Contains("mailbox.PublishAsync(", present);
+        Assert.Contains("clock.AnchorVideo(media.PtsUs)", present);
+        Assert.DoesNotContain("clock.CurrentUs", present);
+        Assert.Contains("videoTimeline.Anchor(media.PtsUs)", present);
+        Assert.True(present.IndexOf("videoTimeline.Anchor(media.PtsUs)", StringComparison.Ordinal) <
+            present.IndexOf("decoder.Decode(media)", StringComparison.Ordinal));
     }
 
     private static string Block(string source, string marker)
@@ -231,6 +438,7 @@ public sealed class VideoFrameMailboxTests
 
     private sealed class Frame
     {
+        public long PtsUs { get; init; }
         public int Releases { get; private set; }
         public string? Reason { get; private set; }
         public void Release(string reason)

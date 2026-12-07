@@ -11,4 +11,5 @@ public static class AudioPosition
             estimate = checked(deviceFrames + (long)((now100Ns - timestamp100Ns) * AudioFormat.Rate / 10_000_000.0 * speed));
         return Math.Min(consumedFrames, Math.Max(previous, estimate));
     }
+
 }

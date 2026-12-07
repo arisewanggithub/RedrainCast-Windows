@@ -16,10 +16,13 @@ internal sealed class VideoHost : IPlaybackFactory, IDisposable
     private readonly Action<string> status;
     private GpuPresenter? active;
     private VideoPlayback? playback;
+    private AudioOnlyPlayback? audioOnly;
     private XamlRoot? root;
     private nint displayWindow;
     private readonly WindowSubclass windowSubclass;
     private int displayRefreshQueued;
+    private int pendingDiagnosticStatuses;
+    private long omittedDiagnosticStatuses, reportedOmittedDiagnosticStatuses;
     private const nuint DisplaySubclassId = 0x52434844;
     private bool disposed;
     private bool hdrVerified;
@@ -39,9 +42,10 @@ internal sealed class VideoHost : IPlaybackFactory, IDisposable
     internal void CheckDiagnosticGpuBudget() => RedrainCast.Send.Media.MediaDiagnostics.CheckGpuBudget(
         (active ?? throw new InvalidOperationException("No diagnostic video device is attached.")).Device);
     public long RedrawnFrames => active?.RedrawnFrames ?? 0;
-    public long PlayedAudioFrames => playback?.PlayedAudioFrames ?? 0;
-    public long? FirstRecoverySourceAudioPtsUs => playback?.FirstRecoverySourceAudioPtsUs;
-    public string PlaybackDiagnostics => playback?.Diagnostics ?? "";
+    public long PlayedAudioFrames => playback?.PlayedAudioFrames ?? audioOnly?.PlayedAudioFrames ?? 0;
+    public long? FirstRecoverySourceAudioPtsUs => playback?.FirstRecoverySourceAudioPtsUs ?? audioOnly?.FirstRecoverySourceAudioPtsUs;
+    public string PlaybackDiagnostics => (playback?.Diagnostics ?? audioOnly?.Diagnostics ?? "") +
+        $"; uiDiagnosticOmitted={Interlocked.Read(ref omittedDiagnosticStatuses)}";
     public long MaximumAvSkewUs => playback?.MaximumAvSkewUs ?? 0;
     public int AvMeasurements => playback?.AvMeasurements ?? 0;
     public long MaximumSteadySkewUs => playback?.MaximumSteadySkewUs ?? 0;
@@ -59,13 +63,20 @@ internal sealed class VideoHost : IPlaybackFactory, IDisposable
     public (long Silence, long Dropped) AudioRecovery => playback?.AudioRecovery ?? (0, 0);
     public int AudioTargetFrames => playback?.AudioTargetFrames ?? 0;
     public bool KeepsDisplayAwake => playback?.KeepsDisplayAwake ?? false;
-    public bool IsAttached => active is not null;
-    public bool IsPlaying => PresentedFrames > 0;
+    public bool IsAudioOnly => audioOnly is not null;
+    public bool IsAttached => active is not null || IsAudioOnly;
+    public bool IsPlaying => IsAudioOnly ? audioOnly?.FirstRecoverySourceAudioPtsUs is not null : PresentedFrames > 0;
     public bool HasDecodedVideo => DecodedFrames > 0;
     public bool IsPresentationSuspended => playback?.IsPresentationSuspended ?? false;
     private readonly Lazy<bool> rotationSupport = new(GpuPresenter.ProbeVideoRotation);
     public bool SupportsVideoRotation => rotationSupport.Value;
     public bool SupportsStreamRecovery => true;
+    public bool SupportsAudioOnly => true;
+    public bool SupportsIndependentVideoClock => true;
+#if DEBUG
+    public RedrainCast.Protocol.OptionalFeatureCapabilities OptionalFeatures =>
+        RedrainCast.Protocol.DiagnosticFeatureIds.VideoDropPoints;
+#endif
     public RedrainCast.Protocol.ReceiverOptionCapabilities ReceiverOptions => RedrainCast.Protocol.ReceiverOptionCapabilities.Implemented;
     public CastRequest? StatisticsRequest { get; private set; }
     public PresentationOrientation Presentation { get; private set; }
@@ -201,6 +212,9 @@ internal sealed class VideoHost : IPlaybackFactory, IDisposable
 
     public async ValueTask<IPlayback> OpenAsync(CastRequest request, CancellationToken cancellationToken)
     {
+        if (!request.HasVideo) return await OpenAudioOnlyAsync(request, cancellationToken);
+        JsonObject.Require(!request.HasAudio || request.IndependentVideoClock,
+            "Dual-track playback requires independent video timing.", "UNSUPPORTED_CONFIG");
         VideoPlayback.Validate(request);
         GpuPresenter? presenter = null;
         HardwareDecoder? decoder = null;
@@ -224,7 +238,7 @@ internal sealed class VideoHost : IPlaybackFactory, IDisposable
             await OnUiAsync(() =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (active is not null) throw new InvalidOperationException("A video surface is already attached.");
+                if (active is not null || audioOnly is not null) throw new InvalidOperationException("Playback is already attached.");
                 if (request.ColorFormat.Hdr10 && !HdrCapabilities.CanReceiveHdr10)
                     throw new NotSupportedException("HDR display policy changed during playback preflight.");
                 if (monitorSize is null && request.Presentation != PresentationOrientation.Auto)
@@ -253,7 +267,11 @@ internal sealed class VideoHost : IPlaybackFactory, IDisposable
             })), detail => new ValueTask(OnUiAsync(() =>
             {
                 if (active == ownedPresenter) status(detail);
-            })), audio, request.VideoCodec, request.ColorFormat, clock);
+            })), audio, request.VideoCodec, request.ColorFormat, clock,
+                detail => PostDiagnosticStatus(() =>
+                {
+                    if (active == ownedPresenter) status(detail);
+                }));
             preparedPlayback = ownedPlayback;
             await OnUiAsync(() =>
             {
@@ -297,6 +315,97 @@ internal sealed class VideoHost : IPlaybackFactory, IDisposable
             }
             if (error is OperationCanceledException) throw;
             throw new ProtocolException($"Playback preflight failed: {error.Message}", "UNSUPPORTED_CONFIG");
+        }
+    }
+
+    private async ValueTask<IPlayback> OpenAudioOnlyAsync(CastRequest request, CancellationToken token)
+    {
+        JsonObject.Require(request.AudioCodec is not null, "Audio-only playback requires an audio track.", "UNSUPPORTED_CONFIG");
+        AudioOnlyPlayback? prepared = null;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            prepared = new AudioOnlyPlayback(request.AudioCodec!, () => new ValueTask(OnUiAsync(() =>
+            {
+                if (audioOnly != prepared) return;
+                audioOnly = null;
+                StatisticsRequest = null;
+                Presentation = PresentationOrientation.Auto;
+                StatisticsAvailabilityChanged?.Invoke();
+                status("Playback ended.");
+            })), detail => new ValueTask(OnUiAsync(() =>
+            {
+                if (audioOnly == prepared) status(detail);
+            })), detail => PostDiagnosticStatus(() =>
+            {
+                if (audioOnly == prepared) status(detail);
+            }));
+            await OnUiAsync(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                ObjectDisposedException.ThrowIf(disposed, this);
+                if (active is not null || audioOnly is not null) throw new InvalidOperationException("Playback is already attached.");
+                audioOnly = prepared;
+                PlaybackEpoch++;
+                StatisticsRequest = null;
+                Presentation = PresentationOrientation.Auto;
+                StatisticsAvailabilityChanged?.Invoke();
+                status("Audio-only playback initializing.");
+            });
+            prepared.CheckHealth();
+            return prepared;
+        }
+        catch (Exception error)
+        {
+            try { if (prepared is not null) await prepared.DisposeAsync(); }
+            catch (Exception cleanup) { throw new AggregateException("Audio preflight and cleanup failed.", error, cleanup); }
+            if (error is OperationCanceledException) throw;
+            throw new ProtocolException($"Audio playback preflight failed: {error.Message}", "UNSUPPORTED_CONFIG");
+        }
+    }
+
+    private ValueTask PostDiagnosticStatus(Action action)
+    {
+        // Human-readable notifications may coalesce; trace records keep their separate awaited sink.
+        if (Interlocked.Increment(ref pendingDiagnosticStatuses) > 32)
+        {
+            Interlocked.Decrement(ref pendingDiagnosticStatuses);
+            Interlocked.Increment(ref omittedDiagnosticStatuses);
+            return ValueTask.CompletedTask;
+        }
+        var queued = false;
+        try
+        {
+            queued = dispatcher.TryEnqueue(() =>
+            {
+                try
+                {
+                    action();
+                    var omitted = Interlocked.Read(ref omittedDiagnosticStatuses);
+                    if (omitted > reportedOmittedDiagnosticStatuses)
+                    {
+                        status($"Playback diagnostic UI notifications omitted: {omitted - reportedOmittedDiagnosticStatuses} " +
+                            $"(total {omitted}). Media and wire telemetry are unaffected.");
+                        reportedOmittedDiagnosticStatuses = omitted;
+                    }
+                }
+                catch (Exception error)
+                {
+                    Interlocked.Increment(ref omittedDiagnosticStatuses);
+                    System.Diagnostics.Trace.TraceError("Playback diagnostic UI notification failed: {0}", error);
+                }
+                finally { Interlocked.Decrement(ref pendingDiagnosticStatuses); }
+            });
+            if (!queued)
+            {
+                Interlocked.Increment(ref omittedDiagnosticStatuses);
+                System.Diagnostics.Trace.TraceError("Playback diagnostic UI dispatcher is unavailable.");
+            }
+            return ValueTask.CompletedTask;
+        }
+        finally
+        {
+            if (!queued) Interlocked.Decrement(ref pendingDiagnosticStatuses);
         }
     }
 

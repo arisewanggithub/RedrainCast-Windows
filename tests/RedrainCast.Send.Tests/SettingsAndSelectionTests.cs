@@ -151,11 +151,218 @@ public sealed class SettingsAndSelectionTests
             Assert.Equal(fps, request.GetProperty("video").GetProperty("maxFps").GetInt32());
             Assert.Equal(fps == 0 ? 60 : fps, settings.NominalFramesPerSecond);
         }
+
         Assert.Throws<ArgumentException>(() => new CaptureSettings(MaxFps: 121).Validate());
         Assert.Throws<ArgumentException>(() => new CaptureSettings(MaxFps: -1).Validate());
         Assert.Equal(60, CaptureSettings.ReadSaved("""{"MaxFps":60}""").MaxFps);
         Assert.Equal(0, CaptureSettings.ReadSaved("{}").MaxFps);
         Assert.Equal(0, CaptureSettings.ParseInput("1920", "8", 0, "auto", CultureInfo.InvariantCulture).Settings!.MaxFps);
+    }
+
+    [Fact]
+    public void LegacySettingsGainOpusDefaultsWithoutReplacingExplicitAudioPreferences()
+    {
+        var legacy = CaptureSettings.ReadSaved("""{"EnableAudio":true,"MaxFps":30}""");
+        Assert.Equal("opus", legacy.AudioCodec);
+        Assert.Equal(192_000, legacy.AudioBitrate);
+        Assert.Equal(30, legacy.MaxFps);
+        Assert.Equal("aac", CaptureSettings.ReadSaved("""{"EnableAudio":true,"AudioCodec":"aac"}""").AudioCodec);
+        Assert.Equal(192_000, CaptureSettings.ReadSaved("""{"EnableAudio":true,"AudioCodec":"aac"}""").AudioBitrate);
+        Assert.Equal(128_000, CaptureSettings.ReadSaved("""{"AudioBitrate":128000}""").AudioBitrate);
+        foreach (var codec in new[] { "opus", "aac" })
+        {
+            var settings = legacy with { AudioCodec = codec, AudioBitrate = 192_125 };
+            Assert.Equal(settings, CaptureSettings.ReadSaved(JsonSerializer.Serialize(settings,
+                CaptureSettingsJsonContext.Default.CaptureSettings)));
+            var audio = JsonSerializer.SerializeToElement(settings.Request("hardware")).GetProperty("audio");
+            Assert.Equal(codec, audio.GetProperty("codec").GetString());
+            Assert.Equal(codec == "aac" ? "aac" : "libopus", audio.GetProperty("encoder").GetString());
+            Assert.Equal(192_125, audio.GetProperty("bitrate").GetInt32());
+        }
+    }
+
+    [Theory]
+    [InlineData("unknown", 192_000)]
+    [InlineData("AAC", 192_000)]
+    [InlineData("aac", 15_999)]
+    [InlineData("opus", 512_001)]
+    public void InvalidEnabledAudioFailsEvenWhenVideoIsDisabled(string codec, int bitrate)
+    {
+        var settings = new CaptureSettings(EnableVideo: false, EnableAudio: true,
+            AudioCodec: codec, AudioBitrate: bitrate);
+        Assert.Throws<ArgumentException>(() => settings.Validate());
+        Assert.Throws<ArgumentException>(() => CaptureSettings.ReadSaved(JsonSerializer.Serialize(settings)));
+        Assert.Throws<ArgumentException>(() => settings.Request(""));
+    }
+
+    [Fact]
+    public void ExplicitLegacyRawAudioRemainsRawUntilUserChoosesAnEncodedCodec()
+    {
+        var settings = CaptureSettings.ReadSaved("""{"EnableAudio":true,"AudioCodec":"raw","AudioBitrate":128000}""");
+        Assert.Equal("raw", settings.AudioCodec);
+        Assert.Equal(128_000, settings.AudioBitrate);
+        Assert.Equal(settings, CaptureSettings.ReadSaved(JsonSerializer.Serialize(settings,
+            CaptureSettingsJsonContext.Default.CaptureSettings)));
+        var audio = JsonSerializer.SerializeToElement(settings.Request("hardware")).GetProperty("audio");
+        Assert.Equal("raw", audio.GetProperty("codec").GetString());
+        Assert.Equal("", audio.GetProperty("encoder").GetString());
+        Assert.Equal(1_536_000, audio.GetProperty("bitrate").GetInt32());
+        Assert.Throws<ArgumentException>(() => (settings with { AudioBitrate = 0 }).Validate());
+        Assert.Throws<ArgumentException>(() => (settings with { AudioBitrate = -1 }).Validate());
+    }
+
+    [Fact]
+    public void DisabledAudioRetainsPreferencesWithoutLeakingThemIntoTheRequest()
+    {
+        var settings = new CaptureSettings(AudioCodec: "aac", AudioBitrate: 128_000);
+        var restored = CaptureSettings.ReadSaved(JsonSerializer.Serialize(settings, CaptureSettingsJsonContext.Default.CaptureSettings));
+        Assert.Equal(settings, restored);
+        var audio = JsonSerializer.SerializeToElement(restored.Request("hardware")).GetProperty("audio");
+        Assert.False(audio.GetProperty("enabled").GetBoolean());
+        Assert.Equal("raw", audio.GetProperty("codec").GetString());
+        Assert.Equal(1_536_000, audio.GetProperty("bitrate").GetInt32());
+        var enabled = restored with { EnableVideo = false, EnableAudio = true };
+        audio = JsonSerializer.SerializeToElement(enabled.Request("")).GetProperty("audio");
+        Assert.Equal("aac", audio.GetProperty("codec").GetString());
+        Assert.Equal(128_000, audio.GetProperty("bitrate").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("en-US", "16", 16_000)]
+    [InlineData("en-US", "512", 512_000)]
+    [InlineData("en-US", " 192.125 ", 192_125)]
+    [InlineData("fr-FR", "192,125", 192_125)]
+    public void AudioBitrateParsingUsesRetainedCultureAndExactBits(string culture, string text, int expected)
+    {
+        Assert.True(CaptureSettings.TryParseAudioBitrate(text, CultureInfo.GetCultureInfo(culture), out var bitrate));
+        Assert.Equal(expected, bitrate);
+        new CaptureSettings(EnableVideo: false, EnableAudio: true, AudioCodec: "aac", AudioBitrate: bitrate).Validate();
+        new CaptureSettings(EnableVideo: false, EnableAudio: true, AudioBitrate: bitrate).Validate();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("15.999")]
+    [InlineData("512.001")]
+    [InlineData("192.0001")]
+    [InlineData("192,125")]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    [InlineData("1e2")]
+    [InlineData("-192")]
+    public void InvalidAudioBitratesAreNotClampedOrDefaulted(string text) =>
+        Assert.False(CaptureSettings.TryParseAudioBitrate(text, CultureInfo.InvariantCulture, out _));
+
+    [Fact]
+    public void RemoteLiveTelemetryRequiresExplicitPersistedConsentAndIsNotSentToReceiver()
+    {
+        Assert.False(CaptureSettings.ReadSaved("{}").AllowRemoteLiveTelemetry);
+        var optedIn = new CaptureSettings(AllowRemoteLiveTelemetry: true);
+        var json = JsonSerializer.Serialize(optedIn, CaptureSettingsJsonContext.Default.CaptureSettings);
+        Assert.True(CaptureSettings.ReadSaved(json).AllowRemoteLiveTelemetry);
+        Assert.False(CaptureSettings.ReadSaved("""{"AllowRemoteLiveTelemetry":false}""").AllowRemoteLiveTelemetry);
+        Assert.DoesNotContain("AllowRemoteLiveTelemetry", optedIn.Request("hardware").ToJsonString());
+    }
+
+    [Fact]
+    public void LegacyTelemetryConsentDoesNotGrantDiagnosticRecordsAndRevocationClearsBoth()
+    {
+        var legacy = CaptureSettings.ReadSaved("""{"MaxFps":30,"AllowRemoteLiveTelemetry":true}""");
+        Assert.True(legacy.AllowRemoteLiveTelemetry);
+        Assert.False(legacy.AllowRemoteLiveDiagnostics);
+        Assert.Equal(0, legacy.RemoteLiveDisclosureRevision);
+
+        var draft = new CaptureSettings.RemoteLiveConsentDraft(legacy);
+        var unchanged = draft.Apply(legacy);
+        Assert.True(unchanged.AllowRemoteLiveTelemetry);
+        Assert.False(unchanged.AllowRemoteLiveDiagnostics);
+        Assert.Equal(30, unchanged.MaxFps);
+
+        draft.AcceptDiagnosticRecords();
+        Assert.False(legacy.AllowRemoteLiveDiagnostics);
+        var accepted = draft.Apply(unchanged);
+        var saved = JsonSerializer.Serialize(accepted, CaptureSettingsJsonContext.Default.CaptureSettings);
+        var restored = CaptureSettings.ReadSaved(saved);
+        Assert.True(restored.AllowRemoteLiveTelemetry);
+        Assert.True(restored.AllowRemoteLiveDiagnostics);
+        Assert.Equal(CaptureSettings.CurrentRemoteLiveDisclosureRevision, restored.RemoteLiveDisclosureRevision);
+        Assert.DoesNotContain("RemoteLiveDisclosureRevision", restored.Request("hardware").ToJsonString());
+        Assert.DoesNotContain("AllowRemoteLiveDiagnostics", saved);
+
+        var edit = new CaptureSettings.RemoteLiveConsentDraft(restored);
+        edit.SetTelemetryAllowed(false);
+        Assert.Throws<InvalidOperationException>(edit.AcceptDiagnosticRecords);
+        var revoked = edit.Apply(restored);
+        Assert.False(revoked.AllowRemoteLiveTelemetry);
+        Assert.False(revoked.AllowRemoteLiveDiagnostics);
+        Assert.Equal(0, revoked.RemoteLiveDisclosureRevision);
+        Assert.False(CaptureSettings.ReadSaved(JsonSerializer.Serialize(revoked,
+            CaptureSettingsJsonContext.Default.CaptureSettings)).AllowRemoteLiveDiagnostics);
+        edit.SetTelemetryAllowed(true);
+        Assert.False(edit.Apply(revoked).AllowRemoteLiveDiagnostics);
+        Assert.False(CaptureSettings.ReadSaved(
+            """{"AllowRemoteLiveTelemetry":true,"RemoteLiveDisclosureRevision":2}""").AllowRemoteLiveDiagnostics);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void SelectedTracksAndQueueLimitsPersistAndOnlyEnabledTracksHaveReceiverOptions(bool video, bool audio)
+    {
+        var settings = new CaptureSettings(EnableVideo: video, EnableAudio: audio,
+            VideoQueueLimitMs: 500, AudioQueueLimitMs: 750);
+        var saved = CaptureSettings.ReadSaved(JsonSerializer.Serialize(settings, CaptureSettingsJsonContext.Default.CaptureSettings));
+        Assert.Equal(settings, saved);
+        var request = JsonSerializer.SerializeToElement(saved.Request("hardware"));
+        Assert.Equal(video, request.GetProperty("video").GetProperty("enabled").GetBoolean());
+        Assert.Equal(audio, request.GetProperty("audio").GetProperty("enabled").GetBoolean());
+        var options = request.GetProperty("receiverOptions");
+        Assert.Equal(video, options.TryGetProperty("videoQueueLimitMs", out var videoLimit));
+        Assert.Equal(audio, options.TryGetProperty("audioQueueLimitMs", out var audioLimit));
+        if (video) Assert.Equal(500, videoLimit.GetInt32());
+        if (audio) Assert.Equal(750, audioLimit.GetInt32());
+        Assert.Equal(video && audio, request.TryGetProperty("videoClock", out var clock));
+        if (video && audio)
+        {
+            Assert.Equal(1, clock.GetProperty("version").GetInt32());
+            Assert.Equal("independent", clock.GetProperty("mode").GetString());
+        }
+        Assert.True(CaptureSettings.ReadSaved("{}").EnableVideo);
+        Assert.False(CaptureSettings.ReadSaved("{}").EnableAudio);
+    }
+
+    [Fact]
+    public void AudioOnlyRetainsSavedVideoPreferencesButSendsAndroidsValidDisabledVideoPlaceholders()
+    {
+        var videoSettings = new CaptureSettings(720, 90, 5_500_000, ReceiverOrientation: "portrait", VideoCodec: "h265");
+        var settings = videoSettings with { EnableVideo = false, EnableAudio = true };
+        var saved = CaptureSettings.ReadSaved(JsonSerializer.Serialize(settings, CaptureSettingsJsonContext.Default.CaptureSettings));
+        Assert.Equal(videoSettings, saved with { EnableVideo = true, EnableAudio = false });
+        var request = JsonSerializer.SerializeToElement(saved.Request("must not be sent"));
+        var video = request.GetProperty("video");
+        Assert.False(video.GetProperty("enabled").GetBoolean());
+        Assert.Equal("h264", video.GetProperty("codec").GetString());
+        Assert.Equal("", video.GetProperty("encoder").GetString());
+        Assert.Equal(8_000_000, video.GetProperty("bitrate").GetInt32());
+        Assert.Equal(1920, video.GetProperty("maxSize").GetInt32());
+        Assert.Equal(0, video.GetProperty("maxFps").GetInt32());
+        Assert.Equal(0, video.GetProperty("displayId").GetInt32());
+        Assert.Equal("0", video.GetProperty("orientation").GetString());
+        Assert.Equal(JsonValueKind.Null, video.GetProperty("crop").ValueKind);
+        Assert.Equal("", video.GetProperty("codecOptions").GetString());
+        Assert.Equal("auto", request.GetProperty("receiverOrientation").GetString());
+    }
+
+    [Fact]
+    public void EmptyTrackSelectionAndInvalidSavedQueueLimitsFailClosed()
+    {
+        Assert.Throws<ArgumentException>(() => new CaptureSettings(EnableVideo: false, EnableAudio: false).Validate());
+        Assert.Throws<ArgumentException>(() => CaptureSettings.ReadSaved("""{"EnableVideo":false,"EnableAudio":false}"""));
+        Assert.Throws<ArgumentException>(() => new CaptureSettings(VideoQueueLimitMs: 249).Validate());
+        Assert.Throws<ArgumentException>(() => new CaptureSettings(EnableVideo: false, EnableAudio: true, AudioQueueLimitMs: 1001).Request(""));
+        var settings = new CaptureSettings(EnableVideo: false, EnableAudio: true);
+        Assert.Throws<FormatException>(() => settings.Request("", new(VideoQueueLimitMs: 250, AudioQueueLimitMs: 250)));
     }
 
     [Theory]

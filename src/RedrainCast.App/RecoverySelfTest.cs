@@ -67,7 +67,7 @@ public sealed partial class MainWindow
             probe.Activate(); timer.Start();
             await Task.Delay(200, timeout.Token);
             var capture = MediaDiagnostics.OwnWindow(WinRT.Interop.WindowNative.GetWindowHandle(probe));
-            var settings = new CaptureSettings(MaxSize: 640, MaxFps: 20, EnableAudio: true);
+            var settings = new CaptureSettings(MaxSize: 640, MaxFps: 20, EnableAudio: true, AudioCodec: "raw");
             source = new WorkerVideoSource(Environment.ProcessPath!, capture, settings, Diagnostic);
             var preparation = Stopwatch.StartNew();
             Diagnostic("Native recovery probe: preparing worker before negotiation.");
@@ -172,6 +172,7 @@ public sealed partial class MainWindow
         }
         public string Description => "Real hardware playback with a test-only bounded decoder delay.";
         public bool SupportsStreamRecovery => true;
+        public bool SupportsIndependentVideoClock => host.SupportsIndependentVideoClock;
         public bool SupportsVideoRotation => host.SupportsVideoRotation;
         public async ValueTask<IPlayback> OpenAsync(CastRequest request, CancellationToken token)
         {
@@ -206,6 +207,7 @@ public sealed partial class MainWindow
             owner.SetRecoveryKey(pts);
         }
         public void SetAudioRecoveryCutoff(long pts) => inner.SetAudioRecoveryCutoff(pts);
+        public void SetAudioRecoveryBootstrap(bool initial) => inner.SetAudioRecoveryBootstrap(initial);
         public async ValueTask ConfigureRecoveryTrackAsync(RedrainCast.Receive.Core.Packet packet, bool midstream, CancellationToken token)
         {
             if (packet.Track == 1)

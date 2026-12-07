@@ -7,12 +7,19 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\src\RedrainCast.Send.Media\AudioCaptureThread.cs" Link="AudioCaptureThread.cs" />
+    <Compile Include="..\..\src\RedrainCast.Send.Media\AudioInterop.cs" Link="AudioInterop.cs" />
+    <Compile Include="..\..\src\RedrainCast.Send.Media\FFmpegAudioEncoder.cs" Link="FFmpegAudioEncoder.cs" />
+    <Compile Include="..\..\src\RedrainCast.Receive.Media\AudioDecoder.cs" Link="ReceiverAudioDecoder.cs" />
+    <Compile Include="..\..\src\RedrainCast.Receive.Media\NativeRuntime.cs" Link="ReceiverNativeRuntime.cs" />
     <Compile Include="..\..\src\Shared\MediaThreadScheduling.cs" Link="MediaThreadScheduling.cs" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
+    <PackageReference Include="FFmpeg.AutoGen" Version="7.1.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" PrivateAssets="all" />
     <ProjectReference Include="..\..\src\RedrainCast.Send.Core\RedrainCast.Send.Core.csproj" />
+    <ProjectReference Include="..\..\src\RedrainCast.Receive.Core\RedrainCast.Receive.Core.csproj" />
     <None Include="..\..\protocol\fixtures\*.json" Link="fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\RedrainCast.Receive.Tests\fixtures\synthetic-h264.json" Link="fixtures\synthetic-h264.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\RedrainCast.App\MainWindow.xaml" Link="fixtures\MainWindow.xaml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\RedrainCast.Send.Media\WindowsVideoSource.cs" Link="fixtures\WindowsVideoSource.cs.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\RedrainCast.Send.Media\CaptureFrameSession.cs" Link="fixtures\CaptureFrameSession.cs.txt" CopyToOutputDirectory="PreserveNewest" />
@@ -20,5 +27,7 @@
     <None Include="..\..\src\RedrainCast.Send.Media\MediaDiagnostics.cs" Link="fixtures\MediaDiagnostics.cs.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\RedrainCast.Send.Media\ProcessVideoSource.cs" Link="fixtures\ProcessVideoSource.cs.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="fixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\native\$(ReceiverRuntimeIdentifier)\avcodec-61.dll;..\..\native\$(ReceiverRuntimeIdentifier)\avutil-59.dll;..\..\native\$(ReceiverRuntimeIdentifier)\swresample-5.dll"
+             Link="native\$(ReceiverRuntimeIdentifier)\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

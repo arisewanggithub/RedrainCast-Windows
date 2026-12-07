@@ -5,10 +5,10 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <!-- Canonical catalog. Preserve indexed placeholders exactly; never translate brand names, codec identifiers, IP addresses, PTS, HWND or protocol identifiers. -->
-  <data name="HomeTagline" xml:space="preserve"><value>画面を送信・受信。</value></data>
+  <data name="HomeTagline" xml:space="preserve"><value>映像と音声を送信・受信。</value></data>
   <data name="AppDescription" xml:space="preserve"><value>信頼できるローカルネットワークで画面を送受信します。</value><comment>Windows package/Start description. RedrainCast is the unchanged application display name.</comment></data>
   <data name="Settings" xml:space="preserve"><value>設定</value></data>
-  <data name="SendScreen" xml:space="preserve"><value>画面を送信</value></data>
+  <data name="SendScreen" xml:space="preserve"><value>キャストを送信</value></data>
   <data name="SendHint" xml:space="preserve"><value>共有するには、近くの受信先を選択してください。</value></data>
   <data name="ChooseSourceHelp" xml:space="preserve"><value>ディスプレイまたはウィンドウを選択</value></data>
   <data name="ShareSource" xml:space="preserve"><value>ディスプレイまたはウィンドウを共有</value></data>
@@ -17,7 +17,7 @@
   <data name="AutoUpdating" xml:space="preserve"><value>自動更新中</value></data>
   <data name="LookingForReceivers" xml:space="preserve"><value>受信先を検索中...</value></data>
   <data name="ManualConnect" xml:space="preserve"><value>IP : ポートで接続</value><comment>IP is a network abbreviation. Preserve the address/port distinction.</comment></data>
-  <data name="ReceiveScreen" xml:space="preserve"><value>画面を受信</value></data>
+  <data name="ReceiveScreen" xml:space="preserve"><value>キャストを受信</value></data>
   <data name="Starting" xml:space="preserve"><value>起動中</value><comment>Readiness banner.</comment></data>
   <data name="OpeningListener" xml:space="preserve"><value>接続の待ち受けを開始しています...</value></data>
   <data name="ConnectThisPC" xml:space="preserve"><value>この PC に接続</value></data>
@@ -81,9 +81,9 @@
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>保存済みのコーデックは現在の画面取得環境では利用できません。対応するコーデックを明示的に選択してから保存してください。</value></data>
   <data name="HelpBody" xml:space="preserve"><value>両方のデバイス (Windows PC または対応する Android デバイス) で RedrainCast を開き、同じ信頼できるローカルネットワークに接続してください。
 
-送信側で近くの受信先を選んで「送信」を押すか、受信先の現在の IP : ポートを入力してください。Windows では、共有するディスプレイまたはウィンドウを選択してください。
+送信側で近くの受信先を選んで「送信」を押すか、受信先の現在の IP : ポートを入力してください。Windows で映像を共有する場合は、ディスプレイまたはウィンドウを選択してください。
 
-画面の受信は自動的に受け入れられます。この PC では全画面表示で再生が始まります。Enter または F で全画面表示を切り替え、Esc で全画面表示を終了します。画面の送信を停止するには、送信側で操作してください。
+キャストの受信は自動的に受け入れられます。この PC では映像の再生が全画面表示で始まります。Enter または F で全画面表示を切り替え、Esc で全画面表示を終了します。キャストを停止するには、送信側で操作してください。
 
 この PC は送信中に受信を一時停止し、「停止」を押すと受信を再開します。
 
@@ -208,4 +208,37 @@
   <data name="Uncapped" xml:space="preserve"><value>無制限</value></data>
   <data name="UncappedDefault" xml:space="preserve"><value>無制限（既定）</value></data>
   <data name="UncappedFpsUnavailable" xml:space="preserve"><value>この受信機は無制限のキャプチャ FPS に対応していません。受信機を更新するか、共有設定で正の FPS 上限を選択してください。</value></data>
+  <data name="CastingMode" xml:space="preserve"><value>キャストモード</value></data>
+  <data name="VideoOnly" xml:space="preserve"><value>映像のみ</value></data>
+  <data name="AudioOnly" xml:space="preserve"><value>音声のみ</value></data>
+  <data name="VideoAndAudio" xml:space="preserve"><value>映像と音声</value></data>
+  <data name="AudioSourceOutput" xml:space="preserve"><value>音声ソース：選択したウィンドウだけでなく、PC の出力音声。</value></data>
+  <data name="ReceivingAudio" xml:space="preserve"><value>音声を受信中</value></data>
+  <data name="AudioOnlyPlaybackHint" xml:space="preserve"><value>音声を再生中です。</value></data>
+  <data name="PreparingMedia" xml:space="preserve"><value>受信するキャストを準備中...</value></data>
+  <data name="VideoQueueLimit" xml:space="preserve"><value>映像キューの上限</value></data>
+  <data name="AudioQueueLimit" xml:space="preserve"><value>音声キューの上限</value></data>
+  <data name="QueueLimitValue" xml:space="preserve"><value>{0} ミリ秒</value><comment>{0} UI 言語で書式設定したミリ秒の時間。</comment></data>
+  <data name="ChooseCastingMode" xml:space="preserve"><value>映像のみ、音声のみ、または映像と音声を選択してください。</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>有効な各トラックに 250、500、750、1000 ミリ秒のいずれかを選択してください。</value></data>
+  <data name="MediaModeHelp" xml:space="preserve"><value>設定で映像のみ、音声のみ、または映像と音声を選択します。音声のみではディスプレイやウィンドウの選択は不要で、再生中もホーム画面に留まります。全画面操作は映像に適用されます。音声共有は PC の出力音声を送信し、ローカル再生をミュートします。</value></data>
+  <data name="TelemetryReports" xml:space="preserve"><value>詳細設定: セッションレポート</value></data>
+  <data name="TelemetryClear" xml:space="preserve"><value>すべてのレポートを削除</value></data>
+  <data name="TelemetryPrivacy" xml:space="preserve"><value>送信側のローカルセッションメタデータと、対応している場合は受信側テレメトリを保存します。負荷だけで配信の失敗とは判断しません。メディア、名前、アドレス、エラー本文は含まれません。アップロードされません。各2 MiB、最大8件を7日間保持します。保存で選択したレポートを書き出します。</value></data>
+  <data name="TelemetryEmpty" xml:space="preserve"><value>レポートが選択されていません。</value></data>
+  <data name="TelemetrySummary" xml:space="preserve"><value>ローカル原因: {0}
+受信側の不完全フラグ (0 = 完全): {1}
+保持での省略数: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
+  <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>記録されたローカル障害なし</value></data>
+  <data name="RemoteLiveConsent" xml:space="preserve"><value>リモートのライブテレメトリを許可</value></data>
+  <data name="RemoteLiveWarning" xml:space="preserve"><value>暗号化および認証はありません。この PC に接続できる人は誰でもライブテレメトリを読み取れます。信頼できるネットワークのみで使用し、ポートを転送しないでください。相手からの値は信頼できません。</value></data>
+  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>ライブテレメトリの接続先: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
+  <data name="RemoteLiveInactive" xml:space="preserve"><value>利用不可またはオフ</value></data>
+  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>リモートのライブテレメトリと診断レコードを許可</value></data>
+  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>構造化されたセッション、復旧、タイミングのレコードはまだ利用できません。今後対応した場合、許可すると接続可能な相手が認証や暗号化なしで読み取れます。</value></data>
+  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>利用可能になったら診断レコードを許可</value></data>
+  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>この許可を保持するには保存してください。診断レコードはまだ利用できません。</value></data>
+  <data name="AudioCodec" xml:space="preserve"><value>音声コーデック</value></data>
+  <data name="AudioBitrate" xml:space="preserve"><value>エンコード音声ビットレート (16-512 kbps)</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>AAC または Opus を選択し、音声ビットレートを 16～512 kbps（小数点以下3桁まで）で入力してください。</value></data>
 </root>

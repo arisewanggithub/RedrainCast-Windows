@@ -9,13 +9,13 @@ public sealed class TcpTransportTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void RequestsUseOnlyTcpAndRawAudio(bool audio)
+    public void RequestsUseOnlyTcpAndSelectedAudio(bool audio)
     {
         var settings = new CaptureSettings(EnableAudio: audio);
         var request = JsonSerializer.SerializeToElement(settings.Request("Hardware"));
         Assert.False(request.TryGetProperty("mediaTransport", out _));
-        Assert.Equal("raw", request.GetProperty("audio").GetProperty("codec").GetString());
-        Assert.Equal(1_536_000, request.GetProperty("audio").GetProperty("bitrate").GetInt32());
+        Assert.Equal(audio ? "opus" : "raw", request.GetProperty("audio").GetProperty("codec").GetString());
+        Assert.Equal(audio ? 192_000 : 1_536_000, request.GetProperty("audio").GetProperty("bitrate").GetInt32());
         var saved = JsonSerializer.SerializeToElement(settings);
         Assert.False(saved.TryGetProperty("MediaTransport", out _));
         Assert.Null(typeof(CaptureSettings).GetProperty("MediaTransport"));

@@ -8,7 +8,6 @@ public sealed class TrackState(CastRequest request)
     private readonly Dictionary<uint, uint> generations = [];
     private readonly Dictionary<uint, long> timestamps = [];
     private readonly HashSet<uint> ready = [];
-    private bool initialReady;
     private readonly object gate = new();
 
     public void Configure(Packet packet)
@@ -51,7 +50,6 @@ public sealed class TrackState(CastRequest request)
         {
         JsonObject.Require(generations.ContainsKey(track), "Cannot ready an unconfigured track.");
         ready.Add(track);
-        initialReady |= request.Tracks.All(ready.Contains);
         }
     }
 
@@ -62,7 +60,7 @@ public sealed class TrackState(CastRequest request)
 
     private void MediaCore(Packet packet)
     {
-        JsonObject.Require(initialReady && ready.Contains(packet.Track), "Media arrived before all initial tracks were ready.");
+        JsonObject.Require(request.Tracks.Contains(packet.Track) && ready.Contains(packet.Track), "Media arrived before its track was ready.");
         JsonObject.Require(generations.GetValueOrDefault(packet.Track) == packet.Generation, "Stale media generation.");
         var opus = packet.Track == 2 && request.AudioCodec == "opus";
         JsonObject.Require(packet.PtsUs >= 0 && (opus || !timestamps.TryGetValue(packet.Track, out var previous) ||

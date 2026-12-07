@@ -1,12 +1,17 @@
 using System.Text.Json.Nodes;
+using System.Diagnostics;
 using RedrainCast.Protocol;
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using RedrainCast.Core;
 using RedrainCast.Send.Core;
+using RedrainCast.Send.Media;
 
 namespace RedrainCast.App;
 
@@ -36,11 +41,16 @@ public sealed partial class MainWindow
             if (!verifyOcclusion && originalPresenter is OverlappedPresenter testPresenter) testPresenter.IsAlwaysOnTop = true;
             Activate();
             if (receiver is null) throw new InvalidOperationException("Listener did not start.");
+            if (!verifyOcclusion)
+            {
+                discovered = [];
+                RenderDevices();
+            }
             await using var frames = new SyntheticSource(fixtureFile);
-            var audio = new SyntheticAudio(frames.FirstPtsUs);
+            var audio = new SyntheticAudio();
             var endpoint = new ReceiverEndpoint(IPAddress.Loopback, receiver.Port, "Self-test", false);
             sender = Task.Run(() => new SenderSession().RunAsync(endpoint,
-                new CaptureSettings(MaxFps: 30, VideoCodec: frames.Codec, EnableAudio: true), frames, Diagnostic, stop.Token, audio));
+                new CaptureSettings(MaxFps: 30, VideoCodec: frames.Codec, EnableAudio: true, AudioCodec: "raw"), frames, Diagnostic, stop.Token, audio));
             phase = verifyOcclusion ? "waiting for decoded video/audio" : "waiting for visible video/audio";
             while ((verifyOcclusion ? video.DecodedFrames : video.PresentedFrames) < 5 || video.PlayedAudioFrames < 4800)
             {
@@ -82,6 +92,14 @@ public sealed partial class MainWindow
                 AppWindow.Show();
             }
             CaptureMeasurements();
+            if (!verifyOcclusion)
+            {
+                discovered = [new ReceiverEndpoint(IPAddress.Parse("192.0.2.10"), 27183, "Synthetic peer", false)];
+                RenderDevices();
+                if (ReceiverList.ItemsSource is not ReceiverRow[] rows || rows.Length != 1 ||
+                    rows[0].Status != L("Available") || rows[0].CanAct)
+                    throw new InvalidOperationException("The discovered peer must be unavailable for sending while receiving.");
+            }
             if (!videoOnly || hardwareSurfaces == 0)
                 throw new InvalidOperationException("Incoming cast did not show hardware-decoded video without the home controls.");
             if (!enteredFullscreen)
@@ -114,7 +132,56 @@ public sealed partial class MainWindow
         {
             while (roles.Role != CastRole.Idle || video.IsAttached)
                 await Task.Delay(25, cleanup.Token);
-            Render();
+            if (!verifyOcclusion)
+            {
+                while (ReceiverList.ItemsSource is not ReceiverRow[] rows ||
+                       rows.Length != 1 || !rows[0].CanAct)
+                    await Task.Delay(25, cleanup.Token);
+                ReceiverList.UpdateLayout();
+                if (source is not null || !ManualConnect.IsEnabled ||
+                    FindReceiverButton(ReceiverList) is not { IsEnabled: true })
+                    throw new InvalidOperationException("Ending reception without a capture source did not enable both sending actions.");
+                var target = discovered.Single();
+                var pickerCalls = 0;
+                await StartSendingAsync(target, () =>
+                {
+                    pickerCalls++;
+                    return Task.CompletedTask;
+                });
+                if (pickerCalls != 1 || source is not null || sending is not null || outgoing is not null || roles.Role != CastRole.Idle)
+                    throw new InvalidOperationException("Cancelling source selection must not start a cast.");
+                await StartSendingAsync(target, () =>
+                {
+                    pickerCalls++;
+                    SetSource(WindowsVideoSource.SelectDefaultDisplay());
+                    discovered = [target with { Busy = true }];
+                    return Task.CompletedTask;
+                });
+                if (pickerCalls != 2 || !HasCaptureSource || sending is not null || outgoing is not null ||
+                    roles.Role != CastRole.Idle || !Problem.IsOpen)
+                    throw new InvalidOperationException("Source selection must recheck the destination before starting a cast.");
+                sourceClosedNotice.Dispose();
+                source?.Dispose();
+                source = null;
+                settings = settings with { EnableAudio = false };
+                discovered = [];
+                Render();
+                using var unavailable = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                unavailable.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+                var port = ((IPEndPoint)unavailable.LocalEndPoint!).Port;
+                var beforeSend = diagnostics.Count;
+                await StartSendingAsync(new(IPAddress.Loopback, port, "Unavailable test receiver", false), () =>
+                {
+                    pickerCalls++;
+                    SetSource(WindowsVideoSource.SelectDefaultDisplay());
+                    return Task.CompletedTask;
+                });
+                if (pickerCalls != 3 || !HasCaptureSource || roles.Role != CastRole.Idle ||
+                    !diagnostics.Skip(beforeSend).Any(detail => detail.Contains("Sender starting:", StringComparison.Ordinal)) ||
+                    !diagnostics.Skip(beforeSend).Any(detail => detail.Contains("SocketException", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("Choosing a source from Send must start the requested connection.");
+            }
+            else Render();
             if (HomePage.Visibility != Visibility.Visible || ReadinessTitle.Text != L("Ready") || video.KeepsDisplayAwake)
                 throw new InvalidOperationException("Ending reception did not restore the ready home and release media resources.");
             if (AppWindow.Presenter.Kind != originalPresenter.Kind ||
@@ -154,14 +221,26 @@ public sealed partial class MainWindow
         }
     }
 
-    private sealed class SyntheticSource : IVideoSource
+    private static Button? FindReceiverButton(DependencyObject root)
+    {
+        if (root is Button { Tag: ReceiverRow { Name: "Synthetic peer" } } button) return button;
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var found = FindReceiverButton(VisualTreeHelper.GetChild(root, index));
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    private sealed class SyntheticSource : IRecoverableVideoSource
     {
         private readonly EncodedVideo[] frames;
+        private int keyRequested;
         public string Codec { get; }
+        public bool SupportsStreamRecovery => true;
         public string EncoderName => "Synthetic fixture (not captured content)";
         public int Width { get; }
         public int Height { get; }
-        public long FirstPtsUs => frames[0].PtsUs;
 
         public SyntheticSource(string path)
         {
@@ -179,17 +258,27 @@ public sealed partial class MainWindow
                 Convert.FromBase64String(frame.GetProperty("data").GetString()!), frame.GetProperty("ptsUs").GetInt64(),
                 Convert.FromBase64String(frame.GetProperty("configuration").GetString()!))).ToArray();
             if (frames.Length is < 1 or > 512) throw new ArgumentException("Invalid synthetic GOP.");
+            if (!VideoBitstream.IsKeyFrame(Codec, frames[0].Data, frames[0].Configuration))
+                throw new ArgumentException("Synthetic GOP must begin with a random-access frame.");
+        }
+
+        public ValueTask RequestKeyFrameAsync(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Interlocked.Exchange(ref keyRequested, 1);
+            return ValueTask.CompletedTask;
         }
 
         public async IAsyncEnumerable<EncodedVideo> ReadFramesAsync([EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            var index = 0;
+            var position = 0;
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var frame = frames[index % frames.Length];
-                yield return frame with { PtsUs = frames[0].PtsUs + index * 1_000_000L / 30 };
-                index++;
+                if (Interlocked.Exchange(ref keyRequested, 0) != 0) position = 0;
+                var frame = frames[position];
+                position = (position + 1) % frames.Length;
+                yield return frame with { PtsUs = SyntheticTimeUs() };
                 await Task.Delay(34, cancellationToken);
             }
         }
@@ -197,18 +286,19 @@ public sealed partial class MainWindow
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class SyntheticAudio(long firstPtsUs) : IAudioSource
+    private static long SyntheticTimeUs() => (long)((Int128)Stopwatch.GetTimestamp() * 1_000_000 / Stopwatch.Frequency);
+
+    private sealed class SyntheticAudio : IAudioSource
     {
         public JsonNode Configuration => JsonData.Object(("codec", "raw"), ("sampleRate", 48000), ("channels", 2),
             ("csd", JsonData.Value(Array.Empty<string>())), ("sampleFormat", "s16le"));
         public void BeginTransmission() { }
         public async IAsyncEnumerable<AudioPacket> ReadPacketsAsync([EnumeratorCancellation] CancellationToken token)
         {
-            long index = 0;
             while (true)
             {
                 token.ThrowIfCancellationRequested();
-                yield return new(new byte[480 * 4], firstPtsUs + index++ * 10_000);
+                yield return new(new byte[480 * 4], SyntheticTimeUs());
                 await Task.Delay(10, token);
             }
         }

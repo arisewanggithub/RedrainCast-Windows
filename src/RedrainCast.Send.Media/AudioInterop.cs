@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 
 namespace RedrainCast.Send.Media;
 
@@ -112,6 +113,7 @@ internal static partial class AudioInterop
     [LibraryImport("ole32.dll")]
     internal static partial int CoCreateInstance(in Guid clsid, nint outer, uint context, in Guid iid, out nint result);
 
+    [SupportedOSPlatform("windows")]
     public static async Task<AudioCom> ActivateLoopbackAsync(CancellationToken token)
     {
         var activation = new ActivationParameters { Type = 1, ProcessId = (uint)Environment.ProcessId, Mode = 1 };
@@ -187,7 +189,19 @@ internal static partial class AudioInterop
         return count;
     }
 
-    public static unsafe RedrainCast.Send.Core.AudioPacket ReadPacket(AudioCom capture, bool first)
+    public static RedrainCast.Send.Core.AudioPacket ReadProcessLoopbackPacket(AudioCom capture, bool first,
+        RedrainCast.Send.Core.CaptureAudioEpoch? evidenceEpoch = null)
+    {
+        try { return ReadProcessLoopbackPacketCore(capture, first, evidenceEpoch); }
+        catch
+        {
+            evidenceEpoch?.Retire("capture read failed");
+            throw;
+        }
+    }
+
+    private static unsafe RedrainCast.Send.Core.AudioPacket ReadProcessLoopbackPacketCore(AudioCom capture, bool first,
+        RedrainCast.Send.Core.CaptureAudioEpoch? evidenceEpoch)
     {
         nint data;
         uint frames, flags;
@@ -197,11 +211,17 @@ internal static partial class AudioInterop
         try
         {
             if (frames is 0 or > 65536 || qpc > long.MaxValue || (flags & 4) != 0)
-                throw new IOException("AUDIO_FAILED: invalid WASAPI packet or capture timestamp.");
-            if (!first && (flags & 1) != 0) throw new IOException("AUDIO_FAILED: WASAPI capture discontinuity.");
+                throw new IOException($"AUDIO_FAILED: invalid WASAPI packet or capture timestamp: frames={frames}, flags={flags}, deviceFrame={position}, qpc100ns={qpc}.");
+            if (!first && (flags & 1) != 0)
+                throw new IOException($"AUDIO_FAILED: WASAPI capture discontinuity: frame={position}, frames={frames}, flags={flags}, qpc100ns={qpc}.");
             var bytes = new byte[frames * 4];
             if ((flags & 2) == 0) Marshal.Copy(data, bytes, 0, bytes.Length);
-            return new(bytes, (long)(qpc / 10));
+            // The virtual process mixer can return a constant position, not a physical device frame clock.
+            return new(bytes, (long)(qpc / 10))
+            {
+                PcmDiscontinuityChecked = true,
+                CaptureEvidence = evidenceEpoch?.Observe(qpc, checked((int)frames), flags, first)
+            };
         }
         finally
         {

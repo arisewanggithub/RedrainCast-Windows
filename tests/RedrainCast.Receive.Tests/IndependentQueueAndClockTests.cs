@@ -6,6 +6,78 @@ namespace RedrainCast.Receive.Tests;
 public sealed class IndependentQueueAndClockTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReversedPresentedAudioCannotLowerRecoveryFloor(bool beginRecovery)
+    {
+        var clock = new PlaybackClock(() => 0);
+        var buffer = new AudioBuffer();
+        var presentation = new AudioPresentation();
+        buffer.Push(new byte[960 * 4], 1_000_000, 960);
+        buffer.Push(new byte[960 * 4], 700_000, 960);
+        presentation.Submit(0, buffer.Pull(960));
+        clock.ObserveAudio(presentation.Current(960).PtsUs!.Value);
+        presentation.Submit(960, buffer.Pull(960));
+        var reversed = presentation.Current(1920);
+        Assert.Equal(720_000, reversed.PtsUs);
+        clock.ObserveAudio(reversed.PtsUs!.Value);
+        if (beginRecovery) clock.BeginAudioRecovery();
+
+        Assert.Equal(1_020_000, clock.AudioRecoveryPositionUs);
+        Assert.Equal(1_020_000, clock.CurrentUs);
+    }
+
+    [Fact]
+    public void AudioRecoveryFloorSurvivesRepeatedRecoveryAndTimestampEdges()
+    {
+        long time = 0;
+        var clock = new PlaybackClock(() => time, audioExpected: true);
+        clock.AnchorVideo(9_000_000);
+        clock.BeginAudioRecovery();
+        Assert.Null(clock.AudioRecoveryPositionUs);
+        clock.ObserveAudio(0);
+        Assert.Equal(0, clock.AudioRecoveryPositionUs);
+        Assert.Throws<ArgumentOutOfRangeException>(() => clock.ObserveAudio(-1));
+        Assert.Equal(0, clock.AudioRecoveryPositionUs);
+
+        clock.ObserveAudio(1_000_000);
+        clock.BeginAudioRecovery();
+        time = 20_000;
+        clock.VideoPresented(90_000_000);
+        clock.BeginAudioRecovery();
+        clock.ObserveAudio(700_000);
+        clock.BeginAudioRecovery();
+        Assert.Equal(1_000_000, clock.AudioRecoveryPositionUs);
+        clock.ObserveAudio(1_000_000);
+        Assert.Equal(1_000_000, clock.AudioRecoveryPositionUs);
+        clock.ObserveAudio(1_100_000);
+        Assert.Equal(1_100_000, clock.AudioRecoveryPositionUs);
+
+        clock.ObserveAudio(long.MaxValue);
+        clock.ObserveAudio(0);
+        clock.BeginAudioRecovery();
+        Assert.Equal(long.MaxValue, clock.AudioRecoveryPositionUs);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RecoverySourceFloorNeverUsesVideoOrDetachedClock(bool previouslyPlayed)
+    {
+        long time = 0;
+        var clock = new PlaybackClock(() => time, audioExpected: true);
+        clock.AnchorVideo(9_000_000);
+        if (previouslyPlayed) clock.ObserveAudio(1_000_000);
+        clock.BeginAudioRecovery();
+        time = 20_000;
+        clock.VideoPresented(90_000_000);
+        clock.BeginAudioRecovery();
+        Assert.Equal(previouslyPlayed ? 1_000_000L : (long?)null, clock.AudioRecoveryPositionUs);
+        clock.ObserveAudio(1_100_000);
+        Assert.Equal(1_100_000, clock.AudioRecoveryPositionUs);
+    }
+
+    [Theory]
     [InlineData(1u, 2u, 768)]
     [InlineData(2u, 1u, 256)]
     public async Task TrackBytePressureDoesNotConsumeHealthyTrackPartition(uint saturated, uint healthy, int bytes)
@@ -47,16 +119,35 @@ public sealed class IndependentQueueAndClockTests
     }
 
     [Fact]
-    public async Task SpanIncludesStartedFrameAtExactHalfSecondBoundary()
+    public async Task SpanCountsWaitingPacketsNotStartedCodecWork()
     {
-        using var queue = new ReceiveQueue(1024, 256, true);
+        using var queue = new ReceiveQueue(1024, 256, true, 500, 500);
         var started = QueueAndTrackTests.Media(0, 2);
         queue.Add(started);
         await queue.TakeAsync(2, default);
         queue.Add(QueueAndTrackTests.Media(500_000, 2));
-        Assert.Throws<ProtocolException>(() => queue.Add(QueueAndTrackTests.Media(500_001, 2)));
+        queue.Add(QueueAndTrackTests.Media(1_000_000, 2));
+        Assert.Throws<ProtocolException>(() => queue.Add(QueueAndTrackTests.Media(1_000_001, 2)));
         queue.Add(QueueAndTrackTests.Media(9_000_000, 1));
         queue.Complete(started);
+    }
+
+    [Theory]
+    [InlineData(250, 1000)]
+    [InlineData(500, 750)]
+    [InlineData(750, 500)]
+    [InlineData(1000, 250)]
+    public void SelectedLimitsBoundEachRawWaitingSpanIncludingReorderedPackets(int videoLimit, int audioLimit)
+    {
+        using var queue = new ReceiveQueue(1024, 256, true, videoLimit, audioLimit);
+        foreach (var (track, limit) in new[] { (1u, videoLimit), (2u, audioLimit) })
+        {
+            queue.Add(QueueAndTrackTests.Media(2_000_000, track));
+            queue.Add(QueueAndTrackTests.Media(2_000_000 - limit * 1000, track));
+            Assert.Equal(limit * 1000, queue.WaitingSnapshot(track).PtsSpanUs);
+            Assert.Equal("CONGESTION", Assert.Throws<ProtocolException>(() =>
+                queue.Add(QueueAndTrackTests.Media(2_000_000 - limit * 1000 - 1, track))).Code);
+        }
     }
 
     [Fact]

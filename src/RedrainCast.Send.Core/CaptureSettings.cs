@@ -9,9 +9,28 @@ namespace RedrainCast.Send.Core;
 public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int VideoBitrate = 8_000_000,
     bool EnableAudio = false, string ReceiverOrientation = "auto", string VideoCodec = "h264",
     bool ShowPlaybackStatistics = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HdrVideoFormat? VideoColor = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HdrVideoFormat? VideoColor = null,
+    bool EnableVideo = true, int VideoQueueLimitMs = 250, int AudioQueueLimitMs = 250,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AllowRemoteLiveTelemetry = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int RemoteLiveDisclosureRevision = 0,
+    string AudioCodec = "opus", int AudioBitrate = 192_000)
 {
+    public const int CurrentRemoteLiveDisclosureRevision = 1;
+
+    [JsonIgnore]
+    public bool AllowRemoteLiveDiagnostics =>
+        AllowRemoteLiveTelemetry && RemoteLiveDisclosureRevision == CurrentRemoteLiveDisclosureRevision;
+
+    public CaptureSettings WithRemoteLiveConsent(bool telemetryAllowed, bool diagnosticRecordsAccepted) =>
+        this with
+        {
+            AllowRemoteLiveTelemetry = telemetryAllowed,
+            RemoteLiveDisclosureRevision = telemetryAllowed && diagnosticRecordsAccepted
+                ? CurrentRemoteLiveDisclosureRevision : 0
+        };
+
     public static IReadOnlyList<int> FpsPresets { get; } = Array.AsReadOnly<int>([0, 15, 24, 25, 30, 48, 50, 60, 90, 120]);
+    public static IReadOnlyList<int> QueueLimitPresets { get; } = Array.AsReadOnly<int>([250, 500, 750, 1000]);
 
     // Positive media-type hint, never a replacement for the uncapped capture limit.
     [JsonIgnore]
@@ -19,12 +38,51 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
 
     public void Validate()
     {
+        if (!EnableVideo && !EnableAudio)
+            throw new ArgumentException("Enable video, audio, or both before sending.");
+        if (!ReceiverOptionProtocol.IsQueueLimit(VideoQueueLimitMs) || !ReceiverOptionProtocol.IsQueueLimit(AudioQueueLimitMs))
+            throw new ArgumentException("Queue limits must be 250, 500, 750 or 1000 ms.");
+        if (EnableAudio && (AudioCodec is not ("aac" or "opus" or "raw") ||
+            (AudioCodec == "raw" ? AudioBitrate <= 0 : AudioBitrate is < 16_000 or > 512_000)))
+            throw new ArgumentException("Choose PCM, AAC or Opus; AAC and Opus require a bitrate from 16000 to 512000 bits/s, and PCM requires a positive saved bitrate.");
+        if (!EnableVideo) return;
         if (MaxSize is < 64 or > 3840 || MaxFps is < 0 or > 120 || VideoBitrate is < 100_000 or > 100_000_000)
             throw new ArgumentException("Size must be 64-3840, FPS uncapped (0) or 1-120 and bitrate 100000-100000000 bits/s.");
         if (ReceiverOrientation is not ("auto" or "landscape" or "portrait"))
             throw new ArgumentException("Invalid receiver orientation.");
         if (VideoCodec is not ("h264" or "h265" or "av1")) throw new ArgumentException("Choose H.264, H.265 or AV1.");
         VideoColor?.Validate(VideoCodec);
+    }
+
+    public sealed class RemoteLiveConsentDraft
+    {
+        public bool TelemetryAllowed { get; private set; }
+        public bool DiagnosticRecordsAccepted { get; private set; }
+
+        public RemoteLiveConsentDraft(CaptureSettings settings)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            TelemetryAllowed = settings.AllowRemoteLiveTelemetry;
+            DiagnosticRecordsAccepted = settings.AllowRemoteLiveDiagnostics;
+        }
+
+        public void SetTelemetryAllowed(bool allowed)
+        {
+            TelemetryAllowed = allowed;
+            if (!allowed) DiagnosticRecordsAccepted = false;
+        }
+
+        public void AcceptDiagnosticRecords()
+        {
+            if (!TelemetryAllowed) throw new InvalidOperationException("Remote telemetry must be enabled first.");
+            DiagnosticRecordsAccepted = true;
+        }
+
+        public CaptureSettings Apply(CaptureSettings settings)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            return settings.WithRemoteLiveConsent(TelemetryAllowed, DiagnosticRecordsAccepted);
+        }
     }
 
     public static CaptureSettings ReadSaved(string json)
@@ -37,7 +95,7 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
             throw new NotSupportedException("Saved settings select an unsupported transport. Only TCP is supported. Open Settings and save to replace them.");
         var settings = document.RootElement.Deserialize(CaptureSettingsJsonContext.Default.CaptureSettings)
             ?? throw new InvalidDataException("Saved sharing settings are empty.");
-        if (settings.VideoColor?.Hdr10 == true)
+        if (settings.EnableVideo && settings.VideoColor?.Hdr10 == true)
             throw new NotSupportedException("Saved native HDR settings require fresh receiver negotiation. Open Settings and save to replace them.");
         settings.Validate();
         return settings;
@@ -66,23 +124,41 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
         return new(settings, dimensionError, bitrateError, fpsError);
     }
 
+    public static bool TryParseAudioBitrate(string bitrateKbps, CultureInfo culture, out int bitrate)
+    {
+        bitrate = 0;
+        const NumberStyles style = NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingWhite |
+                                   NumberStyles.AllowTrailingWhite;
+        if (!decimal.TryParse(bitrateKbps, style, culture, out var kbps) || kbps is < 16m or > 512m ||
+            kbps * 1_000 != decimal.Truncate(kbps * 1_000))
+            return false;
+        bitrate = (int)(kbps * 1_000);
+        return true;
+    }
+
     public JsonObject Request(string hardwareEncoder, ReceiverOptions? effectiveOptions = null, HdrVideoFormat? color = null)
     {
         Validate();
         var format = color ?? VideoColor ?? HdrVideoFormat.Sdr;
-        format.Validate(VideoCodec);
+        if (EnableVideo) format.Validate(VideoCodec);
         var request = JsonData.Object(
             ("video", JsonData.Object(
-                ("codec", VideoCodec), ("encoder", hardwareEncoder), ("bitrate", VideoBitrate),
-                ("maxSize", MaxSize), ("maxFps", MaxFps), ("displayId", 0), ("orientation", "0"),
+                ("enabled", EnableVideo), ("codec", EnableVideo ? VideoCodec : "h264"),
+                ("encoder", EnableVideo ? hardwareEncoder : ""), ("bitrate", EnableVideo ? VideoBitrate : 8_000_000),
+                ("maxSize", EnableVideo ? MaxSize : 1920), ("maxFps", EnableVideo ? MaxFps : 0), ("displayId", 0), ("orientation", "0"),
                 ("crop", null), ("codecOptions", ""))),
-            ("receiverOrientation", ReceiverOrientation),
+            ("receiverOrientation", EnableVideo ? ReceiverOrientation : "auto"),
             ("audio", JsonData.Object(
-                ("enabled", EnableAudio), ("codec", "raw"), ("encoder", ""), ("bitrate", 1_536_000),
+                ("enabled", EnableAudio), ("codec", EnableAudio ? AudioCodec : "raw"),
+                ("encoder", EnableAudio ? AudioCodec switch { "aac" => "aac", "opus" => "libopus", _ => "" } : ""),
+                ("bitrate", EnableAudio && AudioCodec != "raw" ? AudioBitrate : 1_536_000),
                 ("source", "output"), ("codecOptions", ""))));
-        if (effectiveOptions?.PlaybackStats == true)
-            request["receiverOptions"] = ReceiverOptionProtocol.WireValue(effectiveOptions);
-        HdrVideoProtocol.AddFormat(request, format);
+        var options = effectiveOptions ?? new ReceiverOptions(false,
+            EnableVideo ? VideoQueueLimitMs : null, EnableAudio ? AudioQueueLimitMs : null);
+        ReceiverOptionProtocol.RequireTracks(options, EnableVideo, EnableAudio);
+        request["receiverOptions"] = ReceiverOptionProtocol.WireValue(options);
+        if (EnableVideo && EnableAudio) request["videoClock"] = TrackNegotiation.IndependentVideoClock;
+        if (EnableVideo) HdrVideoProtocol.AddFormat(request, format);
         return request;
     }
 

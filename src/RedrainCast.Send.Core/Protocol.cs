@@ -11,7 +11,8 @@ public enum MessageType : ushort
 {
     Hello = 1, SessionRequest = 3, SessionAccept = 4, Reject = 5,
     StreamConfig = 6, StreamReady = 7, VideoFrame = 8, AudioPacket = 9,
-    Status = 10, Error = 11, Ping = 12, Pong = 13, Stop = 14, SessionEnd = 15
+    Status = 10, Error = 11, Ping = 12, Pong = 13, Stop = 14, SessionEnd = 15,
+    AudioRecoveryCommit = 16
 }
 
 public sealed class ProtocolException(string message) : IOException(message);
@@ -19,6 +20,30 @@ public sealed class ProtocolException(string message) : IOException(message);
 public sealed record Message(MessageType Type, long Session, uint Track, uint Generation,
     long PtsUs, uint Flags, byte[] Payload)
 {
+    internal bool InboundControl { get; init; }
+    internal bool? EncoderEpochFirstAccessUnit { get; init; }
+
+    public bool Equals(Message? other) => other is not null &&
+        Type == other.Type && Session == other.Session && Track == other.Track &&
+        Generation == other.Generation && PtsUs == other.PtsUs && Flags == other.Flags &&
+        EqualityComparer<byte[]>.Default.Equals(Payload, other.Payload);
+
+    public override int GetHashCode()
+    {
+        unchecked
+        {
+            const int factor = -1521134295;
+            var hash = EqualityComparer<Type>.Default.GetHashCode(EqualityContract);
+            hash = hash * factor + EqualityComparer<MessageType>.Default.GetHashCode(Type);
+            hash = hash * factor + EqualityComparer<long>.Default.GetHashCode(Session);
+            hash = hash * factor + EqualityComparer<uint>.Default.GetHashCode(Track);
+            hash = hash * factor + EqualityComparer<uint>.Default.GetHashCode(Generation);
+            hash = hash * factor + EqualityComparer<long>.Default.GetHashCode(PtsUs);
+            hash = hash * factor + EqualityComparer<uint>.Default.GetHashCode(Flags);
+            return hash * factor + EqualityComparer<byte[]>.Default.GetHashCode(Payload);
+        }
+    }
+
     public static Message Control(MessageType type, long session, JsonNode payload) =>
         new(type, session, 0, 0, -1, 0, JsonData.Bytes(payload));
 
@@ -27,14 +52,19 @@ public sealed record Message(MessageType Type, long Session, uint Track, uint Ge
     public static Message Control(MessageType type, long session, object payload) =>
         new(type, session, 0, 0, -1, 0, JsonSerializer.SerializeToUtf8Bytes(payload));
 
-    public JsonElement Json() => StrictJson.Parse(Payload);
+    public JsonElement Json() => InboundControl && (Type is MessageType.Hello or MessageType.SessionAccept)
+        ? StrictJson.ParseInboundHandshake(Payload) : StrictJson.Parse(Payload);
 }
 
 public static class StrictJson
 {
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
-    public static JsonElement Parse(ReadOnlySpan<byte> bytes)
+    public static JsonElement Parse(ReadOnlySpan<byte> bytes) => Parse(bytes, false);
+
+    internal static JsonElement ParseInboundHandshake(ReadOnlySpan<byte> bytes) => Parse(bytes, true);
+
+    private static JsonElement Parse(ReadOnlySpan<byte> bytes, bool allowOptionalFlagFloats)
     {
         try
         {
@@ -42,7 +72,7 @@ public static class StrictJson
             using var document = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 32 });
             if (document.RootElement.ValueKind != JsonValueKind.Object)
                 throw new ProtocolException("Expected a JSON object.");
-            Validate(document.RootElement);
+            Validate(document.RootElement, allowOptionalFlagFloats);
             return document.RootElement.Clone();
         }
         catch (Exception error) when (error is JsonException or DecoderFallbackException or InvalidOperationException)
@@ -51,7 +81,7 @@ public static class StrictJson
         }
     }
 
-    private static void Validate(JsonElement value)
+    private static void Validate(JsonElement value, bool allowOptionalFlagFloats = false)
     {
         switch (value.ValueKind)
         {
@@ -60,7 +90,15 @@ public static class StrictJson
                 foreach (var property in value.EnumerateObject())
                 {
                     if (!keys.Add(property.Name)) throw new ProtocolException("Duplicate JSON property.");
-                    Validate(property.Value);
+                    if (allowOptionalFlagFloats &&
+                        (property.Name is "liveDiagnostics" or "liveDiagnosticTail") &&
+                        property.Value.ValueKind == JsonValueKind.Number &&
+                        property.Value.GetRawText().IndexOfAny(['.', 'e', 'E']) >= 0)
+                    {
+                        if (!property.Value.TryGetDouble(out var number) || !double.IsFinite(number))
+                            throw new ProtocolException("Expected a finite optional capability number.");
+                    }
+                    else Validate(property.Value);
                 }
                 break;
             case JsonValueKind.Array:
@@ -104,15 +142,19 @@ public static class StrictJson
 public static class Wire
 {
     public const int HeaderSize = 40;
-    public const int Version = 3;
+    public const int Version = 4;
 
-    public static async ValueTask<Message> ReadAsync(Stream stream, CancellationToken cancellationToken)
+    public static ValueTask<Message> ReadAsync(Stream stream, CancellationToken cancellationToken) =>
+        ReadAsync(stream, Version, cancellationToken);
+
+    internal static async ValueTask<Message> ReadAsync(Stream stream, int version, CancellationToken cancellationToken)
     {
+        ValidateVersion(version);
         var header = new byte[HeaderSize];
         await stream.ReadExactlyAsync(header.AsMemory(0, 4), cancellationToken);
         if (!header.AsSpan(0, 4).SequenceEqual("SCPY"u8)) throw new ProtocolException("Invalid SCPY magic.");
         await stream.ReadExactlyAsync(header.AsMemory(4, 2), cancellationToken);
-        if (BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(4)) != Version)
+        if (BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(4)) != version)
             throw new ProtocolException("Unsupported protocol version.");
         await stream.ReadExactlyAsync(header.AsMemory(6), cancellationToken);
         var type = (MessageType)BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(6));
@@ -125,19 +167,41 @@ public static class Wire
         Validate(type, length, flags, session, track, generation, pts);
         var payload = new byte[(int)length];
         await stream.ReadExactlyAsync(payload, cancellationToken);
-        var message = new Message(type, session, track, generation, pts, flags, payload);
+        var message = new Message(type, session, track, generation, pts, flags, payload) { InboundControl = true };
         if (type is not (MessageType.VideoFrame or MessageType.AudioPacket)) _ = message.Json();
         return message;
     }
 
-    public static async ValueTask WriteAsync(Stream stream, Message message, CancellationToken cancellationToken)
+    public static ValueTask WriteAsync(Stream stream, Message message, CancellationToken cancellationToken) =>
+        WriteAsync(stream, message, Version, cancellationToken);
+
+    internal static byte[] PrepareDiagnosticStatusFrame(long session, ReadOnlySpan<byte> payload)
     {
+        ValidateVersion(Version);
+        Validate(MessageType.Status, checked((uint)payload.Length), 0, session, 0, 0, -1);
+        if (session <= 0) throw new ProtocolException("Diagnostic STATUS requires a session.");
+        var frozen = payload.ToArray();
+        _ = StrictJson.Parse(frozen);
+        var frame = new byte[HeaderSize + frozen.Length];
+        "SCPY"u8.CopyTo(frame);
+        BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(4), Version);
+        BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(6), (ushort)MessageType.Status);
+        BinaryPrimitives.WriteUInt32BigEndian(frame.AsSpan(8), (uint)frozen.Length);
+        BinaryPrimitives.WriteInt64BigEndian(frame.AsSpan(16), session);
+        BinaryPrimitives.WriteInt64BigEndian(frame.AsSpan(32), -1);
+        frozen.CopyTo(frame, HeaderSize);
+        return frame;
+    }
+
+    internal static async ValueTask WriteAsync(Stream stream, Message message, int version, CancellationToken cancellationToken)
+    {
+        ValidateVersion(version);
         Validate(message.Type, (uint)message.Payload.Length, message.Flags, message.Session,
             message.Track, message.Generation, message.PtsUs);
-        if (message.Type is not (MessageType.VideoFrame or MessageType.AudioPacket)) _ = message.Json();
+        if (message.Type is not (MessageType.VideoFrame or MessageType.AudioPacket)) _ = StrictJson.Parse(message.Payload);
         var header = new byte[HeaderSize];
         "SCPY"u8.CopyTo(header);
-        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4), Version);
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4), (ushort)version);
         BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(6), (ushort)message.Type);
         BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(8), (uint)message.Payload.Length);
         BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(12), message.Flags);
@@ -149,12 +213,18 @@ public static class Wire
         await stream.WriteAsync(message.Payload, cancellationToken);
     }
 
+    private static void ValidateVersion(int version)
+    {
+        if (version != Version)
+            throw new ProtocolException("Unsupported protocol version.");
+    }
+
     private static void Validate(MessageType type, uint length, uint flags, long session,
         uint track, uint generation, long pts)
     {
         if (!Enum.IsDefined(type)) throw new ProtocolException("Unknown or reserved message type.");
         var media = type is MessageType.VideoFrame or MessageType.AudioPacket;
-        var tracked = media || type is MessageType.StreamConfig or MessageType.StreamReady;
+        var tracked = media || type is MessageType.StreamConfig or MessageType.StreamReady or MessageType.AudioRecoveryCommit;
         var limit = type switch
         {
             MessageType.VideoFrame => 4 * 1024 * 1024,
@@ -167,8 +237,10 @@ public static class Wire
             throw new ProtocolException("Invalid track or generation.");
         if (type == MessageType.VideoFrame && track != 1 || type == MessageType.AudioPacket && track != 2)
             throw new ProtocolException("Media is on the wrong track.");
+        if (type == MessageType.AudioRecoveryCommit && track != 2)
+            throw new ProtocolException("Audio recovery commit requires track 2.");
         if (media ? pts < 0 : pts != -1) throw new ProtocolException("Invalid timestamp.");
-        if (flags != 0 && !(type == MessageType.VideoFrame && flags == 1))
+        if (flags != 0 && (type != MessageType.VideoFrame || flags > 7))
             throw new ProtocolException("Invalid flags.");
     }
 }

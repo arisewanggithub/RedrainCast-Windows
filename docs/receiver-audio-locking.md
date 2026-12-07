@@ -12,6 +12,52 @@ retains its own bounded FIFO guard; the producer and worker share only those
 short FIFO operations. Lock order is producer, control, then FIFO/device or
 presentation. No path acquires the producer gate from the control gate.
 
+Health and diagnostic requests acquire explicit observation leases, then perform
+WASAPI health work and regulator/output diagnostic callbacks outside the
+producer/control gates. Diagnostic formatting uses copied producer scalars;
+regulator diagnostics use the thread-safe FIFO snapshot and an immutable
+compensation observation. WASAPI diagnostics copy device scalars briefly under
+its gate, then format outside. Default-endpoint enumeration also runs outside the
+output's device gate. Clock/padding reads and writes still serialize on that
+device gate. Retirement asynchronously joins active observations before disposing
+the output and regulator; a blocked callback or uncancellable native health call
+can therefore delay its caller and retirement, but does not own the
+producer/control gates or hold the refill gate across endpoint enumeration.
+Retirement's final clock sampling remains protected by its ownership gates.
+These changes do not make native calls cancellable or certify real-device
+latency.
+
+The session watchdog does not invoke native health work. Per-track watchdogs
+check recovery/presentation deadlines and schedule at most one outstanding
+native health observation each. A blocked audio observation cannot occupy the
+video or control watchdog, and a blocked video observation cannot prevent audio
+deadline checks. Native observations run separately from the PCM refill worker.
+Their ten-second observation bound reports failure but does not pretend the
+native call was cancelled; overall retirement still joins the real task before
+disposing playback resources.
+Health observations retain their recovery epoch through result consumption.
+Failures from retired epochs are logged rather than applied to a replacement;
+current native faults and attempt deadlines retire only the affected V4 lane.
+Control transport and authenticated protocol failures remain session-fatal.
+An intentionally aborted media socket is no longer a current lane as soon as
+its transport cancellation is requested. Read failures caused by that local
+retirement must not turn recovery of one track into a fatal control-session error.
+Fatal control delivery uses transport/queue diagnostics only and never
+waits for playback diagnostic callbacks.
+
+The refill worker publishes immutable audio statistics after its device/FIFO
+work. UI statistics reads load that snapshot without acquiring audio or native
+device gates. Replacement and disposal clear the snapshot, and retired workers
+cannot publish into a new output epoch.
+
+V4 native retirement joins the actual outstanding health task and the track's
+configure/present owner before releasing its native slot. Replacement
+construction waits outside that slot's semaphore, avoiding a join cycle.
+Blocked retirement retains the affected slot while the sibling track continues;
+only genuine successful cleanup releases it. A cleanup exception or actual join
+timeout quarantines the slot permanently. Cancellation and an elapsed attempt
+deadline are not native completion or proof of cleanup failure.
+
 Configure/dispose operations are serialized separately. Retirement first waits
 for the native producer owner, then detaches the generation under the control
 gate. Immediate retirement also cancels there, so a block already pulled by the
@@ -25,8 +71,30 @@ WASAPI refill/start remain on the existing dedicated audio worker; position read
 continue using the existing synchronized device clock calculation. Event-driven
 device waits, coalesced startup signals, FIFO limits, target adaptation, nominal
 48 kHz rate, FFmpeg resampler source-interval accounting, and late/monotonic clock
-semantics are unchanged. Suspension/session stop synchronize with write/start;
-no try-lock refill skipping, fallback renderer or extra PCM queue is introduced.
+semantics are unchanged. Session stop atomically fences new native-write admission;
+an already admitted write remains owned by the worker and is joined before native
+resources are disposed. Recovery suspension and reconfiguration retain their
+existing write/start synchronization. No try-lock refill skipping, fallback
+renderer or extra PCM queue is introduced.
+
+Compressed audio configurations use `audioRecovery:"deferred-v1"`. After READY,
+the ordered control commit identifies the first selected access unit and whether
+it is the encoder epoch's first. A new decoder applies Opus preSkip once for an
+initial access unit, not again for a midstream attachment; AAC retains its own
+codec initialization. Bounded codec warmup precedes ordinary output. The
+commit timestamp is a packet marker, not a decoded PCM source cutoff, so it
+does not trim decoded PCM using an assumed encoder-to-source mapping.
+
+Compressed audio COMPLETE is current-epoch lifecycle progress after an actual
+native output write containing decoded PCM. Decoded digital silence counts;
+synthetic underrun padding alone does not. It does not claim that a particular
+source sample was presented or heard. The output worker's estimated playback
+clock remains a playback estimate, not recovery proof. RAW audio retains its existing recovery floor and lifecycle
+behavior. Video timestamps do not control audio recovery.
+Audio replacement uses a new media incarnation with one configuration per
+lane. Replacement is native midstream reconstruction even without an explicit
+RAW cutoff, and requires fresh incarnation-owned presentation proof; replacing
+the transport alone does not increment the sender's encoder generation.
 
 The audio coordinator tests link the production `AudioPlayback` against
 deterministic native-boundary doubles and run as a separate CI test project:
@@ -41,6 +109,9 @@ dotnet build src\RedrainCast.App\RedrainCast.App.csproj -r win-arm64 -p:Platform
 Tests pause decoding/conversion while queued PCM refills, read source position,
 retire in-flight output, cancel configuration/decode, check exact-once ownership,
 reset/drain partial startup PCM, and exercise coalesced startup/device wakes.
+The paused-producer retirement test verifies queued refill before requesting
+session stop, then verifies the stopped worker cannot write again while disposal
+waits for the native producer. It does not require refill after the stop fence.
 Real-device verification still requires a separately authorized deployment and
 cast: inspect output-loop/write gaps and FIFO silence during decode pressure,
 then verify audible startup, recovery, normal drain, stop and endpoint errors.

@@ -18,8 +18,8 @@ public sealed class CodecSettingsWiringTests
         var start = source.IndexOf("private async Task ShowSharingSettingsAsync()", StringComparison.Ordinal);
         var save = source.IndexOf("dialog.PrimaryButtonClick +=", start, StringComparison.Ordinal);
         var dialog = source[start..save];
-        Assert.Contains("ItemsSource = codecSelection.Choices", dialog);
-        Assert.Contains("SelectedItem = codecSelection.Find(settings.VideoCodec)", dialog);
+        Assert.Contains("ItemsSource = codecSelection?.Choices", dialog);
+        Assert.Contains("SelectedItem = codecSelection?.Find(settings.VideoCodec)", dialog);
         Assert.Contains("codecSelection.SavedSelectionMessage(settings.VideoCodec)", dialog);
         Assert.Contains("dialog.CloseButtonClick += (_, _) => cancelled = true", dialog);
         Assert.DoesNotContain("File.Write", dialog);
@@ -35,9 +35,62 @@ public sealed class CodecSettingsWiringTests
         Assert.True(refresh > save && cancel > refresh && validate > cancel && write > validate && move > write && update > move);
         Assert.Contains("codec.SelectedItem as CodecChoice", source[save..validate]);
         Assert.Contains("click.Cancel = true;", source[cancel..validate]);
-        Assert.Contains("settingsErrorKey = error is ArgumentException ? \"SettingsValidation\" : \"RetryAction\";", source[update..]);
+        Assert.Contains("error is ArgumentException ? \"SettingsValidation\" : \"RetryAction\";", source[update..]);
         Assert.Contains("RefreshSettingsLabels();", source[update..]);
         Assert.Contains("ReportAction(error, settingsErrorKey!, 0.1m.ToString(editCulture));", source[update..]);
+    }
+
+    [Fact]
+    public void AudioOnlySkipsVideoMetadataAndRetainsVideoPreferencesWhileSavingQueueSelection()
+    {
+        var source = Source;
+        var start = source.IndexOf("private async Task ShowSharingSettingsAsync()", StringComparison.Ordinal);
+        var dialog = source[start..source.IndexOf("private void LoadSettings()", start, StringComparison.Ordinal)];
+        Assert.Contains("if (settings.EnableVideo)", dialog);
+        Assert.Contains("catch (Exception error) { ReportAction(error, \"SettingsUnavailable\"); }", dialog);
+        var save = dialog[dialog.IndexOf("dialog.PrimaryButtonClick +=", StringComparison.Ordinal)..];
+        Assert.Contains("if (videoEnabled)", save);
+        Assert.Contains("next = settings with { EnableVideo = false, EnableAudio = true", save);
+        Assert.Contains("VideoQueueLimitMs = videoEnabled ?", save);
+        Assert.Contains(": settings.VideoQueueLimitMs", save);
+        Assert.Contains("AudioQueueLimitMs = audioEnabled ?", save);
+        Assert.Contains(": settings.AudioQueueLimitMs", save);
+        Assert.Contains("next.Validate();", save);
+        Assert.Contains("RefreshSourceLabel();", save);
+        Assert.Contains("Render();", save);
+    }
+
+    [Fact]
+    public void AudioChoicesAreGroupedHiddenWithTheirTrackAndPersistedWithoutResettingDisabledPreferences()
+    {
+        var source = Source;
+        var start = source.IndexOf("private async Task ShowSharingSettingsDialogAsync(", StringComparison.Ordinal);
+        var end = source.IndexOf("private void LoadSettings()", start, StringComparison.Ordinal);
+        var dialog = source[start..end];
+        Assert.Contains("Tag = \"opus\", Content = \"Opus\"", dialog);
+        Assert.Contains("Tag = \"aac\", Content = \"AAC\"", dialog);
+        Assert.Contains("SelectedValue = settings.AudioCodec", dialog);
+        Assert.Contains("settings.AudioCodec == \"raw\" && settings.AudioBitrate is < 16_000 or > 512_000", dialog);
+        Assert.Contains("Tag = \"raw\", Content = \"PCM\"", dialog);
+        Assert.DoesNotContain("if (settings.AudioCodec == \"raw\")", dialog);
+        Assert.Contains("audioBitrate.Visibility = audioCodec.SelectedValue is \"raw\" ? Visibility.Collapsed : Visibility.Visible", dialog);
+        Assert.Contains("videoGroup.Children.Add(element)", dialog);
+        Assert.Contains("audioGroup.Children.Add(element)", dialog);
+        Assert.Contains("videoGroup.Visibility = videoEnabled ? Visibility.Visible : Visibility.Collapsed", dialog);
+        Assert.Contains("audioGroup.Visibility = audioEnabled ? Visibility.Visible : Visibility.Collapsed", dialog);
+        Assert.Contains("var selectedAudioCodec = settings.AudioCodec;", dialog);
+        Assert.Contains("var selectedAudioBitrate = settings.AudioBitrate;", dialog);
+        Assert.Contains("if (audioEnabled)", dialog);
+        Assert.Contains("CaptureSettings.TryParseAudioBitrate(audioBitrate.Text, editCulture, out var compressedBitrate)", dialog);
+        Assert.Contains("selectedAudioBitrate = compressedBitrate;", dialog);
+        Assert.Contains("selected != \"raw\" || settings.AudioCodec != \"raw\" || audioBitrate.Text != initialAudioBitrateText", dialog);
+        Assert.Contains("throw new UiActionException(\"AudioSettingsValidation\")", dialog);
+        Assert.Contains("AudioCodec = selectedAudioCodec, AudioBitrate = selectedAudioBitrate", dialog);
+        Assert.Contains("new WindowsAudioSource(selectedSettings.AudioCodec, selectedSettings.AudioBitrate)", source);
+        var labels = dialog[dialog.IndexOf("void RefreshSettingsLabels()", StringComparison.Ordinal)..
+            dialog.IndexOf("remoteLive.Checked +=", StringComparison.Ordinal)];
+        Assert.DoesNotContain("audioBitrate.Text =", labels);
+        Assert.DoesNotContain("audioCodec.SelectedValue =", labels);
     }
 
     [Fact]

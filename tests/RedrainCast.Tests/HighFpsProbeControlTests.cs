@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading.Channels;
 using RedrainCast.App;
+using RedrainCast.Protocol;
 using RedrainCast.Receive.Core;
 using Xunit;
 
@@ -73,23 +74,27 @@ public sealed class HighFpsProbeControlTests
         receiver.Start(false);
         using var controlSocket = new TcpClient { NoDelay = true };
         using var video = new TcpClient { NoDelay = true };
-        using var audio = new TcpClient { NoDelay = true };
         await controlSocket.ConnectAsync(IPAddress.Loopback, receiver.Port, limit.Token);
         var control = new HighFpsProbeControl(controlSocket.GetStream(), fps);
         try
         {
             await control.SendAsync(Packet.Control(PacketType.Hello, 0,
-                new { role = "sender", versions = new[] { 3 }, name = "Synthetic probe" }), limit.Token);
-            await control.ReadAsync(PacketType.Hello, limit.Token);
+                JsonData.Object(("role", "sender"), ("versions", JsonData.Value(new[] { 4 })),
+                    ("name", "Synthetic probe"), ("streamRecovery", true), ("streamRecoveryVersion", 2),
+                    ("audioRecoveryCommitRevision", 2),
+                    ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue))), limit.Token);
+            var hello = await control.ReadAsync(PacketType.Hello, limit.Token);
+            var options = ReceiverOptionProtocol.Capabilities(hello.Object()).Select(false, true, false, 250, 250);
             await control.SendAsync(Packet.Control(PacketType.SessionRequest, fps,
-                new RedrainCast.Send.Core.CaptureSettings(MaxFps: fps, EnableAudio: false).Request("Explicit fake")), limit.Token);
+                new RedrainCast.Send.Core.CaptureSettings(MaxFps: fps, EnableAudio: false).Request("Explicit fake", options)), limit.Token);
             var accepted = await control.ReadAsync(PacketType.SessionAccept, limit.Token);
+            ReceiverOptionProtocol.RequireAcknowledgement(accepted.Object(), options);
             var mediaToken = JsonObject.Text(accepted.Object(), "mediaToken", 64);
-            foreach (var (socket, channel) in new[] { (video, "video"), (audio, "audio") })
+            foreach (var (socket, channel) in new[] { (video, "video") })
             {
                 await socket.ConnectAsync(IPAddress.Loopback, receiver.Port, limit.Token);
                 await Wire.WriteAsync(socket.GetStream(), Packet.Control(PacketType.Hello, fps,
-                    new { role = "media", channel, token = mediaToken }), limit.Token);
+                    new { role = "media", channel, token = mediaToken, incarnation = 1 }), limit.Token);
                 Assert.Equal(PacketType.Hello, (await Wire.ReadAsync(socket.GetStream(), limit.Token)).Type);
             }
             // SESSION_ACCEPT precedes watchdog startup; wait for the heartbeat, not its nominal due time.
@@ -97,10 +102,8 @@ public sealed class HighFpsProbeControlTests
                 await Task.Delay(10, limit.Token);
             Assert.Contains(control.Journal, entry => entry.StartsWith("TX Pong", StringComparison.Ordinal));
             var videoEnded = video.GetStream().ReadAsync(new byte[1], limit.Token).AsTask();
-            var audioEnded = audio.GetStream().ReadAsync(new byte[1], limit.Token).AsTask();
             await control.SendAsync(Packet.Control(PacketType.Stop, fps, new { reason = "test" }), limit.Token);
             Assert.Equal(0, await videoEnded);
-            Assert.Equal(0, await audioEnded);
             Assert.Equal(fps, (await control.ReadAsync(PacketType.SessionEnd, limit.Token)).Session);
             while (receiver.IsBusy) await Task.Delay(10, limit.Token);
             var journal = control.Journal;
@@ -110,7 +113,6 @@ public sealed class HighFpsProbeControlTests
         finally
         {
             video.Dispose();
-            audio.Dispose();
             await control.DisposeAsync();
         }
     }
@@ -118,13 +120,24 @@ public sealed class HighFpsProbeControlTests
     private sealed class FakeFactory : IPlaybackFactory
     {
         public string Description => "EXPLICIT FAKE outputs; no native media or capture";
+        public bool SupportsStreamRecovery => true;
+        public ReceiverOptionCapabilities ReceiverOptions => ReceiverOptionCapabilities.Implemented;
         public ValueTask<IPlayback> OpenAsync(CastRequest request, CancellationToken token) =>
             ValueTask.FromResult<IPlayback>(new FakePlayback());
     }
 
-    private sealed class FakePlayback : IPlayback
+    private sealed class FakePlayback : IStreamRecoveryPlayback
     {
         public ValueTask ConfigureAsync(Packet packet, CancellationToken token) => ValueTask.CompletedTask;
+        public ValueTask ConfigureRecoveryAsync(Packet video, Packet? audio, bool midstream, CancellationToken token) =>
+            ValueTask.CompletedTask;
+        public ValueTask ConfigureRecoveryTrackAsync(Packet configuration, bool midstream, CancellationToken token) =>
+            ValueTask.CompletedTask;
+        public long? SourcePositionUs => null;
+        public long? DecodedRecoveryKeyPtsUs => null;
+        public long? FirstRecoverySourceAudioPtsUs => null;
+        public void SetRecoveryKey(long pts) { }
+        public void SetAudioRecoveryCutoff(long pts) { }
         public ValueTask PresentAsync(Packet packet, CancellationToken token) => ValueTask.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

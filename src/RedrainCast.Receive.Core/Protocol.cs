@@ -11,7 +11,8 @@ public enum PacketType : ushort
 {
     Hello = 1, SessionRequest = 3, SessionAccept = 4, Reject = 5,
     StreamConfig = 6, StreamReady = 7, VideoFrame = 8, AudioPacket = 9,
-    Status = 10, Error = 11, Ping = 12, Pong = 13, Stop = 14, SessionEnd = 15
+    Status = 10, Error = 11, Ping = 12, Pong = 13, Stop = 14, SessionEnd = 15,
+    AudioRecoveryCommit = 16
 }
 
 public sealed class ProtocolException(string message, string code = "PROTOCOL") : IOException(message)
@@ -32,20 +33,24 @@ public sealed record Packet(PacketType Type, long Session, uint Track, uint Gene
     public static Packet Control(PacketType type, long session, object body) =>
         new(type, session, 0, 0, -1, 0, JsonSerializer.SerializeToUtf8Bytes(body));
 
-    public JsonElement Object() => JsonObject.Parse(Payload);
+    public JsonElement Object() => JsonObject.Parse(Payload, Type == PacketType.Hello);
 }
 
 public static class JsonObject
 {
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
-    public static JsonElement Parse(ReadOnlySpan<byte> payload)
+    public static JsonElement Parse(ReadOnlySpan<byte> payload, bool hello = false)
     {
         try
         {
             using var document = JsonDocument.Parse(Utf8.GetString(payload),
                 new JsonDocumentOptions { MaxDepth = 32 });
             Require(document.RootElement.ValueKind == JsonValueKind.Object, "Expected JSON object.");
+            if (hello && document.RootElement.TryGetProperty("audioRecoveryCommitRevision", out var revision))
+                Require(revision.ValueKind == JsonValueKind.Number &&
+                    revision.GetRawText() == RedrainCast.Protocol.StreamRecovery.AudioCommitRevision.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    "Protocol v4 requires audioRecoveryCommitRevision 2.", "VERSION");
             Validate(document.RootElement);
             return document.RootElement.Clone();
         }
@@ -117,13 +122,14 @@ public static class JsonObject
 
 public static class Wire
 {
-    public const int Version = 3;
+    public const int Version = 4;
     public const int HeaderSize = 40;
 
     public static async ValueTask<Packet> ReadAsync(Stream input, CancellationToken cancellationToken = default,
         Action<Packet, int, int>? payloadProgress = null,
-        Action<VideoReadObservation>? diagnostic = null, long readId = 0)
+        Action<VideoReadObservation>? diagnostic = null, long readId = 0, int version = Version)
     {
+        RequireSupportedVersion(version);
         var observation = diagnostic is null ? null : new VideoReadDiagnostic(readId, diagnostic);
         observation?.Record("read_begin");
         var phase = "header";
@@ -138,8 +144,8 @@ public static class Wire
             JsonObject.Require(header.AsSpan(0, 4).SequenceEqual("SCPY"u8), "Invalid magic.");
             if (observation is null) await ReadExactlyAsync(input, header.AsMemory(4, 2), cancellationToken);
             else await observation.ReadHeaderAsync(input, header.AsMemory(4, 2), cancellationToken);
-            JsonObject.Require(BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(4)) == Version,
-                "Protocol version 3 required.", "VERSION");
+            JsonObject.Require(BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(4)) == version,
+                $"Protocol version {version} required.", "VERSION");
             if (observation is null) await ReadExactlyAsync(input, header.AsMemory(6), cancellationToken);
             else await observation.ReadHeaderAsync(input, header.AsMemory(6), cancellationToken);
             var packet = new Packet((PacketType)BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(6)),
@@ -190,13 +196,15 @@ public static class Wire
     internal static ValueTask ReadExactlyAsync(Stream input, Memory<byte> bytes, CancellationToken token) =>
         RedrainCast.Media.MediaLaneThread.ReadExactlyAsync(input, bytes, token);
 
-    public static async ValueTask WriteAsync(Stream output, Packet packet, CancellationToken cancellationToken = default)
+    public static async ValueTask WriteAsync(Stream output, Packet packet, CancellationToken cancellationToken = default,
+        int version = Version)
     {
+        RequireSupportedVersion(version);
         Validate(packet, (uint)packet.Payload.Length);
         if (!IsMedia(packet.Type)) _ = packet.Object();
         var header = new byte[HeaderSize];
         "SCPY"u8.CopyTo(header);
-        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4), Version);
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4), (ushort)version);
         BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(6), (ushort)packet.Type);
         BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(8), (uint)packet.Payload.Length);
         BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(12), packet.Flags);
@@ -208,13 +216,19 @@ public static class Wire
         await output.WriteAsync(packet.Payload, cancellationToken);
     }
 
+    private static void RequireSupportedVersion(int version)
+    {
+        if (version != Version)
+            throw new ArgumentOutOfRangeException(nameof(version));
+    }
+
     public static bool IsMedia(PacketType type) => type is PacketType.VideoFrame or PacketType.AudioPacket;
 
     private static void Validate(Packet packet, uint length)
     {
         JsonObject.Require(Enum.IsDefined(packet.Type), "Unknown or reserved packet type.");
         var media = IsMedia(packet.Type);
-        var tracked = media || packet.Type is PacketType.StreamConfig or PacketType.StreamReady;
+        var tracked = media || packet.Type is PacketType.StreamConfig or PacketType.StreamReady or PacketType.AudioRecoveryCommit;
         var maximum = packet.Type switch
         {
             PacketType.VideoFrame => 4 * 1024 * 1024,
@@ -228,6 +242,8 @@ public static class Wire
             : packet.Track == 0 && packet.Generation == 0, "Invalid track/generation.");
         JsonObject.Require(packet.Type != PacketType.VideoFrame || packet.Track == 1, "Video requires track 1.");
         JsonObject.Require(packet.Type != PacketType.AudioPacket || packet.Track == 2, "Audio requires track 2.");
+        JsonObject.Require(packet.Type != PacketType.AudioRecoveryCommit || packet.Track == 2,
+            "Audio recovery commit requires track 2.");
         JsonObject.Require(media ? packet.PtsUs >= 0 : packet.PtsUs == -1, "Invalid PTS.");
         JsonObject.Require(packet.Flags == 0 || packet.Type == PacketType.VideoFrame && packet.Flags <= 7,
             "Invalid flags.");

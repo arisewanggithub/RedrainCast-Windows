@@ -93,4 +93,27 @@ public sealed class ReceiveDiagnosticsTests
         diagnostics.Received(Media(2, 10000), 20);
         Assert.Contains("gapScheduling=[below100ms]", diagnostics.Diagnostics);
     }
+
+    [Fact]
+    public void GapEvidenceIsCapturedWithoutProducerStringAllocations()
+    {
+        long at = 0;
+        var diagnostics = new ReceiveDiagnostics(() => at);
+        var packet = Media(1, 0);
+        for (var index = 0; index < 32; index++)
+        {
+            at += index + 100;
+            diagnostics.Received(packet, 0);
+        }
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var index = 0; index < 100; index++)
+        {
+            at += index + 1000;
+            diagnostics.Received(packet, 0);
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+        Assert.Contains("gapMaxMs=1099", diagnostics.Diagnostics);
+        Assert.Contains("gapScheduling=[processors=", diagnostics.Diagnostics);
+    }
 }

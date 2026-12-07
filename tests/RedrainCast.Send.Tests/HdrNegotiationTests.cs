@@ -23,7 +23,7 @@ public sealed class HdrNegotiationTests
         public TaskCompletionSource PreparationRetired { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource CaptureStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int ConfigureCalls, PrepareCalls;
-        public bool SupportsStreamRecovery { get; init; }
+        public bool SupportsStreamRecovery { get; init; } = true;
         public ValueTask RequestKeyFrameAsync(CancellationToken token) => ValueTask.CompletedTask;
         public HdrVideoFormat ColorFormat { get; private set; } = HdrVideoFormat.Sdr;
         public bool Configured, Prepared, Started, Disposed;
@@ -66,7 +66,9 @@ public sealed class HdrNegotiationTests
     }
 
     private static JsonObject Hello() => JsonData.Object(("role", "receiver"),
-        ("versions", JsonData.Value(new[] { 3 })), ("name", "Fixture peer"));
+        ("versions", JsonData.Value(new[] { 4 })), ("name", "Fixture peer"),
+        ("streamRecovery", true), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 2), ("videoClockVersion", 1),
+        ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
 
     private static async Task ReplyHello(NetworkStream stream, JsonObject response, CancellationToken token)
     {
@@ -94,7 +96,8 @@ public sealed class HdrNegotiationTests
         using var peer = await listener.AcceptTcpClientAsync(timeout.Token);
         var stream = peer.GetStream();
         await Wire.ReadAsync(stream, timeout.Token);
-        var response = JsonData.Object(("role", "receiver"), ("versions", JsonData.Value(new[] { 3 })), ("name", "HDR peer"));
+        var response = Hello();
+        response["receiverOptions"] = ReceiverOptionCapabilities.Implemented.WireValue;
         response["receiveCapabilities"] = new HdrReceiverCapabilities(true, true, true).WireValue;
         await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0, response), timeout.Token);
         var request = await Wire.ReadAsync(stream, timeout.Token);
@@ -107,24 +110,18 @@ public sealed class HdrNegotiationTests
     }
 
     [Theory]
-    [InlineData(false, false, false, false, 60)]
-    [InlineData(true, false, true, false, 60)]
-    [InlineData(false, true, true, false, 60)]
-    [InlineData(false, false, false, true, 60)]
-    [InlineData(true, false, true, true, 60)]
-    [InlineData(false, true, true, true, 60)]
-    [InlineData(false, false, false, false, 0)]
-    [InlineData(true, false, true, false, 0)]
-    [InlineData(false, true, true, false, 0)]
-    [InlineData(false, false, false, true, 0)]
-    [InlineData(true, false, true, true, 0)]
-    [InlineData(false, true, true, true, 0)]
-    public async Task HdrModeIsChosenFromHelloBeforePreparingCapture(bool native, bool conversion, bool expectedHdr, bool recovery, int fps)
+    [InlineData(false, false, false, 60)]
+    [InlineData(true, false, true, 60)]
+    [InlineData(false, true, true, 60)]
+    [InlineData(false, false, false, 0)]
+    [InlineData(true, false, true, 0)]
+    [InlineData(false, true, true, 0)]
+    public async Task HdrModeIsChosenFromHelloBeforePreparingCapture(bool native, bool conversion, bool expectedHdr, int fps)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        var source = new Source { SupportsStreamRecovery = recovery };
+        var source = new Source();
         var notices = new List<string>();
         var run = new SenderSession().RunAsync(new(IPAddress.Loopback,
             ((IPEndPoint)listener.LocalEndpoint).Port, "HDR peer", false),
@@ -135,14 +132,10 @@ public sealed class HdrNegotiationTests
         Assert.Equal(1, hello.Json().GetProperty("hdrVideoVersion").GetInt32());
         Assert.True(StrictJson.Boolean(hello.Json(), "uncappedFps"));
         Assert.False(source.Prepared);
-        var response = JsonData.Object(("role", "receiver"), ("versions", JsonData.Value(new[] { 3 })), ("name", "HDR peer"));
+        var response = Hello();
+        response["receiverOptions"] = ReceiverOptionCapabilities.Implemented.WireValue;
         response["receiveCapabilities"] = new HdrReceiverCapabilities(true, native, conversion).WireValue;
         response["uncappedFps"] = true;
-        if (recovery)
-        {
-            response["streamRecovery"] = true;
-            response["streamRecoveryVersion"] = 2;
-        }
         await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0, response), timeout.Token);
         var request = await Wire.ReadAsync(stream, timeout.Token);
         Assert.Equal(MessageType.SessionRequest, request.Type);
@@ -172,7 +165,7 @@ public sealed class HdrNegotiationTests
         var stream = peer.GetStream();
         await Wire.ReadAsync(stream, timeout.Token);
         await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0,
-            JsonData.Object(("role", "receiver"), ("versions", JsonData.Value(new[] { 3 })), ("name", "Legacy peer"))), timeout.Token);
+            Hello()), timeout.Token);
         await Assert.ThrowsAsync<EndOfStreamException>(() => Wire.ReadAsync(stream, timeout.Token).AsTask());
         using var finalPeer = await listener.AcceptTcpClientAsync(timeout.Token);
         var finalStream = finalPeer.GetStream();
@@ -246,10 +239,10 @@ public sealed class HdrNegotiationTests
             if (!modern) Assert.False(request.Json().TryGetProperty("videoColor", out _));
             Assert.False(source.Started);
             var acceptance = JsonData.Object(("tracks", JsonData.Value(new[] { 1 })), ("mediaToken", new string('A', 64)));
+            acceptance["receiverOptions"] = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 250));
             if (modern) HdrVideoProtocol.AddFormat(acceptance, source.ColorFormat);
             await Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, request.Session, acceptance), timeout.Token);
             using var video = await AcceptMedia("video");
-            using var audio = await AcceptMedia("audio");
             await source.CaptureStarted.Task.WaitAsync(timeout.Token);
             stop.Cancel();
             Assert.Equal(MessageType.Stop, (await Wire.ReadAsync(stream, timeout.Token)).Type);
@@ -271,7 +264,7 @@ public sealed class HdrNegotiationTests
                     Assert.Equal(request.Session, hello.Session);
                     Assert.Equal(channel, hello.Json().GetProperty("channel").GetString());
                     await Wire.WriteAsync(media.GetStream(), Message.Control(MessageType.Hello, request.Session,
-                        new { channel }), timeout.Token);
+                        new { channel, incarnation = 1 }), timeout.Token);
                     return media;
                 }
                 catch { media.Dispose(); throw; }
@@ -339,20 +332,30 @@ public sealed class HdrNegotiationTests
         var response = Hello();
         response["streamRecovery"] = !finalRecovery;
         response["streamRecoveryVersion"] = 2;
-        if (!finalRecovery) response["receiverOptions"] = ReceiverOptionCapabilities.Implemented.WireValue;
+        response["receiverOptions"] = new ReceiverOptionCapabilities(!finalRecovery, true, true).WireValue;
         await ReplyHello(peer.GetStream(), response, timeout.Token);
         await Assert.ThrowsAsync<EndOfStreamException>(() => Wire.ReadAsync(peer.GetStream(), timeout.Token).AsTask());
         using var finalPeer = await listener.AcceptTcpClientAsync(timeout.Token);
         response = Hello();
         response["streamRecovery"] = finalRecovery;
         response["streamRecoveryVersion"] = 2;
-        if (finalRecovery) response["receiverOptions"] = ReceiverOptionCapabilities.Implemented.WireValue;
+        response["receiverOptions"] = new ReceiverOptionCapabilities(finalRecovery, true, true).WireValue;
         if (finalHdr) response["receiveCapabilities"] = new HdrReceiverCapabilities(true, true, true).WireValue;
         await ReplyHello(finalPeer.GetStream(), response, timeout.Token);
+        if (!finalRecovery)
+        {
+            var failure = await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(timeout.Token));
+            Assert.Contains("streamRecovery v2 acknowledgement", failure.Message);
+            Assert.True(source.Disposed);
+            Assert.False(source.Started);
+            Assert.Equal(0, await finalPeer.GetStream().ReadAsync(new byte[1], timeout.Token));
+            return;
+        }
         var request = await Wire.ReadAsync(finalPeer.GetStream(), timeout.Token);
         Assert.Equal(MessageType.SessionRequest, request.Type);
         Assert.Equal(HdrVideoFormat.Sdr, HdrVideoProtocol.Format(request.Json()));
-        Assert.Equal(finalRecovery, request.Json().TryGetProperty("receiverOptions", out _));
+        Assert.True(request.Json().TryGetProperty("receiverOptions", out _));
+        Assert.Equal(250, request.Json().GetProperty("receiverOptions").GetProperty("videoQueueLimitMs").GetInt32());
         if (finalRecovery) Assert.True(request.Json().GetProperty("receiverOptions").GetProperty("playbackStats").GetBoolean());
         await Wire.WriteAsync(finalPeer.GetStream(), Message.Control(MessageType.Reject, request.Session,
             new { code = "BUSY", message = "Final rejection" }), timeout.Token);
@@ -474,14 +477,16 @@ public sealed class HdrNegotiationTests
         using var peer = await listener.AcceptTcpClientAsync(timeout.Token);
         var stream = peer.GetStream();
         await Wire.ReadAsync(stream, timeout.Token);
-        var response = JsonData.Object(("role", "receiver"), ("versions", JsonData.Value(new[] { 3 })), ("name", "HDR peer"));
+        var response = Hello();
         response["receiveCapabilities"] = new HdrReceiverCapabilities(true, true, true).WireValue;
+        response["receiverOptions"] = ReceiverOptionCapabilities.Implemented.WireValue;
         await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0, response), timeout.Token);
         var request = await Wire.ReadAsync(stream, timeout.Token);
         await Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, request.Session,
-            JsonData.Object(("tracks", JsonData.Value(new[] { 1 })), ("mediaToken", new string('A', 64)))), timeout.Token);
+            JsonData.Object(("tracks", JsonData.Value(new[] { 1 })), ("mediaToken", new string('A', 64)),
+                ("receiverOptions", ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 250))))), timeout.Token);
         var failure = await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(timeout.Token));
-        Assert.IsType<ProtocolException>(failure.InnerException);
+        Assert.IsType<ProtocolException>(failure.InnerException?.InnerException);
         Assert.False(source.Started);
         Assert.True(source.Disposed);
     }

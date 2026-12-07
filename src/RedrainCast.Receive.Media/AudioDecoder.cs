@@ -10,6 +10,7 @@ public sealed unsafe class AudioDecoder : IDisposable
     private SwrContext* converter;
     private AVSampleFormat? inputFormat;
     private int skip;
+    private bool decoded;
     public int PreSkip => format.PreSkip;
 
     public static void ValidateCodec(string codec)
@@ -45,8 +46,18 @@ public sealed unsafe class AudioDecoder : IDisposable
         catch { Dispose(); throw; }
     }
 
+    public void SetRecoveryBootstrap(bool initial)
+    {
+        if (format.Codec == "raw")
+            throw new InvalidOperationException("PCM does not use compressed recovery bootstrap.");
+        if (decoded)
+            throw new InvalidOperationException("Audio bootstrap must precede decoder input.");
+        skip = initial ? format.PreSkip : 0;
+    }
+
     public DecodedAudio Decode(Packet packet)
     {
+        decoded = true;
         if (format.Codec == "raw")
         {
             JsonObject.Require(packet.Payload.Length % 4 == 0 && packet.Payload.Length / 4 <= AudioFormat.MaximumFrames,

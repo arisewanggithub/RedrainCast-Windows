@@ -9,6 +9,68 @@ namespace RedrainCast.Receive.Audio.Tests;
 
 public sealed class AudioPlaybackConcurrencyTests
 {
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(10_000_000L)]
+    public async Task RecoveryOutputNeitherTrimsToNorWaitsForVideoClock(long videoPts)
+    {
+        var clock = new PlaybackClock(() => 0, audioExpected: true);
+        clock.AnchorVideo(videoPts);
+        await using var playback = new AudioPlayback("raw", clock);
+        clock.BeginAudioRecovery();
+        await playback.ConfigureAsync(Configuration(2), default, midstream: true);
+        playback.SetRecoveryCutoff(1_000_000);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(1_000_000), default);
+        Assert.Equal(480, await Written(output));
+        await output.Waiting.Task.WaitAsync(Deadline);
+        Assert.Equal(1_000_000, playback.FirstRecoverySourcePtsUs);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task UnsuccessfulNativeOutputDoesNotPublishDecodedContent(int result)
+    {
+        await using var playback = new AudioPlayback("raw");
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        output.WriteResult = result;
+        await playback.PresentAsync(Pcm(1_000_000), default);
+        Assert.Equal(result, await Written(output));
+        await Assert.ThrowsAsync<IOException>(() => Worker(playback).WaitAsync(Deadline));
+        Assert.Null(playback.FirstRecoverySourcePtsUs);
+        await playback.RetireRecoveryAsync();
+    }
+
+    [Fact]
+    public async Task NativeStartFailureDoesNotPublishSuccessfullyWrittenDecodedContent()
+    {
+        await using var playback = new AudioPlayback("raw");
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        var failure = new IOException("native start failed");
+        output.StartFailure = failure;
+        await playback.PresentAsync(Pcm(1_000_000), default);
+        Assert.Equal(480, await Written(output));
+        Assert.Same(failure, await Assert.ThrowsAsync<IOException>(() => Worker(playback).WaitAsync(Deadline)));
+        Assert.False(output.Started);
+        Assert.Null(playback.FirstRecoverySourcePtsUs);
+        await playback.RetireRecoveryAsync();
+    }
+
+    [Fact]
+    public async Task DecodedDigitalSilenceCountsAsContent()
+    {
+        await using var playback = new AudioPlayback("raw");
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(1_000_000), default);
+        Assert.Equal(480, await Written(output));
+        await output.Waiting.Task.WaitAsync(Deadline);
+        Assert.Equal(1_000_000, playback.FirstRecoverySourcePtsUs);
+    }
+
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(10);
     private static Packet Configuration(uint generation = 1) => new(PacketType.StreamConfig, 1, 2, generation, 0, 0,
         Encoding.UTF8.GetBytes("""{"codec":"raw","sampleRate":48000,"channels":2,"sampleFormat":"s16le","csd":[]}"""));
@@ -17,6 +79,365 @@ public sealed class AudioPlaybackConcurrencyTests
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static async Task<int> Written(WasapiOutput output) =>
         await output.Writes.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+    private static Task Worker(AudioPlayback playback) => (Task)typeof(AudioPlayback)
+        .GetField("outputTask", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+        .GetValue(playback)!;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedOutputCanRecoverOnlyAfterSuccessfulNativeCleanup(bool positionFailure)
+    {
+        await using var playback = new AudioPlayback("raw");
+        await playback.ConfigureAsync(Configuration(), default);
+        var oldOutput = WasapiOutput.Instances[^1];
+        var oldDecoder = AudioDecoder.Instances[^1];
+        var oldRegulator = AudioRegulator.Instances[^1];
+        var worker = Worker(playback);
+        var failure = new IOException("old output failed");
+        await playback.PresentAsync(Pcm(), default);
+        await Written(oldOutput);
+        await oldOutput.Waiting.Task.WaitAsync(Deadline);
+        if (positionFailure) oldOutput.ReadingPosition = () => throw failure;
+        else oldOutput.Writing = () => throw failure;
+        oldOutput.Consume();
+        Assert.Same(failure, await Assert.ThrowsAsync<IOException>(() => worker.WaitAsync(Deadline)));
+        var reported = Assert.Throws<ProtocolException>(playback.CheckHealth);
+        Assert.Contains(failure.Message, reported.Message);
+
+        await playback.RetireRecoveryAsync().AsTask().WaitAsync(Deadline);
+        Assert.Equal(1, oldOutput.Disposals);
+        Assert.Equal(1, oldDecoder.Disposals);
+        Assert.Equal(1, oldRegulator.Disposals);
+        await playback.ConfigureAsync(Configuration(2), default, midstream: true);
+        var replacement = WasapiOutput.Instances[^1];
+        Assert.NotSame(oldOutput, replacement);
+        await playback.PresentAsync(Pcm(1_000_000), default);
+        await Written(replacement);
+        await replacement.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        Assert.Equal(1_000_000, playback.FirstRecoverySourcePtsUs);
+        Assert.Null(playback.PresentedRecoverySourcePtsUs);
+        replacement.Consume();
+        await Written(replacement);
+        await replacement.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        Assert.Equal(1_000_000, playback.PresentedRecoverySourcePtsUs);
+        Assert.Equal(0, oldOutput.WritesAfterDispose);
+    }
+
+    [Fact]
+    public async Task RecoveryRetirementJoinsBlockedWorkerBeforeDisposingAnyNativeOwner()
+    {
+        await using var playback = new AudioPlayback("raw");
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        var decoder = AudioDecoder.Instances[^1];
+        var regulator = AudioRegulator.Instances[^1];
+        await playback.PresentAsync(Pcm(), default);
+        await Written(output);
+        var entered = Signal();
+        var release = Signal();
+        output.BeforePadding = () => { entered.TrySetResult(); release.Task.GetAwaiter().GetResult(); };
+        output.Consume();
+        Task? retirement = null;
+        try
+        {
+            await entered.Task.WaitAsync(Deadline);
+            retirement = playback.RetireRecoveryAsync().AsTask();
+            Assert.False(retirement.IsCompleted);
+            Assert.Equal(0, output.Disposals);
+            Assert.Equal(0, decoder.Disposals);
+            Assert.Equal(0, regulator.Disposals);
+        }
+        finally
+        {
+            release.TrySetResult();
+            if (retirement is not null) await retirement.WaitAsync(Deadline);
+        }
+        Assert.Equal(1, output.Disposals);
+        Assert.Equal(1, decoder.Disposals);
+        Assert.Equal(1, regulator.Disposals);
+    }
+
+    [Fact]
+    public async Task StopSessionReturnsDuringBlockedWriteAndRetirementWaitsForItsOwner()
+    {
+        var playback = new AudioPlayback("raw");
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        var entered = Signal();
+        var release = Signal();
+        output.Writing = () => { entered.TrySetResult(); release.Task.GetAwaiter().GetResult(); };
+        await playback.PresentAsync(Pcm(), default);
+        Task? retirement = null;
+        try
+        {
+            await entered.Task.WaitAsync(Deadline);
+            await Task.Run(playback.StopSession).WaitAsync(TimeSpan.FromMilliseconds(100));
+            retirement = Task.Run(async () => await playback.DisposeAsync());
+            Assert.False(retirement.IsCompleted);
+            Assert.Equal(0, output.Disposals);
+        }
+        finally
+        {
+            release.TrySetResult();
+            if (retirement is not null) await retirement.WaitAsync(Deadline);
+            else await playback.DisposeAsync().AsTask().WaitAsync(Deadline);
+        }
+        Assert.False(output.Started);
+        Assert.Equal(1, output.Disposals);
+        Assert.Equal(0, output.WritesAfterDispose);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RecoveryNativeDisposeFailureRemainsStickyAfterWorkerFault(bool decoderFailure)
+    {
+        var playback = new AudioPlayback("raw");
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        var decoder = AudioDecoder.Instances[^1];
+        var regulator = AudioRegulator.Instances[^1];
+        var worker = Worker(playback);
+        await playback.PresentAsync(Pcm(), default);
+        await Written(output);
+        await output.Waiting.Task.WaitAsync(Deadline);
+        output.Writing = () => throw new IOException("old playback fault");
+        output.Consume();
+        await Assert.ThrowsAsync<IOException>(() => worker.WaitAsync(Deadline));
+        var failure = new IOException("native dispose failed");
+        if (decoderFailure) decoder.DisposalFailure = failure;
+        else output.DisposalFailure = failure;
+        Assert.Same(failure, await Assert.ThrowsAsync<IOException>(() => playback.RetireRecoveryAsync().AsTask()));
+        Assert.Same(failure, await Assert.ThrowsAsync<IOException>(() => playback.RetireRecoveryAsync().AsTask()));
+        var outputs = WasapiOutput.Instances.Count;
+        Assert.Same(failure, await Assert.ThrowsAsync<IOException>(() =>
+            playback.ConfigureAsync(Configuration(2), default, midstream: true).AsTask()));
+        Assert.Equal(outputs, WasapiOutput.Instances.Count);
+        Assert.Same(failure, await Assert.ThrowsAsync<IOException>(() => playback.DisposeAsync().AsTask()));
+        Assert.Equal(1, output.Disposals);
+        Assert.Equal(1, decoder.Disposals);
+        Assert.Equal(1, regulator.Disposals);
+    }
+
+    [Fact]
+    public async Task RecoveryReportsNewWorkerNativeStopFailureNotOldPlaybackFault()
+    {
+        var playback = new AudioPlayback("raw");
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(), default);
+        await Written(output);
+        await output.Waiting.Task.WaitAsync(Deadline);
+        var failure = new IOException("native stop failed");
+        output.StopFailure = failure;
+        output.ReadingPosition = () => { playback.SuspendForRecovery(); throw new IOException("old playback fault"); };
+        output.Consume();
+        await output.Stopped.Task.WaitAsync(Deadline);
+        Assert.Same(failure, await Assert.ThrowsAsync<IOException>(() => playback.RetireRecoveryAsync().AsTask()));
+        Assert.Same(failure, await Assert.ThrowsAsync<IOException>(() => playback.DisposeAsync().AsTask()));
+        Assert.Equal(1, output.Disposals);
+        Assert.Equal(1, AudioDecoder.Instances[^1].Disposals);
+        Assert.Equal(1, AudioRegulator.Instances[^1].Disposals);
+    }
+
+    [Fact]
+    public async Task NormalSessionDisposeStillReportsOldOutputWorkerFailure()
+    {
+        var playback = new AudioPlayback("raw");
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        var worker = Worker(playback);
+        var failure = new IOException("output failed");
+        await playback.PresentAsync(Pcm(), default);
+        await Written(output);
+        await output.Waiting.Task.WaitAsync(Deadline);
+        output.Writing = () => throw failure;
+        output.Consume();
+        Assert.Same(failure, await Assert.ThrowsAsync<IOException>(() => worker.WaitAsync(Deadline)));
+        Assert.Same(failure, await Assert.ThrowsAsync<IOException>(() => playback.DisposeAsync().AsTask()));
+        Assert.Equal(1, output.Disposals);
+    }
+
+    [Fact]
+    public async Task CachedStatisticsRemainReadableDuringNativeWriteAndClearOnReplacement()
+    {
+        await using var playback = new AudioPlayback("raw");
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(), default);
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        var cached = Assert.IsType<AudioStatistics>(playback.Statistics);
+        Assert.Equal(480u, cached.DevicePaddingFrames);
+        Assert.Equal(0, playback.FirstRecoverySourcePtsUs);
+        Assert.Null(playback.PresentedRecoverySourcePtsUs);
+        var entered = Signal();
+        var release = Signal();
+        output.Writing = () => { entered.TrySetResult(); release.Task.GetAwaiter().GetResult(); };
+        output.Consume();
+        try
+        {
+            await entered.Task.WaitAsync(Deadline);
+            Assert.Same(cached, await Task.Run(() => playback.Statistics).WaitAsync(Deadline));
+        }
+        finally
+        {
+            output.Writing = null;
+            release.TrySetResult();
+        }
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        Assert.Equal(480, playback.Statistics!.DevicePlayedFrames);
+        Assert.Equal(0, playback.PresentedRecoverySourcePtsUs);
+        await playback.ConfigureAsync(Configuration(2), default, midstream: true);
+        Assert.Null(playback.Statistics);
+        Assert.Null(playback.PresentedRecoverySourcePtsUs);
+        await playback.PresentAsync(Pcm(1_000_000), default);
+        var replacement = WasapiOutput.Instances[^1];
+        await Written(replacement);
+        await replacement.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        Assert.Equal(0, playback.Statistics!.DevicePlayedFrames);
+        Assert.Null(playback.PresentedRecoverySourcePtsUs);
+        await playback.DisposeAsync();
+        Assert.Null(playback.Statistics);
+        Assert.Null(playback.PresentedRecoverySourcePtsUs);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PausedDiagnosticsDoNotBlockAudioAndRetirementJoinsTheirOwners(bool regulatorDiagnostics)
+    {
+        var playback = new AudioPlayback("raw");
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        var regulator = AudioRegulator.Instances[^1];
+        await playback.PresentAsync(Pcm(), default);
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        var entered = Signal();
+        var release = Signal();
+        Action pause = () => { entered.TrySetResult(); release.Task.GetAwaiter().GetResult(); };
+        if (regulatorDiagnostics) regulator.ReadingDiagnostics = pause;
+        else output.ReadingDiagnostics = pause;
+        var diagnostic = Task.Run(() => playback.Diagnostics);
+        Task? retirement = null;
+        try
+        {
+            await entered.Task.WaitAsync(Deadline);
+            await Task.Run(async () => await playback.PresentAsync(Pcm(50_000, 480), default)).WaitAsync(Deadline);
+            output.Consume();
+            Assert.Equal(480, await Written(output));
+            await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+            retirement = playback.DisposeAsync().AsTask();
+            await output.WaitCanceled.Task.WaitAsync(Deadline);
+            Assert.False(retirement.IsCompleted);
+            Assert.Equal(0, output.Disposals);
+            Assert.Equal(0, regulator.Disposals);
+        }
+        finally
+        {
+            release.TrySetResult();
+            var report = await diagnostic.WaitAsync(Deadline);
+            Assert.Contains("regulator; output", report);
+            if (retirement is null) await playback.DisposeAsync();
+            else await retirement.WaitAsync(Deadline);
+        }
+        Assert.Equal(1, output.Disposals);
+        Assert.Equal(1, regulator.Disposals);
+        Assert.Equal(0, output.DiagnosticsAfterDispose);
+        Assert.Equal(0, regulator.DiagnosticsAfterDispose);
+        Assert.Equal(0, output.WritesAfterDispose);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DiagnosticFailureReleasesTheRetirementLease(bool regulatorDiagnostics)
+    {
+        var playback = new AudioPlayback("raw");
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        var regulator = AudioRegulator.Instances[^1];
+        Action fail = () => throw new IOException("diagnostic failed");
+        if (regulatorDiagnostics) regulator.ReadingDiagnostics = fail;
+        else output.ReadingDiagnostics = fail;
+        var error = await Assert.ThrowsAsync<IOException>(() => Task.Run(() => playback.Diagnostics).WaitAsync(Deadline));
+        Assert.Equal("diagnostic failed", error.Message);
+        await playback.DisposeAsync().AsTask().WaitAsync(Deadline);
+        Assert.Equal(1, output.Disposals);
+        Assert.Equal(1, regulator.Disposals);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PausedHealthDoesNotBlockProducerOrRefillAndRetirementJoinsIt(bool trackRecovery)
+    {
+        var playback = new AudioPlayback("raw");
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(), default);
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        var entered = Signal();
+        var release = Signal();
+        output.CheckingHealth = () => { entered.TrySetResult(); release.Task.GetAwaiter().GetResult(); };
+        var health = Task.Run(playback.CheckHealth);
+        Task? retirement = null;
+        try
+        {
+            await entered.Task.WaitAsync(Deadline);
+            await Task.Run(async () => await playback.PresentAsync(Pcm(50_000, 480), default)).WaitAsync(Deadline);
+            output.Consume();
+            Assert.Equal(480, await Written(output));
+            await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+            retirement = trackRecovery ? playback.RetireRecoveryAsync().AsTask() : playback.DisposeAsync().AsTask();
+            await output.WaitCanceled.Task.WaitAsync(Deadline);
+            Assert.False(retirement.IsCompleted);
+            Assert.Equal(0, output.Disposals);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await health.WaitAsync(Deadline);
+            if (retirement is null) await playback.DisposeAsync();
+            else await retirement.WaitAsync(Deadline);
+            if (trackRecovery) await playback.DisposeAsync();
+        }
+        Assert.Equal(1, output.Disposals);
+        Assert.Equal(0, output.HealthAfterDispose);
+        Assert.Equal(0, output.WritesAfterDispose);
+    }
+
+    [Fact]
+    public async Task FailedHealthIsReportedAndReplacementWaitsForItsNativeLease()
+    {
+        await using var playback = new AudioPlayback("raw");
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        var entered = Signal();
+        var release = Signal();
+        output.CheckingHealth = () => { entered.TrySetResult(); release.Task.GetAwaiter().GetResult(); };
+        output.HealthFailure = new IOException("Endpoint changed.");
+        var health = Task.Run(playback.CheckHealth);
+        Task? replacement = null;
+        try
+        {
+            await entered.Task.WaitAsync(Deadline);
+            replacement = playback.ConfigureAsync(Configuration(2), default, midstream: true).AsTask();
+            Assert.False(replacement.IsCompleted);
+            Assert.Equal(0, output.Disposals);
+        }
+        finally { release.TrySetResult(); }
+        var failure = await Assert.ThrowsAsync<ProtocolException>(() => health.WaitAsync(Deadline));
+        Assert.Contains("Endpoint changed", failure.Message);
+        if (replacement is not null) await replacement.WaitAsync(Deadline);
+        Assert.Equal(1, output.Disposals);
+        Assert.Equal(0, output.HealthAfterDispose);
+        Assert.NotSame(output, WasapiOutput.Instances[^1]);
+    }
 
     [Theory]
     [InlineData(false)]
@@ -47,6 +468,35 @@ public sealed class AudioPlaybackConcurrencyTests
             Assert.NotNull(playback.Statistics);
         }
         finally { release.TrySetResult(); await producer.WaitAsync(Deadline); }
+    }
+
+    [Fact]
+    public async Task CachedSourceProgressRemainsReadableWhileNativePositionReadIsPaused()
+    {
+        await using var playback = new AudioPlayback("raw");
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(), default);
+        await Written(output);
+        output.Consume();
+        await Written(output);
+        var cached = playback.CachedPosition;
+        Assert.Equal(480, cached.ContentFrames);
+        var entered = Signal();
+        var release = Signal();
+        output.ReadingPosition = () => { entered.TrySetResult(); release.Task.GetAwaiter().GetResult(); };
+        output.Consume();
+        try
+        {
+            await entered.Task.WaitAsync(Deadline);
+            Assert.Equal(cached, await Task.Run(() => playback.CachedPosition).WaitAsync(Deadline));
+        }
+        finally
+        {
+            output.ReadingPosition = null;
+            release.TrySetResult();
+            playback.StopSession();
+        }
     }
 
     [Fact]
@@ -239,9 +689,21 @@ public sealed class AudioPlaybackConcurrencyTests
         try
         {
             await entered.Task.WaitAsync(Deadline);
-            retirement = Task.Run(async () => await playback.DisposeAsync());
             output.Consume();
-            await Written(output);
+            Assert.Equal(480, await Written(output));
+            Assert.False(producer.IsCompleted);
+            var stopping = Signal();
+            retirement = Task.Run(async () =>
+            {
+                playback.StopSession();
+                stopping.TrySetResult();
+                await playback.DisposeAsync();
+            });
+            await stopping.Task.WaitAsync(Deadline);
+            output.Consume();
+            await output.Stopped.Task.WaitAsync(Deadline);
+            Assert.False(retirement.IsCompleted);
+            Assert.Equal(0, output.Disposals);
             Assert.Equal(0, decoder.Disposals);
             Assert.Equal(0, regulator.Disposals);
         }
@@ -255,6 +717,8 @@ public sealed class AudioPlaybackConcurrencyTests
         Assert.Equal(1, decoder.Disposals);
         Assert.Equal(1, regulator.Disposals);
         Assert.Equal(1, output.Disposals);
+        Assert.Equal(960, output.Written);
+        Assert.Equal(0, output.WritesAfterDispose);
     }
 
     [Fact]

@@ -217,6 +217,7 @@ public sealed partial class MainWindow
                 Volatile.Write(ref recoveryProgress, progress with { KeyPtsUs = ptsUs });
         }
         public void SetAudioRecoveryCutoff(long ptsUs) => inner.SetAudioRecoveryCutoff(ptsUs);
+        public void SetAudioRecoveryBootstrap(bool initial) => inner.SetAudioRecoveryBootstrap(initial);
         public async ValueTask ConfigureAsync(Packet configuration, CancellationToken token)
         {
             owner.Configured(configuration);

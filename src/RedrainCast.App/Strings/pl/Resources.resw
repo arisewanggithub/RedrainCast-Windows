@@ -5,10 +5,10 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <!-- Canonical catalog. Preserve indexed placeholders exactly; never translate brand names, codec identifiers, IP addresses, PTS, HWND or protocol identifiers. -->
-  <data name="HomeTagline" xml:space="preserve"><value>Wysyłaj i odbieraj obraz ekranu.</value></data>
+  <data name="HomeTagline" xml:space="preserve"><value>Wysyłaj i odbieraj wideo i dźwięk.</value></data>
   <data name="AppDescription" xml:space="preserve"><value>Wysyłaj i odbieraj obraz ekranu w zaufanych sieciach lokalnych.</value><comment>Windows package/Start description. RedrainCast is the unchanged application display name.</comment></data>
   <data name="Settings" xml:space="preserve"><value>Ustawienia</value></data>
-  <data name="SendScreen" xml:space="preserve"><value>Wyślij obraz ekranu</value></data>
+  <data name="SendScreen" xml:space="preserve"><value>Wyślij transmisję</value></data>
   <data name="SendHint" xml:space="preserve"><value>Wybierz pobliski odbiornik, aby rozpocząć udostępnianie.</value></data>
   <data name="ChooseSourceHelp" xml:space="preserve"><value>Wybierz ekran lub okno</value></data>
   <data name="ShareSource" xml:space="preserve"><value>Udostępnij ekran lub okno</value></data>
@@ -17,7 +17,7 @@
   <data name="AutoUpdating" xml:space="preserve"><value>Aktualizacja automatyczna</value></data>
   <data name="LookingForReceivers" xml:space="preserve"><value>Wyszukiwanie odbiorników...</value></data>
   <data name="ManualConnect" xml:space="preserve"><value>Połącz przez IP : Port</value><comment>IP is a network abbreviation. Preserve the address/port distinction.</comment></data>
-  <data name="ReceiveScreen" xml:space="preserve"><value>Odbieraj obraz ekranu</value></data>
+  <data name="ReceiveScreen" xml:space="preserve"><value>Odbierz transmisję</value></data>
   <data name="Starting" xml:space="preserve"><value>URUCHAMIANIE</value><comment>Readiness banner.</comment></data>
   <data name="OpeningListener" xml:space="preserve"><value>Uruchamianie nasłuchiwania...</value></data>
   <data name="ConnectThisPC" xml:space="preserve"><value>Połącz z tym komputerem</value></data>
@@ -81,9 +81,9 @@
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>Zapisany kodek jest niedostępny w bieżącym kontekście przechwytywania. Przed zapisaniem wybierz obsługiwany kodek.</value></data>
   <data name="HelpBody" xml:space="preserve"><value>Otwórz RedrainCast na obu urządzeniach: komputerach z systemem Windows lub zgodnych urządzeniach z systemem Android. Utrzymuj je w tej samej zaufanej sieci lokalnej.
 
-Na urządzeniu nadawcy wybierz pobliski odbiornik i naciśnij Wyślij lub wpisz bieżący adres IP : Port odbiornika. W systemie Windows wybierz ekran lub okno do udostępnienia.
+Na urządzeniu nadawcy wybierz pobliski odbiornik i naciśnij Wyślij lub wpisz bieżący adres IP : Port odbiornika. Dla wideo w systemie Windows wybierz ekran lub okno do udostępnienia.
 
-Przychodzące transmisje są akceptowane automatycznie. Na tym komputerze odtwarzanie uruchamia się na pełnym ekranie; Enter lub F przełącza tryb pełnoekranowy, a Esc go wyłącza. Zatrzymaj transmisję na urządzeniu nadawcy.
+Przychodzące transmisje są akceptowane automatycznie. Na tym komputerze wideo uruchamia się na pełnym ekranie; Enter lub F przełącza tryb pełnoekranowy, a Esc go wyłącza. Zatrzymaj transmisję na urządzeniu nadawcy.
 
 Ten komputer wstrzymuje odbieranie podczas wysyłania i wznawia je po naciśnięciu Zatrzymaj.
 
@@ -208,4 +208,37 @@ Podglądy na żywo są lokalne i działają tylko wtedy, gdy to okno wyboru jest
   <data name="Uncapped" xml:space="preserve"><value>Bez limitu</value></data>
   <data name="UncappedDefault" xml:space="preserve"><value>Bez limitu (domyślnie)</value></data>
   <data name="UncappedFpsUnavailable" xml:space="preserve"><value>Ten odbiornik nie obsługuje przechwytywania bez limitu FPS. Zaktualizuj odbiornik lub wybierz dodatni limit FPS w ustawieniach udostępniania.</value></data>
+  <data name="CastingMode" xml:space="preserve"><value>Tryb przesyłania</value></data>
+  <data name="VideoOnly" xml:space="preserve"><value>Tylko wideo</value></data>
+  <data name="AudioOnly" xml:space="preserve"><value>Tylko dźwięk</value></data>
+  <data name="VideoAndAudio" xml:space="preserve"><value>Wideo i dźwięk</value></data>
+  <data name="AudioSourceOutput" xml:space="preserve"><value>Źródło dźwięku: wyjście audio komputera, nie tylko wybrane okno.</value></data>
+  <data name="ReceivingAudio" xml:space="preserve"><value>Odbieranie dźwięku</value></data>
+  <data name="AudioOnlyPlaybackHint" xml:space="preserve"><value>Trwa odtwarzanie dźwięku.</value></data>
+  <data name="PreparingMedia" xml:space="preserve"><value>Przygotowywanie przychodzącej transmisji...</value></data>
+  <data name="VideoQueueLimit" xml:space="preserve"><value>Limit kolejki wideo</value></data>
+  <data name="AudioQueueLimit" xml:space="preserve"><value>Limit kolejki dźwięku</value></data>
+  <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} czas w milisekundach w formacie języka interfejsu.</comment></data>
+  <data name="ChooseCastingMode" xml:space="preserve"><value>Wybierz tylko wideo, tylko dźwięk lub wideo i dźwięk.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Wybierz 250, 500, 750 lub 1000 ms dla każdej włączonej ścieżki.</value></data>
+  <data name="MediaModeHelp" xml:space="preserve"><value>W ustawieniach wybierz tylko wideo, tylko dźwięk lub wideo i dźwięk. Sam dźwięk nie wymaga ekranu ani okna i pozostaje na stronie głównej podczas odtwarzania. Pełny ekran dotyczy wideo. Udostępnianie dźwięku przesyła wyjście audio komputera i wycisza lokalne odtwarzanie.</value></data>
+  <data name="TelemetryReports" xml:space="preserve"><value>Zaawansowane: raporty sesji</value></data>
+  <data name="TelemetryClear" xml:space="preserve"><value>Wyczyść wszystkie raporty</value></data>
+  <data name="TelemetryPrivacy" xml:space="preserve"><value>Lokalne metadane sesji nadawcy oraz, jeśli jest obsługiwana, telemetria odbiorcy. Samo przeciążenie nie oznacza błędu transmisji. Bez multimediów, nazw, adresów ani treści błędów. Nic nie jest przesyłane. Do 8 raportów po 2 MiB przez 7 dni. Zapisz eksportuje wybrany raport.</value></data>
+  <data name="TelemetryEmpty" xml:space="preserve"><value>Nie wybrano raportu.</value></data>
+  <data name="TelemetrySummary" xml:space="preserve"><value>Przyczyna lokalna: {0}
+Flagi niekompletności odbiorcy (0 = kompletne): {1}
+Pominięcia przechowywania: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
+  <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Brak zapisanego błędu lokalnego</value></data>
+  <data name="RemoteLiveConsent" xml:space="preserve"><value>Zezwalaj na zdalną telemetrię na żywo</value></data>
+  <data name="RemoteLiveWarning" xml:space="preserve"><value>Bez szyfrowania i uwierzytelniania. Każdy, kto ma dostęp do tego komputera, może odczytać telemetrię na żywo. Używaj tylko zaufanej sieci i nigdy nie przekierowuj portu. Wartości od innych urządzeń są niezaufane.</value></data>
+  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Adres telemetrii na żywo: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
+  <data name="RemoteLiveInactive" xml:space="preserve"><value>Niedostępne lub wyłączone</value></data>
+  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Zezwalaj na zdalną telemetrię na żywo i zapisy diagnostyczne</value></data>
+  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Uporządkowane zapisy sesji, odzyskiwania i czasu nie są jeszcze dostępne. Jeśli będą później obsługiwane, zezwolenie umożliwi odczyt każdemu podłączającemu się urządzeniu bez uwierzytelniania i szyfrowania.</value></data>
+  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Zezwalaj na zapisy diagnostyczne po ich udostępnieniu</value></data>
+  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Zapisz, aby zachować to zezwolenie. Zapisy diagnostyczne nie są jeszcze dostępne.</value></data>
+  <data name="AudioCodec" xml:space="preserve"><value>Kodek dźwięku</value></data>
+  <data name="AudioBitrate" xml:space="preserve"><value>Przepływność kodowanego dźwięku (16-512 kbps)</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Wybierz AAC lub Opus i podaj przepływność dźwięku od 16 do 512 kbps (do trzech miejsc po przecinku).</value></data>
 </root>
