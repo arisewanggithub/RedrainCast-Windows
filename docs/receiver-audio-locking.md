@@ -109,6 +109,9 @@ dotnet build src\RedrainCast.App\RedrainCast.App.csproj -r win-arm64 -p:Platform
 Tests pause decoding/conversion while queued PCM refills, read source position,
 retire in-flight output, cancel configuration/decode, check exact-once ownership,
 reset/drain partial startup PCM, and exercise coalesced startup/device wakes.
+The paused-producer retirement test verifies queued refill before requesting
+session stop, then verifies the stopped worker cannot write again while disposal
+waits for the native producer. It does not require refill after the stop fence.
 Real-device verification still requires a separately authorized deployment and
 cast: inspect output-loop/write gaps and FIFO silence during decode pressure,
 then verify audible startup, recovery, normal drain, stop and endpoint errors.

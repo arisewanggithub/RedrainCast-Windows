@@ -689,9 +689,21 @@ public sealed class AudioPlaybackConcurrencyTests
         try
         {
             await entered.Task.WaitAsync(Deadline);
-            retirement = Task.Run(async () => await playback.DisposeAsync());
             output.Consume();
-            await Written(output);
+            Assert.Equal(480, await Written(output));
+            Assert.False(producer.IsCompleted);
+            var stopping = Signal();
+            retirement = Task.Run(async () =>
+            {
+                playback.StopSession();
+                stopping.TrySetResult();
+                await playback.DisposeAsync();
+            });
+            await stopping.Task.WaitAsync(Deadline);
+            output.Consume();
+            await output.Stopped.Task.WaitAsync(Deadline);
+            Assert.False(retirement.IsCompleted);
+            Assert.Equal(0, output.Disposals);
             Assert.Equal(0, decoder.Disposals);
             Assert.Equal(0, regulator.Disposals);
         }
@@ -705,6 +717,8 @@ public sealed class AudioPlaybackConcurrencyTests
         Assert.Equal(1, decoder.Disposals);
         Assert.Equal(1, regulator.Disposals);
         Assert.Equal(1, output.Disposals);
+        Assert.Equal(960, output.Written);
+        Assert.Equal(0, output.WritesAfterDispose);
     }
 
     [Fact]
