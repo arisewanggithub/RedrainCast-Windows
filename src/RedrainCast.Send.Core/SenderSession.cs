@@ -576,14 +576,14 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
             if (!capture.IsCancellationRequested) throw new IOException("AUDIO_FAILED: audio capture ended unexpectedly.");
         }
 
-        async Task PrepareCapture()
+        async Task PrepareCapture(CancellationToken token)
         {
             state("Preparing capture");
-            using (var preparation = CancellationTokenSource.CreateLinkedTokenSource(capture.Token))
+            using (var preparation = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
                 preparation.CancelAfter(CaptureWorkerHandshake.PreparationTimeout);
                 try { if (source is not null) await source.PrepareAsync(preparation.Token); }
-                catch (OperationCanceledException error) when (!capture.IsCancellationRequested)
+                catch (OperationCanceledException error) when (!token.IsCancellationRequested)
                 {
                     throw new TimeoutException("Capture preparation exceeded 30 seconds; capture was not started.", error);
                 }
@@ -597,12 +597,13 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
             if (!deferPreparation && source is not null)
             {
                 if (hdrSource is not null) await hdrSource.ConfigureHdrAsync(false, capture.Token);
-                await PrepareCapture();
+                await PrepareCapture(capture.Token);
             }
             state("Connecting");
             var setup = pairedClaim is null ? CancellationTokenSource.CreateLinkedTokenSource(capture.Token) :
                 CancellationTokenSource.CreateLinkedTokenSource(capture.Token, pairedClaim.Lifetime);
             long pairedSetupDeadlineNs = 0;
+            SetupControlReader? setupControls = null;
             SenderLiveAuthority.SetupArmToken? liveSetupArm = null;
             void CompleteLiveSetupArm()
             {
@@ -727,8 +728,17 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                         client.Dispose();
                         client = new TcpClient(endpoint.Address.AddressFamily) { NoDelay = true };
                     }
-                    await hdrSource.ConfigureHdrAsync(useHdr, extendedSetup ? setup.Token : capture.Token);
-                    await PrepareCapture();
+                    async Task PrepareHdr(CancellationToken token)
+                    {
+                        await hdrSource.ConfigureHdrAsync(useHdr, token);
+                        await PrepareCapture(token);
+                    }
+                    if (extendedSetup)
+                    {
+                        setupControls = new(stream!, (packet, token) => Send(packet, token), capture.Token);
+                        await setupControls.PrepareAsync(PrepareHdr, setup.Token);
+                    }
+                    else await PrepareHdr(capture.Token);
                     if (hdrSource.ColorFormat.Hdr10 != useHdr)
                         throw new ProtocolException("Capture source did not honor the negotiated HDR mode.");
                     if (useHdr) state("Native HDR10 negotiated: HEVC Main10, BT.2020/PQ.");
@@ -797,19 +807,15 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                     transferRecoverySources();
                     pairedLifecycle?.Handoff();
                     if (liveCast is not null) RetireLiveConnection();
-                    if (controlObserver is null && intakeObservation is null)
-                        await RecoverySender.RunAsync(endpoint, settings, source as IRecoverableVideoSource, audio, state, session, stream!,
-                            stopToken, effectiveOptions, telemetry, () => recoveryRetired = true, pairedDiagnostics, pairedClaim,
-                            pairedSetupDeadlineNs, retireDiagnostics, optionalFeatures, featuresDiscovered);
-                    else
-                        await RecoverySender.RunWithIntakeObservationAsync(endpoint, settings,
-                            source as IRecoverableVideoSource, audio, state, session, stream!, stopToken,
-                            liveDiagnosticBridge: null, effectiveOptions: effectiveOptions, telemetry: telemetry,
-                            ownerRetired: () => recoveryRetired = true, pairedDiagnostics: pairedDiagnostics,
-                            pairedClaim: pairedClaim, pairedSetupDeadlineNs: pairedSetupDeadlineNs,
-                            directObserver: controlObserver, directConnectionOrdinal: controlConnectionOrdinal,
-                            retireDiagnostics: retireDiagnostics, intakeObservation: intakeObservation,
-                            optionalFeatures: optionalFeatures, featuresDiscovered: featuresDiscovered);
+                    await RecoverySender.RunWithIntakeObservationAsync(endpoint, settings,
+                        source as IRecoverableVideoSource, audio, state, session, stream!, stopToken,
+                        liveDiagnosticBridge: null, effectiveOptions: effectiveOptions, telemetry: telemetry,
+                        ownerRetired: () => recoveryRetired = true, pairedDiagnostics: pairedDiagnostics,
+                        pairedClaim: pairedClaim, pairedSetupDeadlineNs: pairedSetupDeadlineNs,
+                        directObserver: controlObserver, directConnectionOrdinal: controlConnectionOrdinal,
+                        retireDiagnostics: retireDiagnostics, intakeObservation: intakeObservation,
+                        optionalFeatures: optionalFeatures, featuresDiscovered: featuresDiscovered,
+                        setupControls: setupControls);
                     return;
                 }
                 state("Negotiating");
@@ -845,10 +851,23 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                 audioStream = await ConnectMedia(audioClient, "audio", mediaToken, setup.Token);
                 mediaAssociated = true;
             }
+            catch (Exception failure)
+            {
+                if (setupControls is not null)
+                {
+                    try { await setupControls.DisposeAsync(); }
+                    catch (Exception retirement) { throw new AggregateException(failure, retirement); }
+                }
+                throw;
+            }
             finally
             {
                 if (liveCast is not null) RetireLiveConnection();
-                setup.Dispose();
+                try
+                {
+                    if (setupControls is not null) await setupControls.DisposeAsync();
+                }
+                finally { setup.Dispose(); }
             }
             videoMonitor = Monitor(WatchMedia(videoStream!, "video"), "PROTOCOL");
             audioMonitor = Monitor(WatchMedia(audioStream!, "audio"), "PROTOCOL");

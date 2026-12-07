@@ -217,7 +217,18 @@ public sealed class HdrNegotiationTests
         {
             NetworkStream stream;
             using var finalSetup = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
-            if (modern) stream = preflight.GetStream();
+            if (modern)
+            {
+                stream = preflight.GetStream();
+                await source.PreparationStarted.Task.WaitAsync(timeout.Token);
+                await Task.Delay(TimeSpan.FromMilliseconds(2100), timeout.Token);
+                await Wire.WriteAsync(stream, Message.Control(MessageType.Ping, 0, new { nonce = -7 }), timeout.Token);
+                var pong = await Wire.ReadAsync(stream, timeout.Token);
+                Assert.Equal(MessageType.Pong, pong.Type);
+                Assert.Equal(0, pong.Session);
+                Assert.Equal(-7, StrictJson.Integer(pong.Json(), "nonce"));
+                Assert.False(source.PreparationRetired.Task.IsCompleted);
+            }
             else
             {
                 // A real legacy peer expires the whole initial setup at ten seconds, not just each read.
@@ -489,5 +500,265 @@ public sealed class HdrNegotiationTests
         Assert.IsType<ProtocolException>(failure.InnerException?.InnerException);
         Assert.False(source.Started);
         Assert.True(source.Disposed);
+    }
+
+    [Fact]
+    public async Task PreparationReadTransfersPartialPingAndQueuedLivenessBeforeAcceptance()
+    {
+        await using var fixture = await HeldSetup.CreateAsync();
+        await fixture.SendAsync(MessageType.Ping, 0, new { nonce = -7 });
+        await fixture.ExpectPongAsync(-7);
+        Assert.False(fixture.Source.PreparationRetired.Task.IsCompleted);
+
+        using var ping = new MemoryStream();
+        await Wire.WriteAsync(ping, Message.Control(MessageType.Ping, 0, new { nonce = int.MinValue }), fixture.Token);
+        var bytes = ping.ToArray();
+        await fixture.Stream.WriteAsync(bytes.AsMemory(0, 3), fixture.Token);
+        fixture.Release.TrySetResult();
+        var request = await Wire.ReadAsync(fixture.Stream, fixture.Token);
+        Assert.Equal(MessageType.SessionRequest, request.Type);
+        Assert.False(fixture.Source.Started);
+
+        using var queued = new MemoryStream();
+        await queued.WriteAsync(bytes.AsMemory(3), fixture.Token);
+        await Wire.WriteAsync(queued, Message.Control(MessageType.Pong, 0, new { nonce = 0 }), fixture.Token);
+        await Wire.WriteAsync(queued, Message.Control(MessageType.Ping, 0, new { nonce = int.MaxValue }), fixture.Token);
+        var acceptance = JsonData.Object(("tracks", JsonData.Value(new[] { 1 })),
+            ("mediaToken", new string('A', 64)),
+            ("receiverOptions", ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 250))));
+        HdrVideoProtocol.AddFormat(acceptance, fixture.Source.ColorFormat);
+        await Wire.WriteAsync(queued, Message.Control(MessageType.SessionAccept, request.Session, acceptance), fixture.Token);
+        await fixture.Stream.WriteAsync(queued.ToArray(), fixture.Token);
+        await fixture.ExpectPongAsync(int.MinValue);
+        await fixture.ExpectPongAsync(int.MaxValue);
+
+        using var lane = await fixture.Listener.AcceptTcpClientAsync(fixture.Token);
+        var hello = await Wire.ReadAsync(lane.GetStream(), fixture.Token);
+        Assert.Equal(request.Session, hello.Session);
+        await Wire.WriteAsync(lane.GetStream(), Message.Control(MessageType.Hello, request.Session,
+            new { role = "media", channel = "video", incarnation = 1 }), fixture.Token);
+        await fixture.Source.CaptureStarted.Task.WaitAsync(fixture.Token);
+        fixture.Stop.Cancel();
+        var stopping = await Wire.ReadAsync(fixture.Stream, fixture.Token);
+        Assert.Equal(MessageType.Stop, stopping.Type);
+        await fixture.SendAsync(MessageType.SessionEnd, request.Session, new { reason = "user" });
+        await fixture.Run.WaitAsync(fixture.Token);
+        Assert.True(fixture.Source.Disposed);
+    }
+
+    [Theory]
+    [InlineData(false, "nonce-missing")]
+    [InlineData(false, "nonce-string")]
+    [InlineData(false, "nonce-float")]
+    [InlineData(false, "wrong-session")]
+    [InlineData(false, "unexpected")]
+    [InlineData(false, "reject")]
+    [InlineData(false, "eof")]
+    [InlineData(true, "nonce-missing")]
+    [InlineData(true, "nonce-string")]
+    [InlineData(true, "nonce-float")]
+    [InlineData(true, "wrong-session")]
+    [InlineData(true, "unexpected")]
+    [InlineData(true, "reject")]
+    [InlineData(true, "accept-session")]
+    [InlineData(true, "eof")]
+    public async Task SetupLivenessPreservesStrictFailuresAndJoinsPreparation(bool afterRequest, string scenario)
+    {
+        await using var fixture = await HeldSetup.CreateAsync();
+        long session = 0;
+        if (afterRequest)
+        {
+            fixture.Release.TrySetResult();
+            session = (await Wire.ReadAsync(fixture.Stream, fixture.Token)).Session;
+        }
+        var expected = scenario switch
+        {
+            "nonce-missing" or "nonce-string" => "Missing or invalid nonce.",
+            "nonce-float" => "Expected a signed 32-bit integer.",
+            "wrong-session" => "Setup control requires session zero.",
+            "unexpected" => afterRequest ? "Invalid recovery session acceptance." : "Expected setup liveness",
+            "reject" => afterRequest ? "Receiver rejected recovery session" : "Receiver rejected session setup",
+            "accept-session" => "Invalid recovery session acceptance.",
+            "eof" => "end of the stream",
+            _ => throw new InvalidOperationException()
+        };
+        switch (scenario)
+        {
+            case "nonce-missing":
+                await fixture.SendAsync(MessageType.Ping, 0, new { });
+                break;
+            case "nonce-string":
+                await fixture.SendAsync(MessageType.Pong, 0, new { nonce = "1" });
+                break;
+            case "nonce-float":
+                using (var raw = new MemoryStream())
+                {
+                    await Wire.WriteAsync(raw, Message.Control(MessageType.Ping, 0, new { nonce = 111 }), fixture.Token);
+                    var frame = raw.ToArray();
+                    var payload = System.Text.Encoding.UTF8.GetBytes("""{"nonce":1.5}""");
+                    Assert.Equal(frame.Length - Wire.HeaderSize, payload.Length);
+                    payload.CopyTo(frame, Wire.HeaderSize);
+                    await fixture.Stream.WriteAsync(frame, fixture.Token);
+                }
+                break;
+            case "wrong-session":
+                await fixture.SendAsync(MessageType.Ping, 1, new { nonce = 7 });
+                break;
+            case "unexpected":
+                await fixture.SendAsync(MessageType.Status, 0, new { state = "test", message = "test" });
+                break;
+            case "reject":
+                await fixture.SendAsync(MessageType.Reject, session, new { code = "BUSY", message = "Fixture rejection" });
+                break;
+            case "accept-session":
+                await fixture.SendAsync(MessageType.SessionAccept, session + 1, new { });
+                break;
+            case "eof":
+                await fixture.Stream.WriteAsync("SC"u8.ToArray(), fixture.Token);
+                fixture.Peer.Client.Shutdown(SocketShutdown.Send);
+                break;
+        }
+        var error = await Assert.ThrowsAsync<IOException>(() => fixture.Run.WaitAsync(fixture.Token));
+        Assert.Contains(expected, error.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.True(fixture.Source.PreparationRetired.Task.IsCompleted);
+        Assert.True(fixture.Source.Disposed);
+        Assert.False(fixture.Source.Started);
+        Assert.False(fixture.Listener.Pending());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancellationJoinsPartialSetupReadWithoutStartingCapture(bool afterRequest)
+    {
+        await using var fixture = await HeldSetup.CreateAsync();
+        if (afterRequest)
+        {
+            fixture.Release.TrySetResult();
+            Assert.Equal(MessageType.SessionRequest, (await Wire.ReadAsync(fixture.Stream, fixture.Token)).Type);
+        }
+        await fixture.Stream.WriteAsync("SCP"u8.ToArray(), fixture.Token);
+        fixture.Stop.Cancel();
+        await fixture.Run.WaitAsync(fixture.Token);
+        Assert.True(fixture.Source.PreparationRetired.Task.IsCompleted);
+        Assert.True(fixture.Source.Disposed);
+        Assert.False(fixture.Source.Started);
+    }
+
+    [Fact]
+    public async Task SetupStopIsAcknowledgedBeforePreparationRetires()
+    {
+        await using var fixture = await HeldSetup.CreateAsync();
+        await fixture.SendAsync(MessageType.Stop, 0, new { reason = "fixture stop" });
+        var ended = await Wire.ReadAsync(fixture.Stream, fixture.Token);
+        Assert.Equal(MessageType.SessionEnd, ended.Type);
+        Assert.Equal(0, ended.Session);
+        Assert.Equal("fixture stop", StrictJson.String(ended.Json(), "reason", 1024));
+        var error = await Assert.ThrowsAsync<IOException>(() => fixture.Run.WaitAsync(fixture.Token));
+        Assert.Contains("Receiver stopped session setup.", error.Message);
+        Assert.True(fixture.Source.PreparationRetired.Task.IsCompleted);
+        Assert.True(fixture.Source.Disposed);
+        Assert.False(fixture.Source.Started);
+    }
+
+    [Fact]
+    public async Task PreparationFailureCancelsPendingReadAndPreservesOriginalError()
+    {
+        await using var fixture = await HeldSetup.CreateAsync();
+        await fixture.Stream.WriteAsync("SCP"u8.ToArray(), fixture.Token);
+        fixture.Release.TrySetException(new IOException("Fixture preparation failed"));
+        var error = await Assert.ThrowsAsync<IOException>(() => fixture.Run.WaitAsync(fixture.Token));
+        Assert.Contains("Fixture preparation failed", error.Message);
+        Assert.True(fixture.Source.PreparationRetired.Task.IsCompleted);
+        Assert.True(fixture.Source.Disposed);
+        Assert.False(fixture.Source.Started);
+    }
+
+    [Fact]
+    public async Task ProtocolFailureWaitsForPreparationCancellationCleanup()
+    {
+        var cancelling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retire = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var fixture = await HeldSetup.CreateAsync(async token =>
+        {
+            try { await Task.Delay(Timeout.Infinite, token); }
+            finally
+            {
+                cancelling.TrySetResult();
+                await retire.Task;
+            }
+        });
+        try
+        {
+            await fixture.SendAsync(MessageType.Ping, 0, new { });
+            await cancelling.Task.WaitAsync(fixture.Token);
+            Assert.False(fixture.Run.IsCompleted);
+            Assert.False(fixture.Source.Disposed);
+        }
+        finally { retire.TrySetResult(); }
+        var error = await Assert.ThrowsAsync<IOException>(() => fixture.Run.WaitAsync(fixture.Token));
+        Assert.Contains("Missing or invalid nonce.", error.Message);
+        Assert.True(fixture.Source.PreparationRetired.Task.IsCompleted);
+        Assert.True(fixture.Source.Disposed);
+    }
+
+    private sealed class HeldSetup : IAsyncDisposable
+    {
+        private readonly CancellationTokenSource limit = new(TimeSpan.FromSeconds(10));
+        public CancellationTokenSource Stop { get; } = new();
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TcpListener Listener { get; } = new(IPAddress.Loopback, 0);
+        public Source Source { get; }
+        public TcpClient Peer { get; private set; } = null!;
+        public Task Run { get; private set; } = Task.CompletedTask;
+        public NetworkStream Stream => Peer.GetStream();
+        public CancellationToken Token => limit.Token;
+
+        private HeldSetup(Func<CancellationToken, Task>? preparation) => Source = new()
+        {
+            PreparationDelay = preparation is null ? Release.Task : null,
+            Preparation = preparation
+        };
+
+        public static async Task<HeldSetup> CreateAsync(Func<CancellationToken, Task>? preparation = null)
+        {
+            var fixture = new HeldSetup(preparation);
+            fixture.Listener.Start();
+            fixture.Run = new SenderSession().RunAsync(new(IPAddress.Loopback,
+                ((IPEndPoint)fixture.Listener.LocalEndpoint).Port, "Setup peer", false),
+                new(MaxFps: 60, VideoCodec: "h265"), fixture.Source, _ => { }, fixture.Stop.Token);
+            fixture.Peer = await fixture.Listener.AcceptTcpClientAsync(fixture.Token);
+            var response = Hello();
+            response["receiveCapabilities"] = new HdrReceiverCapabilities(true, true, true).WireValue;
+            await ReplyHello(fixture.Stream, response, fixture.Token);
+            await fixture.Source.PreparationStarted.Task.WaitAsync(fixture.Token);
+            return fixture;
+        }
+
+        public Task SendAsync(MessageType type, long session, object payload) =>
+            Wire.WriteAsync(Stream, Message.Control(type, session, payload), Token).AsTask();
+
+        public async Task ExpectPongAsync(int nonce)
+        {
+            var pong = await Wire.ReadAsync(Stream, Token);
+            Assert.Equal(MessageType.Pong, pong.Type);
+            Assert.Equal(0, pong.Session);
+            Assert.Equal(nonce, StrictJson.Integer(pong.Json(), "nonce"));
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Stop.Cancel();
+            Release.TrySetResult();
+            try { await Run.WaitAsync(Token); }
+            catch (IOException) when (Run.IsFaulted) { }
+            finally
+            {
+                Peer?.Dispose();
+                Listener.Stop();
+                Stop.Dispose();
+                limit.Dispose();
+            }
+        }
     }
 }
