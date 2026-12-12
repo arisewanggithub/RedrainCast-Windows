@@ -9,7 +9,9 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
   displays actual readiness and adapter-labeled `IP : Port` endpoints.
   The receiver address list shows IPv4 before IPv6 on active hardware interfaces,
   excluding virtual/software-only (including VPN/tunnel) interfaces and IPv6
-  link-local addresses. These are local candidates, not a reachability guarantee.
+  link-local addresses. Non-receiver special-use IPv4 addresses are also hidden;
+  [classification limits](#receiver-address-classification-limits) apply.
+  These are local candidates, not a reachability guarantee.
   An interface disappearing during hardware lookup is skipped with a discovery
   warning; other interfaces keep refreshing. Unexpected lookup errors remain visible.
   Copy buttons produce canonical `IP:Port` values without display spaces.
@@ -1210,6 +1212,155 @@ does not restrict native IPv6 control, audio, video, or in-band session telemetr
 Android interoperability requires a companion implementing the agreed enabled-lane
 layout and SCPY v4 framing, not
 Miracast, Google Cast or an arbitrary smart TV receiver.
+
+### Receiver address classification limits
+
+The display excludes IPv4 `0.0.0.0/8`, loopback, multicast, reserved/broadcast
+addresses, the non-routed `192.0.0.0/29` service-continuity range (including CLAT
+`192.0.0.2`), dummy `192.0.0.8`, and NAT64/DNS64 discovery-only
+`192.0.0.170`/`192.0.0.171`. This is a bounded display filter, not an Internet
+routability test or a complete special-purpose registry filter. Private,
+shared/CGNAT and IPv4 link-local addresses remain eligible, as do globally usable
+special-purpose exceptions such as `192.0.0.9` and `192.0.0.10`.
+See [RFC 7335 §§1–4](https://www.rfc-editor.org/rfc/rfc7335.html#section-1)
+and the [IANA IPv4 special-purpose registry](https://www.iana.org/assignments/iana-ipv4-special-registry/).
+Binding, IPv4-first ordering and UDP discovery are unchanged.
+
+**IMS limitation:** the current .NET/IP Helper address enumeration and
+[`MIB_IF_ROW2`](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_if_row2)
+hardware metadata do not classify a unicast address as IMS-only. Windows defines
+[`WwanContextTypeIms`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wwan/ne-wwan-_wwan_context_type)
+for mobile-broadband contexts, not as a per-address flag in these APIs.
+Without a verified context-to-address association, IMS-only addresses cannot
+safely be hidden. Adapter names, descriptions and cellular types are not evidence;
+normal cellular Internet addresses remain eligible.
+
+**IPv6 privacy limitation:** all otherwise eligible IPv6 addresses are retained;
+no stable-over-temporary preference is applied. Windows supports temporary
+addresses, but a reliable per-unicast privacy classifier has **not been verified
+in the documented contracts reviewed below**. This is not a claim that no such
+Windows facility exists.
+
+The native APIs and other public surfaces were checked, not just .NET:
+
+- [`GetAdaptersAddresses`](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getadaptersaddresses)
+  returns adapter records whose `FirstUnicastAddress` list contains
+  [`IP_ADAPTER_UNICAST_ADDRESS_LH`](https://learn.microsoft.com/en-us/windows/win32/api/iptypes/ns-iptypes-ip_adapter_unicast_address_lh).
+  Its documented per-address `Flags` are `IP_ADAPTER_ADDRESS_DNS_ELIGIBLE`
+  (legal to appear in DNS) and `IP_ADAPTER_ADDRESS_TRANSIENT` (**cluster**
+  address, not a privacy classification). The latter is also exposed by
+  [`.NET IsTransient`](https://learn.microsoft.com/en-us/dotnet/api/system.net.networkinformation.ipaddressinformation.istransient).
+  [`SuffixOrigin.Random`](https://learn.microsoft.com/en-us/windows/win32/api/nldef/ne-nldef-nl_suffix_origin)
+  means a random source;
+  [`PrefixOrigin`](https://learn.microsoft.com/en-us/windows/win32/api/nldef/ne-nldef-nl_prefix_origin)
+  identifies prefix acquisition, such as RA or DHCP. Neither contract promises
+  that a random/RA address is temporary rather than stable.
+- [`GetUnicastIpAddressTable`](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getunicastipaddresstable)
+  (Vista+) returns
+  [`MIB_UNICASTIPADDRESS_ROW`](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_unicastipaddress_row)
+  entries: address, interface LUID/index, origins, lifetimes, prefix length,
+  `SkipAsSource`, DAD state, scope ID and creation timestamp. These documented
+  fields do not provide an explicit temporary/privacy flag. `SkipAsSource`
+  concerns source-address use (and DNS/name-resolution behavior), not privacy
+  or inbound reachability. Even
+  [`NotifyStableUnicastIpAddressTable`](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-notifystableunicastipaddresstable)
+  uses "stable" to mean preferred DAD state for ordinary unicast addresses,
+  not non-temporary privacy status.
+- Windows Runtime's
+  [`NetworkInformation.GetHostNames`](https://learn.microsoft.com/en-us/uwp/api/windows.networking.connectivity.networkinformation.gethostnames)
+  returns local host names;
+  [`HostName.IPInformation`](https://learn.microsoft.com/en-us/uwp/api/windows.networking.hostname)
+  leads to [`IPInformation`](https://learn.microsoft.com/en-us/uwp/api/windows.networking.connectivity.ipinformation),
+  whose documented properties are `NetworkAdapter` and nullable `PrefixLength`.
+  This association/prefix contract does not expose a privacy classification.
+- NetTCPIP's
+  [`MSFT_NetIPAddress`](https://learn.microsoft.com/en-us/windows/win32/fwp/wmi/nettcpipprov/msft-netipaddress)
+  CIM class (Windows 8+) documents `Type` as **Unicast/Anycast**, not
+  Public/Temporary. Origins, address state, preferred/valid lifetimes and
+  `SkipAsSource` are separate properties; `SkipAsSource = true` prevents
+  outgoing source use unless explicitly requested.
+  [`Set-NetIPAddress`](https://learn.microsoft.com/en-us/powershell/module/nettcpip/set-netipaddress)
+  exposes lifetime setters independently of origin filters. Finite lifetimes,
+  random suffixes and RA origin, separately or combined with `SkipAsSource`,
+  are not a verified privacy classifier.
+- The [`netsh interface` reference](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netsh-interface)
+  documents `ipv6 show addresses` and temporary-address generation settings
+  under `ipv6 set privacy`. Those settings establish that temporary-address
+  support exists, not which individual address is temporary. The reviewed
+  reference does not define a supported machine-readable Public/Temporary
+  output-field contract or its mapping to a native per-address flag. Such a
+  classifier remains unverified here; the app does not parse diagnostic text
+  or infer privacy from protocol-wide settings. Active/persistent stores
+  concern configuration persistence, not privacy-address lifetime.
+
+**Installed Windows evidence (SDK 10.0.22621.0):** declarations and comments
+were inspected under `%ProgramFiles(x86)%\Windows Kits\10\Include\10.0.22621.0`,
+not inferred from managed wrappers:
+
+| File and lines | Evidence |
+| --- | --- |
+| `shared\netioapi.h:748–775` | The unicast-management row groups address/LUID/index as keys, origins/lifetimes/prefix length/`SkipAsSource` as read-write fields, and DAD/scope/timestamp as read-only fields. No temporary/privacy member is declared. |
+| `shared\netioapi.h:907–910`; `um\iphlpapi.h:923–932` | Public `GetUnicastIpAddressTable` and `GetAdaptersAddresses` declarations, respectively. |
+| `um\IPTypes.h:109–133,163–167` | Native origin aliases, complete unicast-address layout, and the two address-flag constants: DNS eligibility and transient. No temporary/privacy flag is declared here. |
+| `shared\nldef.h:31–75` | Prefix/suffix origin enums describe acquisition sources; the suffix enum includes `IpSuffixOriginRandom`, not a distinct privacy lifetime category. |
+| `shared\ws2def.h:608–630` | Scope levels and the documented `SCOPE_ID` layout (`Zone:28`, `Level:4`). |
+
+Installed, readable NetTCPIP sources were also inspected under
+`%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules\NetTCPIP`:
+
+- `MSFT_NetIPAddress.cdxml:399–422` defines the origin enums and **Unicast/Anycast**
+  `Type`; `Tcpip.Types.ps1xml:73–104` casts the CIM origin/type properties to
+  those enums. `Tcpip.Format.ps1xml:150–183` displays these properties directly.
+  A schema-only `Get-CimClass -Namespace root\StandardCimv2 -ClassName
+  MSFT_NetIPAddress` inspection likewise found no temporary/privacy property.
+- **The PowerShell temporary-address display is not an independent flag:**
+  `NetIPConfiguration.psm1:230–247` populates `IPv6TemporaryAddress` by testing
+  `PrefixOrigin == RouterAdvertisement && SuffixOrigin == Random`.
+  `Tcpip.Format.ps1xml:1593–1608` displays that collection in detailed output.
+  This explains an installed display mechanism, but does not strengthen the
+  native origin contracts into a reliable stable-versus-temporary guarantee.
+  The official [`Get-NetIPConfiguration`](https://learn.microsoft.com/en-us/powershell/module/nettcpip/get-netipconfiguration)
+  reference describes configuration/detail output, while
+  [`Get-NetIPAddress`](https://learn.microsoft.com/en-us/powershell/module/nettcpip/get-netipaddress)
+  exposes origin filters rather than a separate privacy flag.
+
+Read-only checks used `netsh interface ipv6 show help`,
+`netsh interface ipv6 show addresses help` (also singular `show address help`),
+`netsh interface ipv6 show privacy help`, and `netsh interface ipv6 set privacy
+help` (help only; no setting was changed). Installed help documents
+`show addresses [interface=...] [level=normal|verbose] [store=active|persistent]`
+and `show privacy [store=active|persistent]`; privacy-generation help lists
+state, lifetime and regeneration settings. A read-only
+`netsh interface ipv6 show addresses level=normal store=active` query was reduced
+in memory to allowlisted category labels only: **Other, Public, Temporary**
+were observed; no addresses or interface identifiers were recorded.
+Thus Public/Temporary diagnostic labels demonstrably exist, but neither their
+existence nor PowerShell's origin-based grouping establishes a documented
+per-address SDK privacy contract. The reviewed public references and installed
+headers do not verify how netsh obtains those labels. No undocumented flags,
+binary inspection or guessed mapping was used; IPv6 retention remains unchanged.
+
+**Equivalence metadata is available, but is not privacy evidence.** The native
+unicast row supplies an interface LUID and a non-persistent interface index;
+adapter display names are not identity. `OnLinkPrefixLength` in both native
+unicast structures is a bit count: IPv6 values 0–128 are legal, values above
+128 are illegal, and 255 commonly represents an illegal value. The adapter
+structure's prefix-length member is Vista+; its `Length` identifies the
+structure version. Any future suppression would require reliable privacy
+classification **and** the same interface, compatible scope/zone, equal valid
+prefix lengths and matching masked prefix bits. Missing/illegal metadata or
+an overly broad prefix that does not establish equivalence must retain
+addresses; do not assume `/64` or compare just prefix lengths/origins.
+
+The row's IPv6 `ScopeId` is automatically determined by the interface. In
+[`SCOPE_ID`](https://learn.microsoft.com/en-us/windows/win32/api/ws2ipdef/ns-ws2ipdef-sockaddr_in6_lh),
+`Level` is scope and `Zone` identifies a zone within it (zero means the default
+zone); equal numeric scope IDs alone do not prove interface/prefix equivalence.
+In particular, ULA has global scope by default
+([RFC 4193 §3.3](https://www.rfc-editor.org/rfc/rfc4193.html#section-3.3)):
+scope alone must not merge ULA with globally routed unicast addresses.
+Temporary-only addresses, different interfaces and distinct prefixes remain
+eligible under the existing IPv6 display filters and exact-address deduplication.
 
 ## Diagnosing a failed cast
 

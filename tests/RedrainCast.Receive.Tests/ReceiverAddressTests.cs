@@ -42,6 +42,8 @@ public sealed class ReceiverAddressTests
     [Theory]
     [InlineData(NetworkInterfaceType.Ethernet, OperationalStatus.Up, true, true)]
     [InlineData(NetworkInterfaceType.Wireless80211, OperationalStatus.Up, true, true)]
+    [InlineData(NetworkInterfaceType.Wwanpp, OperationalStatus.Up, true, true)]
+    [InlineData(NetworkInterfaceType.Wwanpp2, OperationalStatus.Up, true, true)]
     [InlineData(NetworkInterfaceType.Ethernet, OperationalStatus.Up, false, false)]
     [InlineData(NetworkInterfaceType.Wireless80211, OperationalStatus.Down, true, false)]
     [InlineData(NetworkInterfaceType.Loopback, OperationalStatus.Up, true, false)]
@@ -88,6 +90,73 @@ public sealed class ReceiverAddressTests
         });
 
         Assert.Equal(new[] { Candidate("2001:db8::1234") }, selected);
+    }
+
+    [Theory]
+    [InlineData("0.0.0.1")]
+    [InlineData("0.255.255.255")]
+    [InlineData("192.0.0.0")]
+    [InlineData("192.0.0.1")]
+    [InlineData("192.0.0.2")]
+    [InlineData("192.0.0.7")]
+    [InlineData("192.0.0.8")]
+    [InlineData("192.0.0.170")]
+    [InlineData("192.0.0.171")]
+    [InlineData("224.0.0.1")]
+    [InlineData("239.255.255.255")]
+    [InlineData("240.0.0.1")]
+    [InlineData("255.255.255.255")]
+    public void HidesNonReceiverSpecialUseIpv4WithoutDiscardingUsableAddresses(string address)
+    {
+        var usable = Candidate("10.20.30.40");
+
+        Assert.Equal(new[] { usable },
+            ReceiverAddresses.SelectAddresses(new[] { Candidate(address), usable }));
+    }
+
+    [Theory]
+    [InlineData("1.1.1.1")]
+    [InlineData("10.20.30.40")]
+    [InlineData("100.64.0.1")]
+    [InlineData("100.127.255.254")]
+    [InlineData("169.254.1.2")]
+    [InlineData("172.16.0.1")]
+    [InlineData("192.168.1.2")]
+    [InlineData("192.0.0.9")]
+    [InlineData("192.0.0.10")]
+    [InlineData("192.0.0.11")]
+    [InlineData("192.0.0.169")]
+    [InlineData("192.0.0.172")]
+    [InlineData("192.0.0.255")]
+    [InlineData("192.0.1.2")]
+    [InlineData("192.31.196.1")]
+    [InlineData("192.52.193.1")]
+    [InlineData("192.175.48.1")]
+    [InlineData("223.255.255.254")]
+    public void KeepsNormalIpv4AndSpecialUseExceptionsRegardlessOfAdapterLabel(string address)
+    {
+        var candidate = Candidate(address, "IMS cellular Internet");
+
+        Assert.Equal(new[] { candidate }, ReceiverAddresses.SelectAddresses(new[] { candidate }));
+    }
+
+    [Fact]
+    public void DoesNotInferIpv6PrivacyOrServiceFromAddressShapePrefixOrAdapterLabel()
+    {
+        var addresses = new[]
+        {
+            Candidate("2001:db8:1::1", "Cellular IMS"),
+            Candidate("2001:db8:1::abcd", "Cellular IMS"),
+            Candidate("2001:db8:2::1234", "Cellular IMS"),
+            Candidate("fd00::1234", "Cellular IMS"),
+            Candidate("2001:db8:1::5678", "Other interface")
+        };
+
+        var selected = ReceiverAddresses.SelectAddresses(addresses);
+
+        Assert.Equal(addresses.Length, selected.Count);
+        Assert.All(addresses, address => Assert.Contains(address, selected));
+        Assert.Equal(new[] { addresses[1] }, ReceiverAddresses.SelectAddresses(new[] { addresses[1] }));
     }
 
     [Fact]

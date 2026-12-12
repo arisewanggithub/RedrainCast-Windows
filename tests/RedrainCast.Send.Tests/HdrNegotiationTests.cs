@@ -536,7 +536,7 @@ public sealed class HdrNegotiationTests
         var hello = await Wire.ReadAsync(lane.GetStream(), fixture.Token);
         Assert.Equal(request.Session, hello.Session);
         await Wire.WriteAsync(lane.GetStream(), Message.Control(MessageType.Hello, request.Session,
-            new { role = "media", channel = "video", incarnation = 1 }), fixture.Token);
+            new { channel = "video", incarnation = 1 }), fixture.Token);
         await fixture.Source.CaptureStarted.Task.WaitAsync(fixture.Token);
         fixture.Stop.Cancel();
         var stopping = await Wire.ReadAsync(fixture.Stream, fixture.Token);

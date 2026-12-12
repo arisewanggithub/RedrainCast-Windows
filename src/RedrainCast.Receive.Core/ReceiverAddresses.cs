@@ -33,7 +33,7 @@ public static class ReceiverAddresses
 
     internal static IReadOnlyList<ReceiverAddress> SelectAddresses(IEnumerable<ReceiverAddress> addresses) =>
         addresses.Where(item => !IPAddress.IsLoopback(item.Address) &&
-                (item.Address.AddressFamily == AddressFamily.InterNetwork && !item.Address.Equals(IPAddress.Any) ||
+                (item.Address.AddressFamily == AddressFamily.InterNetwork && IsDisplayIpv4(item.Address) ||
                  item.Address.AddressFamily == AddressFamily.InterNetworkV6 &&
                  !item.Address.IsIPv6LinkLocal && !item.Address.IsIPv6Multicast &&
                  !item.Address.Equals(IPAddress.IPv6Any)))
@@ -41,6 +41,16 @@ public static class ReceiverAddresses
             .OrderBy(item => item.Address.AddressFamily == AddressFamily.InterNetwork ? 0 : 1)
             .ThenBy(item => item.Address.ToString(), StringComparer.Ordinal)
             .ToArray();
+
+    private static bool IsDisplayIpv4(IPAddress address)
+    {
+        var bytes = address.GetAddressBytes();
+        if (bytes[0] == 0 || bytes[0] >= 224) return false;
+        // RFC 7335's non-routed continuity /29 (including CLAT), plus IANA dummy/discovery addresses.
+        // Do not exclude the whole protocol-assignment /24: .9 and .10 are globally usable exceptions.
+        return !(bytes[0] == 192 && bytes[1] == 0 && bytes[2] == 0 &&
+            (bytes[3] <= 8 || bytes[3] is 170 or 171));
+    }
 
     private static bool IsHardwareInterface(NetworkInterface adapter)
     {
