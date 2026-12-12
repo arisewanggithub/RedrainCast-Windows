@@ -12,6 +12,8 @@ public sealed record ReceiverNotice(string State, string Detail, IReadOnlyList<s
 
 public sealed class ReceiverServer : IAsyncDisposable
 {
+    public const int PreferredPort = 54321;
+
     internal sealed class ControlWriteRetiredException() :
         OperationCanceledException("Control frame belongs to a stopped session.", new CancellationToken(true));
 
@@ -20,7 +22,10 @@ public sealed class ReceiverServer : IAsyncDisposable
     private readonly string name;
     private readonly string instanceId;
     private readonly IPlaybackFactory factory;
-    private readonly TcpListener listener;
+    private TcpListener listener;
+    private readonly bool allowPortFallback;
+    private readonly bool dualMode;
+    private readonly int preferredPort;
     private readonly CancellationTokenSource lifetime = new();
     private readonly HashSet<Connection> connections = [];
     private readonly HashSet<Connection> retiringConnections = [];
@@ -49,22 +54,25 @@ public sealed class ReceiverServer : IAsyncDisposable
     public ReceiverServer(string name, IPlaybackFactory factory, Action<ReceiverNotice> notify,
         int port = 0, IPAddress? bindAddress = null, Func<IDisposable?>? acquireSession = null, string? instanceId = null,
         ILiveSummaryReceiverListener? liveSummaryListener = null, bool enableSessionTelemetry = true,
-        DirectTelemetryObserver? directTelemetryObserver = null)
+        DirectTelemetryObserver? directTelemetryObserver = null, bool preferDefaultPort = false)
         : this(Wire.Version, name, factory, notify, port, bindAddress, acquireSession, instanceId,
-            liveSummaryListener, enableSessionTelemetry, directTelemetryObserver)
+            liveSummaryListener, enableSessionTelemetry, directTelemetryObserver, preferDefaultPort)
     {
     }
 
     internal ReceiverServer(int protocolVersion, string name, IPlaybackFactory factory, Action<ReceiverNotice> notify,
         int port = 0, IPAddress? bindAddress = null, Func<IDisposable?>? acquireSession = null, string? instanceId = null,
         ILiveSummaryReceiverListener? liveSummaryListener = null, bool enableSessionTelemetry = true,
-        DirectTelemetryObserver? directTelemetryObserver = null)
+        DirectTelemetryObserver? directTelemetryObserver = null, bool preferDefaultPort = false,
+        int preferredPort = PreferredPort)
     {
         if (protocolVersion != Wire.Version)
             throw new ArgumentOutOfRangeException(nameof(protocolVersion));
         this.protocolVersion = protocolVersion;
         ArgumentOutOfRangeException.ThrowIfNegative(port);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(port, 65535);
+        ArgumentOutOfRangeException.ThrowIfLessThan(preferredPort, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(preferredPort, 65535);
         if (name.Length is < 1 or > 80 || name.Any(char.IsControl))
             throw new ArgumentException("Receiver name requires 1..80 characters without controls.", nameof(name));
         this.name = name;
@@ -85,8 +93,29 @@ public sealed class ReceiverServer : IAsyncDisposable
             controlWriteObservationCompletion = Task.WhenAll(handshakeObservationCompletion.Task,
                 controlWriteObservationProducers.Completion);
         }
-        listener = new TcpListener(bindAddress ?? IPAddress.Any, port);
+        allowPortFallback = preferDefaultPort && port == 0;
+        this.preferredPort = preferredPort;
+        dualMode = bindAddress is null && Socket.OSSupportsIPv6;
+        listener = CreateListener(bindAddress ?? (dualMode ? IPAddress.IPv6Any : IPAddress.Any),
+            allowPortFallback ? preferredPort : port);
     }
+
+    private TcpListener CreateListener(IPAddress address, int port)
+    {
+        var candidate = new TcpListener(address, port);
+        try
+        {
+            candidate.ExclusiveAddressUse = true;
+            if (address.AddressFamily == AddressFamily.InterNetworkV6)
+                candidate.Server.DualMode = dualMode;
+            return candidate;
+        }
+        catch { candidate.Stop(); throw; }
+    }
+
+    private static IPEndPoint NormalizeEndpoint(IPEndPoint endpoint) =>
+        endpoint.Address.IsIPv4MappedToIPv6
+            ? new(endpoint.Address.MapToIPv4(), endpoint.Port) : endpoint;
 
     public int Port
     {
@@ -174,16 +203,29 @@ public sealed class ReceiverServer : IAsyncDisposable
 
     public void Start(bool advertise = true)
     {
+        SocketException? preferredPortFailure = null;
         lock (gate)
         {
             if (started || stopped) throw new InvalidOperationException("Create a fresh listener for each start.");
-            listener.Start(32);
+            try { listener.Start(32); }
+            catch (SocketException error) when (allowPortFallback)
+            {
+                preferredPortFailure = error;
+                var address = ((IPEndPoint)listener.LocalEndpoint).Address;
+                listener.Stop();
+                listener = CreateListener(address, 0);
+                listener.Start(32);
+            }
             boundPort = ((IPEndPoint)listener.LocalEndpoint).Port;
             started = true;
             acceptTask = Task.Run(AcceptAsync);
             discoveryTask = advertise ? Task.Run(AdvertiseAsync) : Task.CompletedTask;
         }
-        notify(new("Listening", $"TCP {Port}. {factory.Description}"));
+        var fallbackDetail = preferredPortFailure is null ? "" :
+            $"Preferred TCP port {preferredPort} unavailable ({preferredPortFailure.SocketErrorCode}); using an OS-assigned port. ";
+        notify(new("Listening", $"{fallbackDetail}TCP listener bound to {listener.LocalEndpoint}. " +
+            $"Address mode: {(dualMode ? "IPv4+IPv6 dual-stack" : listener.LocalEndpoint.AddressFamily.ToString())}. " +
+            $"Displayed addresses are local candidates, not guaranteed reachable endpoints. {factory.Description}"));
     }
 
     private async Task AcceptAsync()
@@ -359,9 +401,13 @@ public sealed class ReceiverServer : IAsyncDisposable
             do
             {
                 var addresses = Discovery.Addresses();
+                var candidates = ReceiverAddresses.LocalCandidates(error =>
+                    notify(new("Discovery warning", $"Interface disappeared during hardware lookup " +
+                        $"(code={error.NativeErrorCode}); skipped this snapshot. Address refresh and discovery will continue.")));
                 var signature = string.Join(",", addresses.Select(item => item.Address));
-                var displaySignature = string.Join("\n", addresses.Select(item => $"{item.Address}\t{item.AdapterName}"));
+                var displaySignature = string.Join("\n", candidates.Select(item => $"{item.Address}\t{item.AdapterName}"));
                 var changed = addressDisplay != displaySignature;
+                var discoveryChanged = network != signature;
                 if (network is not null && signature != network)
                 {
                     notify(new("Network changed", "Current addresses changed; disconnecting the active cast."));
@@ -369,11 +415,15 @@ public sealed class ReceiverServer : IAsyncDisposable
                 }
                 network = signature;
                 addressDisplay = displaySignature;
-                if (changed)
+                if (changed || discoveryChanged)
                 {
-                    notify(new("Listening", "Current listener addresses refreshed.",
-                        addresses.Select(item => Discovery.DisplayEndpoint(item.Address, Port)).ToArray(),
-                        addresses.ToDictionary(item => Discovery.DisplayEndpoint(item.Address, Port), item => item.AdapterName)));
+                    notify(new("Listening", "Displayed local candidate addresses refreshed; reachability is not guaranteed. " +
+                        "Listener bind, routing, and firewall rules determine connectivity.",
+                        candidates.Select(item => Discovery.DisplayEndpoint(item.Address, Port)).ToArray(),
+                        candidates.ToDictionary(item => Discovery.DisplayEndpoint(item.Address, Port), item => item.AdapterName)));
+                }
+                if (discoveryChanged)
+                {
                     notify(new("Listening", "UDP discovery targets: " +
                         string.Join(", ", addresses.Select(item => $"{item.Address} -> {Discovery.DisplayEndpoint(item.Broadcast, Discovery.Port)}"))));
                 }
@@ -560,8 +610,8 @@ public sealed class ReceiverServer : IAsyncDisposable
                 directWriteOperations = new(producers.Fail);
                 directWriteRoots = new(producers.Fail);
             }
-            localEndpoint = (IPEndPoint)client.Client.LocalEndPoint!;
-            remoteEndpoint = (IPEndPoint)client.Client.RemoteEndPoint!;
+            localEndpoint = NormalizeEndpoint((IPEndPoint)client.Client.LocalEndPoint!);
+            remoteEndpoint = NormalizeEndpoint((IPEndPoint)client.Client.RemoteEndPoint!);
             stream = client.GetStream();
             input = new(stream);
             cancellation = CancellationTokenSource.CreateLinkedTokenSource(owner.lifetime.Token);
