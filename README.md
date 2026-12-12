@@ -7,6 +7,11 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
 
 - The home screen automatically listens for incoming casts and prominently
   displays actual readiness and adapter-labeled `IP : Port` endpoints.
+  The receiver address list shows IPv4 before IPv6 on active hardware interfaces,
+  excluding virtual/software-only (including VPN/tunnel) interfaces and IPv6
+  link-local addresses. These are local candidates, not a reachability guarantee.
+  An interface disappearing during hardware lookup is skipped with a discovery
+  warning; other interfaces keep refreshing. Unexpected lookup errors remain visible.
   Copy buttons produce canonical `IP:Port` values without display spaces.
 - Nearby receivers update automatically. Each device has its own Send button;
   there is no duplicate destination dropdown or Refresh button.
@@ -52,10 +57,16 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
 - Receiving is paused while connecting/sending. The inline Stop action, a remote stop,
   or a handled outgoing failure automatically restores the listener.
   READY appears only after listening succeeds and a network address is known.
-- Windows assigns each listener an available TCP port atomically. Multiple app
-  instances can receive independently without competing for a fixed TCP port.
-  The current port is displayed and advertised; it may change after listening
-  restarts. Manual connections must use the receiver's current IP : Port.
+- The receiver first tries TCP port 54321. If binding fails, Windows assigns an
+  available TCP port atomically, allowing multiple app instances to receive
+  independently. Startup logs include the preferred-port failure when falling
+  back. The actual bound port is displayed and advertised; it may change after
+  listening restarts. Manual connections must use the receiver's current IP : Port.
+  Isolated tests keep OS-assigned ports, and explicitly requested ports do not
+  silently fall back.
+  Normal listeners accept IPv4 and IPv6 on that same port using a dual-mode
+  socket when the OS supports IPv6; otherwise they use IPv4. Explicit bind
+  addresses remain restricted to that address and address family.
 - Incoming/outgoing setup races have one atomic winner; additional sessions
   cannot evict an active cast. This app excludes its own listener from discovery.
 - Settings retain maximum dimensions, FPS, bitrate, codec, orientation and audio.
@@ -1188,6 +1199,14 @@ successfully send SESSION_END; SESSION_END alone is not Stop proof, and independ
 control or acknowledgement failures are never suppressed.
 
 Discovery is IPv4; manual destinations also support IPv6.
+Normal receivers listen on both IPv4 and IPv6; IPv6 connections must be entered
+manually using a bracketed address and the current port. UDP discovery remains
+IPv4-only. The displayed address list does not change listener binding or UDP discovery.
+Startup logs record the actual TCP bind separately from displayed local candidates;
+the bind address, routing, and firewall rules determine whether a candidate is
+reachable. Explicit IPv4-only binds do not accept IPv6 just because it is listed.
+Separate optional remote live telemetry/summary diagnostics remain IPv4-only; this
+does not restrict native IPv6 control, audio, video, or in-band session telemetry.
 Android interoperability requires a companion implementing the agreed enabled-lane
 layout and SCPY v4 framing, not
 Miracast, Google Cast or an arbitrary smart TV receiver.

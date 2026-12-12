@@ -314,7 +314,8 @@ public sealed partial class MainWindow : Window
         try
         {
             candidate = new(Environment.MachineName, video, notice => OnReceiverNotice(notice, generation),
-                port, address, AcquireReceiving, instanceId);
+                port, bindAddress ?? (isolated ? IPAddress.Loopback : null), AcquireReceiving, instanceId,
+                preferDefaultPort: !isolated);
             candidate.Start(advertise: !isolated);
             receiver = candidate;
             if (isolated)

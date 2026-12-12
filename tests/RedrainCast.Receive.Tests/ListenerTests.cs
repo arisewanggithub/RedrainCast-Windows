@@ -14,6 +14,175 @@ namespace RedrainCast.Receive.Tests;
 public sealed class ListenerTests
 {
     [Fact]
+    public async Task PreferredPortIsUsedWhenAvailable()
+    {
+        using var reservation = new TcpListener(IPAddress.IPv6Any, 0);
+        reservation.ExclusiveAddressUse = true;
+        reservation.Server.DualMode = true;
+        reservation.Start();
+        var preferredPort = ((IPEndPoint)reservation.LocalEndpoint).Port;
+        reservation.Stop();
+        var notices = new ConcurrentQueue<ReceiverNotice>();
+        await using var server = new ReceiverServer(Wire.Version, "Preferred port",
+            new UnavailablePlaybackFactory(), notices.Enqueue, preferDefaultPort: true, preferredPort: preferredPort);
+
+        server.Start(false);
+
+        Assert.Equal(preferredPort, server.Port);
+        Assert.DoesNotContain($"Preferred TCP port {preferredPort} unavailable", Assert.Single(notices).Detail);
+        using var peer = await ConnectAsync(server);
+        using var ipv6 = await ConnectAsync(server, IPAddress.IPv6Loopback);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OccupiedPreferredPortFallsBackAndAdvertisesActualPort(bool ipv6)
+    {
+        using var blocker = new TcpListener(ipv6 ? IPAddress.IPv6Loopback : IPAddress.Loopback, 0);
+        if (ipv6) blocker.Server.DualMode = false;
+        blocker.ExclusiveAddressUse = true;
+        blocker.Start();
+        var preferredPort = ((IPEndPoint)blocker.LocalEndpoint).Port;
+        var notices = new ConcurrentQueue<ReceiverNotice>();
+        await using var server = new ReceiverServer(Wire.Version, "Fallback port", new UnavailablePlaybackFactory(),
+            notices.Enqueue, preferDefaultPort: true, preferredPort: preferredPort);
+
+        server.Start(false);
+
+        Assert.InRange(server.Port, 1, 65535);
+        Assert.NotEqual(preferredPort, server.Port);
+        Assert.Contains($"Preferred TCP port {preferredPort} unavailable", Assert.Single(notices).Detail);
+        Assert.Contains("IPv4+IPv6 dual-stack", Assert.Single(notices).Detail);
+        using var advertisement = JsonDocument.Parse(server.Advertisement);
+        Assert.Equal(server.Port, advertisement.RootElement.GetProperty("port").GetInt32());
+        using var peer = await ConnectAsync(server);
+        using var ipv6Peer = await ConnectAsync(server, IPAddress.IPv6Loopback);
+    }
+
+    [Fact]
+    public async Task ExplicitOccupiedPortDoesNotFallBack()
+    {
+        using var blocker = new TcpListener(IPAddress.Loopback, 0);
+        blocker.Start();
+        var port = ((IPEndPoint)blocker.LocalEndpoint).Port;
+        var notices = new ConcurrentQueue<ReceiverNotice>();
+        await using var server = new ReceiverServer("Explicit port", new UnavailablePlaybackFactory(), notices.Enqueue,
+            port, IPAddress.Loopback, preferDefaultPort: true);
+
+        Assert.Throws<SocketException>(() => server.Start(false));
+        Assert.Throws<InvalidOperationException>(() => server.Port);
+        Assert.Empty(notices);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DualStackListenerRunsControlAndBothMediaLanes(bool ipv6)
+    {
+        var factory = new TestFactory { SupportsRecovery = true };
+        var video = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var audio = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.Playback.OnPresent = (packet, _) =>
+        {
+            (packet.Track == 1 ? video : audio).TrySetResult();
+            return ValueTask.CompletedTask;
+        };
+        var notices = new ConcurrentQueue<ReceiverNotice>();
+        await using var server = new ReceiverServer("Dual-stack session", factory, notices.Enqueue);
+        server.Start(false);
+        Assert.Contains("[::]:", Assert.Single(notices).Detail);
+        Assert.Contains("IPv4+IPv6 dual-stack", Assert.Single(notices).Detail);
+        using var peer = await ConnectAsync(server, ipv6 ? IPAddress.IPv6Loopback : IPAddress.Loopback);
+        await HelloAsync(peer, recovery: true, telemetry: true);
+        await RequestAsync(peer, audio: true, telemetry: true);
+        Assert.Equal(PacketType.SessionAccept, (await ReadAsync(peer)).Type);
+        foreach (var track in new[] { 1u, 2u })
+        {
+            await SendAsync(peer, RecoveryConfiguration(track));
+            Assert.Equal(PacketType.StreamReady, (await ReadTerminalAsync(peer, telemetry: true)).Type);
+        }
+        await SendAsync(peer, RecoveryVideo(0));
+        await SendAsync(peer, QueueAndTrackTests.Media(0, track: 2));
+        await Task.WhenAll(video.Task, audio.Task).WaitAsync(TimeSpan.FromSeconds(5));
+        await SendAsync(peer, Packet.Control(PacketType.Ping, 1, new { nonce = 42 }));
+        Assert.Equal(PacketType.Pong, (await ReadTerminalAsync(peer, telemetry: true)).Type);
+        await SendAsync(peer, Packet.Control(PacketType.Stop, 1, new { reason = "dual-stack test" }));
+        Assert.Equal(PacketType.SessionEnd, (await ReadTerminalAsync(peer, telemetry: true)).Type);
+        await server.DisposeAsync();
+        using var rebound = new TcpListener(IPAddress.IPv6Any, server.Port);
+        rebound.Server.DualMode = true;
+        rebound.Start();
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("::1")]
+    [InlineData("0.0.0.0")]
+    [InlineData("::")]
+    public async Task ExplicitBindDoesNotEnableTheOtherAddressFamily(string bindAddress)
+    {
+        var address = IPAddress.Parse(bindAddress);
+        var ipv6 = address.AddressFamily == AddressFamily.InterNetworkV6;
+        await using var server = new ReceiverServer("Explicit family", new UnavailablePlaybackFactory(), _ => { },
+            bindAddress: address);
+        server.Start(false);
+        using var opposite = new TcpClient(ipv6 ? AddressFamily.InterNetwork : AddressFamily.InterNetworkV6);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        await Assert.ThrowsAsync<SocketException>(async () =>
+            await opposite.ConnectAsync(ipv6 ? IPAddress.Loopback : IPAddress.IPv6Loopback, server.Port, timeout.Token));
+    }
+
+    [Fact]
+    public async Task DualStackListenerPreservesIpv4LiveSummaryTuples()
+    {
+        var live = new TestLiveSummaryListener();
+        await using var server = new ReceiverServer("Mapped IPv4", new TestFactory { SupportsRecovery = true },
+            _ => { }, liveSummaryListener: live);
+        server.Start(false);
+        live.Port = server.Port == 65535 ? 65534 : server.Port + 1;
+        using var peer = await ConnectAsync(server);
+        await HelloAsync(peer, recovery: true);
+        Assert.Equal(IPAddress.Loopback, live.LocalAddress);
+        Assert.Equal(LiveSummaryProbeAdmission.HelloCompleted, server.RegisterLiveSummaryProbe(
+            (IPEndPoint)peer.Client.LocalEndPoint!, (IPEndPoint)peer.Client.RemoteEndPoint!,
+            "0123456789abcdef0123456789abcdef"));
+    }
+
+    private sealed class TestLiveSummaryListener : ILiveSummaryReceiverListener
+    {
+        public int Port { get; set; }
+        public IPAddress? LocalAddress { get; private set; }
+        public void TryWithReadyBinding(IPAddress localAddress, Action<LiveSummaryReceiverBinding> admission)
+        {
+            LocalAddress = localAddress;
+            admission(new(Port, 1, 1, 1));
+        }
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("0.0.0.0")]
+    [InlineData("::1")]
+    public async Task StartupReportsActualBindWithoutPromisingCandidateReachability(string bindAddress)
+    {
+        var notices = new ConcurrentQueue<ReceiverNotice>();
+        await using var server = new ReceiverServer("Bind test", new UnavailablePlaybackFactory(), notices.Enqueue,
+            bindAddress: IPAddress.Parse(bindAddress));
+
+        server.Start(false);
+
+        var notice = Assert.Single(notices);
+        Assert.Equal("Listening", notice.State);
+        Assert.Contains($"TCP listener bound to {new IPEndPoint(IPAddress.Parse(bindAddress), server.Port)}.", notice.Detail);
+        Assert.Contains("local candidates, not guaranteed reachable", notice.Detail);
+        Assert.Null(notice.ListeningEndpoints);
+        using var peer = new TcpClient(IPAddress.Parse(bindAddress).AddressFamily);
+        var target = bindAddress == "0.0.0.0" ? IPAddress.Loopback : IPAddress.Parse(bindAddress);
+        await peer.ConnectAsync(target, server.Port);
+    }
+
+    [Fact]
     public async Task ConnectionLimitNotificationDoesNotOwnMediaAdmissionGate()
     {
         var observed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -293,10 +462,10 @@ public sealed class ListenerTests
         while (server.IsBusy) await Task.Delay(5, timeout.Token);
     }
 
-    private sealed class TestClient : TcpClient
+    private sealed class TestClient(AddressFamily family = AddressFamily.InterNetwork) : TcpClient(family)
     {
-        public TcpClient Video { get; } = new() { NoDelay = true };
-        public TcpClient Audio { get; } = new() { NoDelay = true };
+        public TcpClient Video { get; } = new(family) { NoDelay = true };
+        public TcpClient Audio { get; } = new(family) { NoDelay = true };
         public string MediaToken { get; set; } = "";
         protected override void Dispose(bool disposing)
         {
@@ -305,10 +474,11 @@ public sealed class ListenerTests
         }
     }
 
-    private static async Task<TestClient> ConnectAsync(ReceiverServer server)
+    private static async Task<TestClient> ConnectAsync(ReceiverServer server, IPAddress? address = null)
     {
-        var client = new TestClient { NoDelay = true };
-        await client.ConnectAsync(IPAddress.Loopback, server.Port);
+        address ??= IPAddress.Loopback;
+        var client = new TestClient(address.AddressFamily) { NoDelay = true };
+        await client.ConnectAsync(address, server.Port);
         return client;
     }
 
@@ -362,15 +532,19 @@ public sealed class ListenerTests
         Assert.Equal(PacketType.Hello, (await ReadAsync(client)).Type);
     }
 
-    private static async Task<Packet> ReadTerminalAsync(TcpClient client)
+    private static async Task<Packet> ReadTerminalAsync(TcpClient client, bool telemetry = false)
     {
         Packet packet;
         do
         {
             packet = await ReadAsync(client);
             if (packet.Type == PacketType.Status)
-                Assert.Contains(JsonObject.Text(packet.Object(), "state"),
-                    new[] { StreamRecovery.Key, StreamRecovery.Complete, StreamRecovery.Request });
+            {
+                var state = JsonObject.Text(packet.Object(), "state");
+                if (telemetry && state == "session-telemetry")
+                    _ = SessionTelemetryV2.Parse(packet.Payload, TelemetryEndpoint.Receiver, true);
+                else Assert.Contains(state, new[] { StreamRecovery.Key, StreamRecovery.Complete, StreamRecovery.Request });
+            }
         }
         while (packet.Type == PacketType.Status);
         return packet;

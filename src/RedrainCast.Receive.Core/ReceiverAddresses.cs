@@ -1,0 +1,114 @@
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+
+namespace RedrainCast.Receive.Core;
+
+public sealed record ReceiverAddress(IPAddress Address, string AdapterName);
+
+public static class ReceiverAddresses
+{
+    public static IReadOnlyList<ReceiverAddress> LocalCandidates(
+        Action<NetworkInformationException>? onInterfaceDisappeared = null) =>
+        SelectAddresses(NetworkInterface.GetAllNetworkInterfaces()
+            .Where(adapter => IsDisplayAdapter(adapter, IsHardwareInterface, onInterfaceDisappeared))
+            .SelectMany(adapter => adapter.GetIPProperties().UnicastAddresses
+                .Select(item => new ReceiverAddress(item.Address, adapter.Name))));
+
+    internal static bool IsDisplayAdapter(NetworkInterface adapter, Func<NetworkInterface, bool> isHardwareInterface,
+        Action<NetworkInformationException>? onInterfaceDisappeared = null)
+    {
+        if (adapter.OperationalStatus != OperationalStatus.Up ||
+            adapter.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel or
+                NetworkInterfaceType.Ppp) return false;
+        try { return isHardwareInterface(adapter); }
+        catch (NetworkInformationException error) when (error.NativeErrorCode == 2)
+        {
+            // A snapshot's interface can disappear before its native hardware metadata lookup.
+            onInterfaceDisappeared?.Invoke(error);
+            return false;
+        }
+    }
+
+    internal static IReadOnlyList<ReceiverAddress> SelectAddresses(IEnumerable<ReceiverAddress> addresses) =>
+        addresses.Where(item => !IPAddress.IsLoopback(item.Address) &&
+                (item.Address.AddressFamily == AddressFamily.InterNetwork && !item.Address.Equals(IPAddress.Any) ||
+                 item.Address.AddressFamily == AddressFamily.InterNetworkV6 &&
+                 !item.Address.IsIPv6LinkLocal && !item.Address.IsIPv6Multicast &&
+                 !item.Address.Equals(IPAddress.IPv6Any)))
+            .DistinctBy(item => item.Address)
+            .OrderBy(item => item.Address.AddressFamily == AddressFamily.InterNetwork ? 0 : 1)
+            .ThenBy(item => item.Address.ToString(), StringComparer.Ordinal)
+            .ToArray();
+
+    private static bool IsHardwareInterface(NetworkInterface adapter)
+    {
+        const int errorInvalidParameter = 87;
+        if (!Guid.TryParse(adapter.Id, out var interfaceId))
+            throw new NetworkInformationException(errorInvalidParameter);
+        var error = ConvertInterfaceGuidToLuid(in interfaceId, out var luid);
+        if (error != 0) throw new NetworkInformationException(checked((int)error));
+        var row = new InterfaceRow { InterfaceLuid = luid };
+        error = GetIfEntry2(ref row);
+        if (error != 0) throw new NetworkInformationException(checked((int)error));
+        // Windows reports hardware/filter status independently of Ethernet-like virtual adapter types and names.
+        return (row.InterfaceAndOperStatusFlags & 3) == 1;
+    }
+
+    [DllImport("iphlpapi.dll", ExactSpelling = true)]
+    private static extern uint GetIfEntry2(ref InterfaceRow row);
+
+    [DllImport("iphlpapi.dll", ExactSpelling = true)]
+    private static extern uint ConvertInterfaceGuidToLuid(in Guid interfaceGuid, out ulong interfaceLuid);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct InterfaceRow
+    {
+        public ulong InterfaceLuid;
+        public uint InterfaceIndex;
+        public Guid InterfaceGuid;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 257)]
+        public string? Alias;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 257)]
+        public string? Description;
+        public uint PhysicalAddressLength;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+        public byte[]? PhysicalAddress;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+        public byte[]? PermanentPhysicalAddress;
+        public uint Mtu;
+        public uint Type;
+        public uint TunnelType;
+        public uint MediaType;
+        public uint PhysicalMediumType;
+        public uint AccessType;
+        public uint DirectionType;
+        public byte InterfaceAndOperStatusFlags;
+        public uint OperStatus;
+        public uint AdminStatus;
+        public uint MediaConnectState;
+        public Guid NetworkGuid;
+        public uint ConnectionType;
+        public ulong TransmitLinkSpeed;
+        public ulong ReceiveLinkSpeed;
+        public ulong InOctets;
+        public ulong InUcastPkts;
+        public ulong InNUcastPkts;
+        public ulong InDiscards;
+        public ulong InErrors;
+        public ulong InUnknownProtos;
+        public ulong InUcastOctets;
+        public ulong InMulticastOctets;
+        public ulong InBroadcastOctets;
+        public ulong OutOctets;
+        public ulong OutUcastPkts;
+        public ulong OutNUcastPkts;
+        public ulong OutDiscards;
+        public ulong OutErrors;
+        public ulong OutUcastOctets;
+        public ulong OutMulticastOctets;
+        public ulong OutBroadcastOctets;
+        public ulong OutQLen;
+    }
+}
