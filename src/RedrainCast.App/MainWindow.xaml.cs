@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Collections.ObjectModel;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -46,6 +47,10 @@ public sealed partial class MainWindow : Window
     private (SenderLiveAuthority Authority, SenderLiveAuthority.CastToken CastToken)? activeLiveCast;
     private OutgoingCast? outgoing;
     private IReadOnlyList<ReceiverEndpoint> discovered = [];
+    private IReadOnlyList<ReceiverGroup> discoveredGroups = [];
+    private readonly ReceiverDirectory nearbyDirectory;
+    private readonly ObservableCollection<ReceiverRow> receiverCards = [];
+    private ComboBox? nearbyAddressPopup;
     private CaptureSource? source;
     private CancellationTokenRegistration sourceClosedNotice;
     private CaptureSettings settings = new();
@@ -83,6 +88,7 @@ public sealed partial class MainWindow : Window
     {
         this.isolated = isolated;
         this.liveAuthority = liveAuthority;
+        nearbyDirectory = new ReceiverDirectory(instanceId);
         InitializeComponent();
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "RedrainCast.ico");
         if (!File.Exists(iconPath))
@@ -361,9 +367,10 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            await new ReceiverDiscovery().RunAsync(items => DispatcherQueue.TryEnqueue(() =>
+            await new ReceiverDiscovery(nearbyDirectory).RunDirectoryAsync(items => DispatcherQueue.TryEnqueue(() =>
             {
-                discovered = items;
+                discoveredGroups = items;
+                discovered = items.SelectMany(group => group.Endpoints.Select(candidate => candidate.Endpoint)).ToArray();
                 RenderDevices();
             }), detail => DispatcherQueue.TryEnqueue(() =>
             {
@@ -399,6 +406,10 @@ public sealed partial class MainWindow : Window
     private void RenderDevices()
     {
         var nearby = discovered.Where(endpoint => !IsSelf(endpoint)).ToArray();
+        var groups = discoveredGroups.Select(group => group with
+        {
+            Endpoints = group.Endpoints.Where(candidate => !IsSelf(candidate.Endpoint)).ToArray()
+        }).Where(group => group.Endpoints.Count != 0).ToArray();
         var presented = outgoing is null ? null : outgoing with
         {
             Parameters = !settings.EnableVideo ? L("AudioOnly") : settings.EnableAudio
@@ -406,18 +417,43 @@ public sealed partial class MainWindow : Window
             Notice = outgoing.NoticeKey is not null ? L(outgoing.NoticeKey) : string.IsNullOrEmpty(outgoing.Notice) ? "" :
                 L("OperationalNotice") + "\n" + L("TechnicalDetails", strings.LeftToRight(outgoing.Notice))
         };
-        var rows = ReceiverRows.Create(nearby, presented, CanSend, key => L(key),
-            (action, name) => L("ActionHelp", action, name));
-        if (ReceiverList.ItemsSource is not ReceiverRow[] previous || !previous.SequenceEqual(rows))
-            ReceiverList.ItemsSource = rows;
+        var rows = isolated && discoveredGroups.Count == 0
+            ? ReceiverRows.Create(nearby, presented, CanSend, key => L(key), (action, name) => L("ActionHelp", action, name))
+            : ReceiverRows.CreateGroups(groups, presented, CanSend, key => L(key), (action, name) => L("ActionHelp", action, name));
+        // Isolated self-tests inspect the legacy row array.
+        if (isolated) ReceiverList.ItemsSource = rows;
+        else
+        {
+            ReceiverList.ItemsSource ??= receiverCards;
+            if (nearbyAddressPopup is null || !ReceiverCardReconciliation.IsCurrent(receiverCards, rows))
+            {
+                if (nearbyAddressPopup is { } popup)
+                {
+                    nearbyAddressPopup = null;
+                    popup.IsDropDownOpen = false;
+                }
+                ReceiverCardReconciliation.Update(receiverCards, rows);
+            }
+        }
+        var nearbyCount = isolated && discoveredGroups.Count == 0 ? nearby.Length : groups.Length;
         DiscoveryStatus.Text = discoveryFailed
             ? L(outgoing is null ? "DiscoveryUnavailable" : "DiscoveryUnavailableActive")
-            : nearby.Length == 0
+            : nearbyCount == 0
                 ? L(outgoing is null ? "NoReceivers" : "NoReceiversActive")
-                : L("ReceiverCount", nearby.Length);
+                : L("ReceiverCount", nearbyCount);
     }
 
     public static Visibility OptionalTextVisibility(string text) => string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+    public static Visibility CardVisibility(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
+
+    private void NearbyAddress_DropDownOpened(object sender, object args) => nearbyAddressPopup = (ComboBox)sender;
+
+    private void NearbyAddress_DropDownClosed(object sender, object args)
+    {
+        if (!ReferenceEquals(nearbyAddressPopup, sender)) return;
+        nearbyAddressPopup = null;
+        RenderDevices();
+    }
 
     private void Render()
     {
@@ -592,7 +628,13 @@ public sealed partial class MainWindow : Window
             if (sender is not Button { Tag: ReceiverRow row } || !row.CanAct) return;
             if (row.IsActive)
             {
-                if (outgoing?.Target.Key == row.Endpoint.Key) StopSending();
+                if (outgoing is not null && (outgoing.Target.InstanceId is not null
+                    ? outgoing.Target.InstanceId == row.CardKey : outgoing.Target.Key == row.Endpoint.Key)) StopSending();
+            }
+            else if (row.Group is { } group)
+            {
+                var candidate = row.SelectedAddress?.Candidate;
+                await StartNearbySendingAsync(group, candidate);
             }
             else await StartSendingAsync(row.Endpoint);
         }
@@ -613,10 +655,11 @@ public sealed partial class MainWindow : Window
         {
             await (chooseSource ?? PickSourceAsync)();
             if (sending is not null || !CanSend || settings.EnableVideo && !HasCaptureSource) return;
-            endpoint = discovered.FirstOrDefault(item => item.Key == endpoint.Key) ?? endpoint;
-            if (endpoint.Busy || IsSelf(endpoint))
+            // Discovery can veto a stale manual destination, but cannot give it an identity.
+            var rejectionKey = ManualDestinationCheck.RejectionKey(endpoint, discovered, IsSelf);
+            if (rejectionKey is not null)
             {
-                ReportAction(new ArgumentException("Destination is busy or is this receiver."), endpoint.Busy ? "ReceiverBusy" : "ChooseOtherDevice");
+                ReportAction(new ArgumentException("Destination is busy or is this receiver."), rejectionKey);
                 return;
             }
         }
@@ -625,7 +668,29 @@ public sealed partial class MainWindow : Window
         finally { sending = null; }
     }
 
-    private async Task SendAsync(ReceiverEndpoint endpoint)
+    private async Task StartNearbySendingAsync(ReceiverGroup group, ReceiverCandidate? candidate)
+    {
+        if (sending is not null || !CanSend) return;
+        using var setup = new NearbyConnectionSetup(group, candidate, nearbyDirectory);
+        var endpoint = setup.InitialEndpoint;
+        if (IsSelf(endpoint))
+        {
+            ReportAction(new ArgumentException("Destination is this receiver."), "ChooseOtherDevice");
+            return;
+        }
+        if (settings.EnableVideo && !HasCaptureSource)
+        {
+            await PickSourceAsync();
+            if (sending is not null || !CanSend || settings.EnableVideo && !HasCaptureSource) return;
+        }
+        setup.ThrowIfNetworkChanged();
+        setup.ThrowIfUnavailable();
+        sending = SendAsync(endpoint, setup);
+        try { await sending; }
+        finally { sending = null; }
+    }
+
+    private async Task SendAsync(ReceiverEndpoint endpoint, NearbyConnectionSetup? nearbySetup = null)
     {
         using var lease = roles.TryAcquire(CastRole.Sending);
         if (lease is null)
@@ -684,7 +749,16 @@ public sealed partial class MainWindow : Window
                 stop.Token.ThrowIfCancellationRequested();
                 try
                 {
-                    await new SenderSession(telemetryReports, liveTelemetry: liveTelemetry).RunAsync(endpoint, selectedSettings, outgoingVideo,
+                    await new SenderSession(telemetryReports, liveTelemetry: liveTelemetry)
+                    {
+                        NearbySetup = nearbySetup,
+                        ReceiverConfirmed = confirmed => DispatcherQueue.TryEnqueue(() =>
+                        {
+                            if (closing || stop.IsCancellationRequested || !ReferenceEquals(sendStop, stop) || outgoing is null) return;
+                            outgoing = outgoing with { Target = confirmed };
+                            RenderDevices();
+                        })
+                    }.RunAsync(endpoint, selectedSettings, outgoingVideo,
                     text =>
                     {
                         Diagnostic($"Sender state: {text}");

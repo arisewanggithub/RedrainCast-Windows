@@ -187,7 +187,8 @@ public sealed class HdrVideoTests
     {
         var capabilities = new HdrReceiverCapabilities(true, true, true);
         var bytes = Discovery.Advertisement(new string('n', 80), 12345, false,
-            Guid.NewGuid().ToString("N"), capabilities);
+            Guid.NewGuid().ToString("N"), capabilities,
+            [System.Net.IPAddress.Parse("192.0.2.1"), System.Net.IPAddress.Parse("fd00::1")]);
         Assert.True(bytes.Length <= 1024);
         Assert.Equal(capabilities, HdrVideoProtocol.Capabilities(WireJson.Parse(bytes)));
         Assert.Equal("screencopy", WireJson.Parse(bytes).GetProperty("protocol").GetString());

@@ -176,6 +176,25 @@ public sealed class ReceiverAddressTests
     private static ReceiverAddress Candidate(string address, string adapter = "Ethernet") =>
         new(IPAddress.Parse(address), adapter);
 
+    [Fact]
+    public void OfferSourcesRespectListenerCoverageAndMulticastWithoutChangingDisplayPolicy()
+    {
+        var candidates = ReceiverAddresses.SelectAddresses(new[]
+        {
+            Candidate("192.0.2.1") with { InterfaceIndex = 2, SupportsMulticast = true },
+            Candidate("fd00::1") with { InterfaceIndex = 3, SupportsMulticast = true },
+            Candidate("2001:db8::1") with { InterfaceIndex = 3, SupportsMulticast = true },
+            Candidate("192.0.2.2"),
+            Candidate("fe80::1") with { InterfaceIndex = 3, SupportsMulticast = true }
+        });
+        Assert.Equal(4, candidates.Count);
+        Assert.Single(ReceiverAddresses.OfferSources(candidates, IPAddress.Any, false));
+        Assert.Equal(2, ReceiverAddresses.OfferSources(candidates, IPAddress.IPv6Any, false).Count);
+        Assert.Equal(3, ReceiverAddresses.OfferSources(candidates, IPAddress.IPv6Any, true).Count);
+        Assert.Single(ReceiverAddresses.OfferSources(candidates, IPAddress.Parse("fd00::1"), false));
+        Assert.Empty(ReceiverAddresses.OfferSources(candidates, IPAddress.Loopback, false));
+    }
+
     private sealed class TestAdapter(NetworkInterfaceType type, OperationalStatus status) : NetworkInterface
     {
         public override NetworkInterfaceType NetworkInterfaceType => type;

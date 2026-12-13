@@ -73,6 +73,7 @@
   <data name="VideoCodec" xml:space="preserve"><value>視訊編解碼器</value></data>
   <data name="ReceiverOrientation" xml:space="preserve"><value>接收端方向</value></data>
   <data name="Auto" xml:space="preserve"><value>自動</value></data>
+  <data name="AddressChoice" xml:space="preserve"><value>位址：{0}</value><comment>{0} automatic selection label or full network address and optional interface details.</comment></data>
   <data name="Landscape" xml:space="preserve"><value>橫向</value></data>
   <data name="Portrait" xml:space="preserve"><value>直向</value></data>
   <data name="SendAudio" xml:space="preserve"><value>將音訊傳送至接收端 (本機播放將靜音)</value></data>

@@ -34,6 +34,8 @@ internal sealed class RecoverySender
     private OptionalFeatureCapabilities optionalFeatures = OptionalFeatureCapabilities.None;
     private Action<OptionalFeatureCapabilities>? featuresDiscovered;
     private SetupControlReader? setupControls;
+    private NearbyNetworkBinding? networkBinding;
+    private long setupDeadlineTimestamp;
     private readonly IRecoverableVideoSource? source;
     private readonly IAudioSource? audioSource;
     private readonly Action<string> status;
@@ -77,6 +79,10 @@ internal sealed class RecoverySender
         public Message? Writing;
         public bool WritingStarted;
         public Message? PendingReady;
+        public volatile bool InitialReady;
+        public bool AttemptRetired;
+        public long AttemptDeadlineTimestamp;
+        public CancellationToken AttemptCancellation;
         public CancellationToken AttemptEnded;
         public TaskCompletionSource? RestartLane;
     }
@@ -503,7 +509,8 @@ internal sealed class RecoverySender
         DirectTelemetryObserver? directObserver = null, long directConnectionOrdinal = 0,
         Action? retireDiagnostics = null, SenderPostAdmissionObservation? intakeObservation = null,
         OptionalFeatureCapabilities? optionalFeatures = null,
-        Action<OptionalFeatureCapabilities>? featuresDiscovered = null, SetupControlReader? setupControls = null)
+        Action<OptionalFeatureCapabilities>? featuresDiscovered = null, SetupControlReader? setupControls = null,
+        NearbyNetworkBinding? networkBinding = null, long setupDeadlineTimestamp = 0)
     {
         var sender = new RecoverySender(settings, source, audio, status, session, control, telemetry, ownerRetired)
         {
@@ -518,7 +525,9 @@ internal sealed class RecoverySender
             pairedSetupDeadlineNs = pairedSetupDeadlineNs,
             optionalFeatures = optionalFeatures ?? OptionalFeatureCapabilities.None,
             featuresDiscovered = featuresDiscovered,
-            setupControls = setupControls
+            setupControls = setupControls,
+            networkBinding = networkBinding,
+            setupDeadlineTimestamp = setupDeadlineTimestamp
         };
         sender.effectiveOptions = effectiveOptions ?? new ReceiverOptions(false,
             settings.EnableVideo ? settings.VideoQueueLimitMs : null, settings.EnableAudio ? settings.AudioQueueLimitMs : null);
@@ -552,8 +561,8 @@ internal sealed class RecoverySender
                 ? CancellationTokenSource.CreateLinkedTokenSource(stop, transport.Token, media.Token)
                 : CancellationTokenSource.CreateLinkedTokenSource(stop, transport.Token, media.Token, pairedClaim.Lifetime);
             long diagnosticDeadline = 0;
-            if (pairedClaim is null) setup.CancelAfter(TimeSpan.FromSeconds(10));
-            else
+            var setupTimeout = TimeSpan.FromSeconds(10);
+            if (pairedClaim is not null)
             {
                 var now = pairedDiagnostics!.MonotonicNow();
                 diagnosticDeadline = Math.Min(pairedSetupDeadlineNs,
@@ -562,8 +571,15 @@ internal sealed class RecoverySender
                 Interlocked.Exchange(ref pairedTerminalPhaseDeadlineNs, diagnosticDeadline);
                 var remaining = diagnosticDeadline - now;
                 if (remaining < 1_000_000) throw new TimeoutException("Paired diagnostic setup expired.");
-                setup.CancelAfter(TimeSpan.FromTicks(remaining / 100));
+                setupTimeout = TimeSpan.FromTicks(remaining / 100);
             }
+            if (setupDeadlineTimestamp != 0)
+            {
+                var remaining = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), setupDeadlineTimestamp);
+                if (remaining <= TimeSpan.Zero) throw new TimeoutException("Nearby connection setup exceeded 10 seconds.");
+                if (remaining < setupTimeout) setupTimeout = remaining;
+            }
+            setup.CancelAfter(setupTimeout);
             var request = settings.Request(source?.EncoderName ?? "", effectiveOptions, source?.ColorFormat);
             if (telemetry?.ReceiverTelemetrySelected == true)
                 request["sessionTelemetry"] = SessionTelemetryV2.Capability();
@@ -627,7 +643,8 @@ internal sealed class RecoverySender
             {
                 diagnosticProxy = await LiveDiagnosticProxyClient.ConnectAsync(pairedDiagnostics!, pairedClaim, endpoint,
                     acceptance, diagnosticDeadline, pairedDiagnostics!.MonotonicNow, _ => { },
-                    setupCancellationToken: setup.Token);
+                    setupCancellationToken: setup.Token,
+                    configureSocket: networkBinding is null ? null : networkBinding.Configure);
                 if (!pairedDiagnostics.TryCommitMediaStart(pairedClaim))
                     throw new ProtocolException("Paired diagnostic media admission is no longer current.");
                 Interlocked.Exchange(ref pairedTerminalPhaseDeadlineNs, 0);
@@ -833,11 +850,26 @@ internal sealed class RecoverySender
 
             try
             {
-                using var client = new TcpClient { NoDelay = true };
+                using var client = new TcpClient(endpoint.Address.AddressFamily) { NoDelay = true };
                 using var attempt = CancellationTokenSource.CreateLinkedTokenSource(media.Token,
                     track == 1 ? videoLifetime.Token : audioLifetime.Token);
-                attempt.CancelAfter(TimeSpan.FromSeconds(10));
+                const int attemptTimeoutSeconds = 10;
+                var attemptTimeout = TimeSpan.FromSeconds(attemptTimeoutSeconds);
+                if (!Track(track).InitialReady && setupDeadlineTimestamp != 0)
+                {
+                    var remaining = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), setupDeadlineTimestamp);
+                    if (remaining <= TimeSpan.Zero) throw new TimeoutException("Nearby connection setup exceeded 10 seconds.");
+                    if (remaining < attemptTimeout) attemptTimeout = remaining;
+                }
+                using var deadline = new CancellationTokenSource();
+                using var deadlineRegistration = deadline.Token.Register(
+                    () => CancelLaneAttemptOnTimeout(track, incarnation, attempt));
+                using (EnterLane(Track(track)))
+                    Track(track).AttemptDeadlineTimestamp = Stopwatch.GetTimestamp() + attemptTimeoutSeconds * Stopwatch.Frequency;
+                deadline.CancelAfter(attemptTimeout);
+                networkBinding?.Configure(client.Client);
                 await client.ConnectAsync(endpoint.Address, endpoint.Port, attempt.Token);
+                attempt.Token.ThrowIfCancellationRequested();
                 var stream = client.GetStream();
                 await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, session,
                     BuildMediaHello(channel, token, incarnation)), attempt.Token);
@@ -863,6 +895,9 @@ internal sealed class RecoverySender
             catch (OperationCanceledException) when (Track(track).Failed) { return; }
             catch (OperationCanceledException error)
             {
+                if (!Track(track).InitialReady && setupDeadlineTimestamp != 0 &&
+                    Stopwatch.GetTimestamp() >= setupDeadlineTimestamp)
+                    throw new TimeoutException("Nearby connection setup exceeded 10 seconds.", error);
                 status($"Recovery {channel} attachment attempt timed out: {error.Message}");
             }
             catch (AssociationRejectionException error) when (error.Code == "SESSION_ENDED")
@@ -881,6 +916,9 @@ internal sealed class RecoverySender
             catch (Exception error) when (error is IOException or SocketException or TimeoutException)
             {
                 if (media.IsCancellationRequested || transport.IsCancellationRequested) return;
+                if (!Track(track).InitialReady && setupDeadlineTimestamp != 0 &&
+                    Stopwatch.GetTimestamp() >= setupDeadlineTimestamp)
+                    throw new TimeoutException("Nearby connection setup exceeded 10 seconds.", error);
                 status($"Recovery {channel} attachment failed; retrying: {error.Message}");
             }
             finally
@@ -895,14 +933,50 @@ internal sealed class RecoverySender
             }
 
             if (Track(track).Failed || media.IsCancellationRequested) return;
-            try { await Task.Delay(backoffMs, media.Token); }
+            try { await WaitForLaneRetryAsync(backoffMs, Track(track).InitialReady, setupDeadlineTimestamp, media.Token); }
             catch (OperationCanceledException) when (media.IsCancellationRequested) { return; }
             backoffMs = Math.Min(backoffMs * 2, 2000);
         }
     }
 
+    internal static async Task WaitForLaneRetryAsync(int backoffMs, bool initiallyAttached, long setupDeadlineTimestamp,
+        CancellationToken stop)
+    {
+        stop.ThrowIfCancellationRequested();
+        if (initiallyAttached || setupDeadlineTimestamp == 0)
+        {
+            await Task.Delay(backoffMs, stop);
+            return;
+        }
+
+        var remaining = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), setupDeadlineTimestamp);
+        if (remaining <= TimeSpan.Zero) throw new TimeoutException("Nearby connection setup exceeded 10 seconds.");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        deadline.CancelAfter(remaining);
+        try { await Task.Delay(backoffMs, deadline.Token); }
+        catch (OperationCanceledException error) when (!stop.IsCancellationRequested)
+        {
+            throw new TimeoutException("Nearby connection setup exceeded 10 seconds.", error);
+        }
+        stop.ThrowIfCancellationRequested();
+        if (Stopwatch.GetTimestamp() >= setupDeadlineTimestamp)
+            throw new TimeoutException("Nearby connection setup exceeded 10 seconds.");
+    }
+
     private static bool IsPermanentLaneRejection(string code) =>
         code is "VERSION" or "UNSUPPORTED_CONFIG" or "PROTOCOL" or "CAPTURE_FAILED" or "AUDIO_FAILED" or "DECODER_FAILED";
+
+    private void CancelLaneAttemptOnTimeout(uint track, int incarnation, CancellationTokenSource attempt)
+    {
+        using (EnterLane(Track(track)))
+        {
+            var recovery = Track(track);
+            if (recovery.Incarnation != incarnation || recovery.AttemptRetired ||
+                recovery.Ready?.Task.IsCompletedSuccessfully == true) return;
+            recovery.AttemptRetired = true;
+        }
+        attempt.Cancel();
+    }
 
     private async Task RunAttachedLaneAsync(uint track, int incarnation, TcpClient client, NetworkStream stream,
         CancellationTokenSource attempt)
@@ -916,9 +990,10 @@ internal sealed class RecoverySender
         {
             using (EnterLane(Track(track)))
             {
-                if (Track(track).Incarnation != incarnation)
+                if (Track(track).Incarnation != incarnation || Track(track).AttemptRetired)
                     throw new OperationCanceledException("Lane attempt was superseded.");
                 Track(track).RestartLane = restart;
+                Track(track).AttemptCancellation = attempt.Token;
             }
             writer = WriteLaneAttemptAsync(track, incarnation, stream, attemptEnded.Token);
             watcher = WatchLaneAsync(stream);
@@ -935,7 +1010,6 @@ internal sealed class RecoverySender
             if (first == readyWait)
             {
                 await readyWait;
-                attempt.CancelAfter(Timeout.InfiniteTimeSpan);
                 if (attempt.IsCancellationRequested && !media.IsCancellationRequested)
                     throw new OperationCanceledException(attempt.Token);
                 first = await Task.WhenAny(writer, watcher, restart.Task);
@@ -959,10 +1033,17 @@ internal sealed class RecoverySender
         catch (Exception error) { primaryError = error; }
         finally
         {
+            using (EnterLane(Track(track)))
+            {
+                var recovery = Track(track);
+                if (recovery.Incarnation == incarnation)
+                {
+                    recovery.AttemptRetired = true;
+                    if (ReferenceEquals(recovery.RestartLane, restart)) recovery.RestartLane = null;
+                }
+            }
             attempt.Cancel();
             attemptEnded.Cancel();
-            using (EnterLane(Track(track)))
-                if (ReferenceEquals(Track(track).RestartLane, restart)) Track(track).RestartLane = null;
             // Attached media must not announce retirement before control STOP arbitration finishes.
             if (media.IsCancellationRequested)
                 await laneRetirementAllowed.Task;
@@ -1020,6 +1101,9 @@ internal sealed class RecoverySender
             recovery.Writing = null;
             recovery.PendingReady = null;
             recovery.AttemptEnded = default;
+            recovery.AttemptCancellation = default;
+            recovery.AttemptRetired = false;
+            recovery.AttemptDeadlineTimestamp = 0;
             if (track == 2)
             {
                 audioRecovery.Cutoff = QpcUs();
@@ -2062,7 +2146,9 @@ internal sealed class RecoverySender
         {
             if (stopping || media.IsCancellationRequested) return;
             var recovery = Track(packet.Track);
-            if (recovery.Failed || recovery.AttemptEnded.IsCancellationRequested) return;
+            if (recovery.Failed || recovery.AttemptRetired || recovery.RestartLane?.Task.IsCompleted == true ||
+                recovery.AttemptEnded.IsCancellationRequested ||
+                recovery.AttemptCancellation.IsCancellationRequested) return;
             if (packet.Generation > recovery.Generation || readyIncarnation > recovery.Incarnation)
                 throw new ProtocolException("Recovery readiness is ahead of the current lane lifecycle.");
             CheckDeadline(packet.Track);
@@ -2081,6 +2167,20 @@ internal sealed class RecoverySender
                 packet.Generation != recovery.Generation)
                 return;
             if (recovery.ReadyIncarnation == readyIncarnation) return;
+            var readyTimestamp = Stopwatch.GetTimestamp();
+            if (!recovery.InitialReady && setupDeadlineTimestamp != 0 &&
+                readyTimestamp >= setupDeadlineTimestamp)
+            {
+                recovery.Ready?.TrySetException(new TimeoutException("Nearby connection setup exceeded 10 seconds."));
+                return;
+            }
+            if (recovery.Ready?.Task.IsCompletedSuccessfully != true && recovery.AttemptDeadlineTimestamp != 0 &&
+                readyTimestamp >= recovery.AttemptDeadlineTimestamp)
+            {
+                recovery.Ready?.TrySetException(new TimeoutException("Recovery media lane attachment attempt timed out."));
+                return;
+            }
+            recovery.InitialReady = true;
             recovery.ReadyIncarnation = readyIncarnation;
             recovery.ReadyGeneration = packet.Generation;
             recovery.Ready?.TrySetResult();

@@ -65,9 +65,75 @@ public sealed class WindowSizingTests
             "SendingBanner" or "StopSharing" or "SendingStatus" or "EncoderStatus");
         var receivers = Named("ReceiverList");
         var action = Assert.Single(receivers.Descendants(), element => element.Attribute("Click")?.Value == "DeviceAction_Click");
-        Assert.Equal("{x:Bind ActionLabel}", action.Attribute("Content")?.Value);
-        Assert.Equal("{x:Bind CanAct}", action.Attribute("IsEnabled")?.Value);
+        Assert.Contains(action.Descendants(), element => element.Attribute("Text")?.Value == "{x:Bind ActionLabel, Mode=OneWay}");
+        Assert.Equal("{x:Bind CanAct, Mode=OneWay}", action.Attribute("IsEnabled")?.Value);
         foreach (var property in new[] { "Status", "Parameters", "Encoder" })
-            Assert.Contains(receivers.Descendants(), element => element.Attribute("Text")?.Value == $"{{x:Bind {property}}}");
+            Assert.Contains(receivers.Descendants(), element => element.Attribute("Text")?.Value == $"{{x:Bind {property}, Mode=OneWay}}");
+    }
+
+    [Fact]
+    public void NearbySelectorAndConfirmedTextAreExclusiveWithBoundedWrappingPopup()
+    {
+        var document = XDocument.Load(Path.Combine(AppContext.BaseDirectory, "fixtures", "MainWindow.xaml"));
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var receivers = document.Descendants().Single(element => element.Attribute(x + "Name")?.Value == "ReceiverList");
+        var selector = Assert.Single(receivers.Descendants(), element => element.Name.LocalName == "ComboBox");
+        Assert.Equal("240", selector.Attribute("MaxDropDownHeight")?.Value);
+        Assert.Equal("{x:Bind SelectedAddress, Mode=TwoWay}", selector.Attribute("SelectedItem")?.Value);
+        Assert.Equal("{x:Bind local:MainWindow.CardVisibility(ShowAddressSelector), Mode=OneWay}", selector.Attribute("Visibility")?.Value);
+        var address = Assert.Single(receivers.Descendants(), element => element.Attribute("Text")?.Value == "{x:Bind DisplayAddress, Mode=OneWay}");
+        Assert.Equal("{x:Bind local:MainWindow.CardVisibility(ShowAddressText), Mode=OneWay}", address.Attribute("Visibility")?.Value);
+        Assert.All(receivers.Descendants().Where(element => element.Name.LocalName == "TextBlock"),
+            element => Assert.Equal("Wrap", element.Attribute("TextWrapping")?.Value));
+    }
+
+    [Fact]
+    public void NearbyCardKeepsStatusInHeaderAndIdentityOnlyInAccessibility()
+    {
+        var document = XDocument.Load(Path.Combine(AppContext.BaseDirectory, "fixtures", "MainWindow.xaml"));
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var receivers = document.Descendants().Single(element => element.Attribute(x + "Name")?.Value == "ReceiverList");
+        var name = Assert.Single(receivers.Descendants(), element => element.Attribute("Text")?.Value == "{x:Bind Name, Mode=OneWay}");
+        var status = Assert.Single(receivers.Descendants(), element => element.Attribute("Text")?.Value == "{x:Bind Status, Mode=OneWay}");
+        Assert.Same(name.Parent, status.Parent);
+        Assert.Equal("1", status.Attribute("Grid.Column")?.Value);
+        Assert.Equal("Right", status.Attribute("TextAlignment")?.Value);
+        Assert.Equal("Polite", status.Attribute("AutomationProperties.LiveSetting")?.Value);
+        Assert.DoesNotContain(receivers.Descendants(), element => element.Attribute("Text")?.Value == "{x:Bind IdentityLabel, Mode=OneWay}");
+        foreach (var element in new[] { name }.Concat(receivers.Descendants().Where(element =>
+                     element.Name.LocalName == "ComboBox" || element.Attribute("Click")?.Value == "DeviceAction_Click")))
+            Assert.Equal("{x:Bind IdentityLabel, Mode=OneWay}", element.Attribute("AutomationProperties.HelpText")?.Value);
+    }
+
+    [Fact]
+    public void NearbyAddressUsesAvailableWidthAndAnchorsActionWithoutTrimmingChoices()
+    {
+        var document = XDocument.Load(Path.Combine(AppContext.BaseDirectory, "fixtures", "MainWindow.xaml"));
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var receivers = document.Descendants().Single(element => element.Attribute(x + "Name")?.Value == "ReceiverList");
+        var selector = Assert.Single(receivers.Descendants(), element => element.Name.LocalName == "ComboBox");
+        var action = Assert.Single(receivers.Descendants(), element => element.Attribute("Click")?.Value == "DeviceAction_Click");
+        var address = Assert.Single(receivers.Descendants(), element => element.Attribute("Text")?.Value == "{x:Bind DisplayAddress, Mode=OneWay}");
+        Assert.Same(selector.Parent, action.Parent);
+        Assert.Same(selector.Parent, address.Parent);
+        Assert.Equal("1", action.Attribute("Grid.Column")?.Value);
+        Assert.All(new[] { selector, action, address },
+            element => Assert.Equal("Center", element.Attribute("VerticalAlignment")?.Value));
+        var row = selector.Parent!;
+        Assert.Equal("Stretch", row.Attribute("HorizontalAlignment")?.Value);
+        Assert.Null(row.Attribute("MaxWidth"));
+        Assert.Null(row.Attribute("Width"));
+        Assert.Null(selector.Attribute("Width"));
+        Assert.Equal("0", selector.Attribute("MinWidth")?.Value);
+        Assert.Equal("*", row.Elements().Single(element => element.Name.LocalName == "Grid.ColumnDefinitions")
+            .Elements().First().Attribute("Width")?.Value);
+        Assert.Equal("Auto", row.Elements().Single(element => element.Name.LocalName == "Grid.ColumnDefinitions")
+            .Elements().Last().Attribute("Width")?.Value);
+        var label = Assert.Single(selector.Descendants(), element => element.Name.LocalName == "TextBlock");
+        Assert.Equal("{x:Bind Label}", label.Attribute("Text")?.Value);
+        Assert.Equal("Wrap", label.Attribute("TextWrapping")?.Value);
+        Assert.Null(label.Attribute("MaxWidth"));
+        Assert.Null(label.Attribute("MaxLines"));
+        Assert.Null(label.Attribute("TextTrimming"));
     }
 }

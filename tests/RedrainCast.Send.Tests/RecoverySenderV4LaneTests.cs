@@ -1,6 +1,7 @@
-using System.Reflection;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -403,6 +404,439 @@ public sealed class RecoverySenderV4LaneTests
             await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
             await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
         }
+    }
+
+    [Theory]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    public async Task InitialLaneRetryStopsAtOriginalNearbyDeadline(uint track)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var retrying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        object? sender = null;
+        var failures = 0;
+        sender = CreateSender(new Source(), new PacketAudioSource(), text =>
+        {
+            if (!text.Contains("attachment failed; retrying:", StringComparison.Ordinal)) return;
+            if (Interlocked.Increment(ref failures) == 1)
+            {
+                Set(sender!, "setupDeadlineTimestamp", Stopwatch.GetTimestamp() - Stopwatch.Frequency);
+                retrying.TrySetResult();
+            }
+        });
+        Set(sender, "setupDeadlineTimestamp", Stopwatch.GetTimestamp() + 30 * Stopwatch.Frequency);
+        var endpoint = new ReceiverEndpoint(IPAddress.Loopback,
+            ((IPEndPoint)listener.LocalEndpoint).Port, "Synthetic", false);
+        var lane = InvokeTask(sender, "RunLaneAsync", endpoint, new string('A', 64), track);
+        try
+        {
+            using (var peer = await listener.AcceptTcpClientAsync(limit.Token))
+            {
+                var hello = await Wire.ReadAsync(peer.GetStream(), limit.Token);
+                Assert.Equal(1, StrictJson.Integer(hello.Json(), "incarnation"));
+            }
+            await retrying.Task.WaitAsync(limit.Token);
+            var error = await Assert.ThrowsAsync<TimeoutException>(() => lane.WaitAsync(limit.Token));
+            Assert.Contains("Nearby connection setup exceeded 10 seconds", error.Message);
+            Assert.Equal(1, failures);
+            Assert.Equal(1, Get<TrackLaneIncarnations>(sender, "incarnations")
+                .Current(track == 1 ? MediaLaneTrack.Video : MediaLaneTrack.Audio));
+        }
+        finally
+        {
+            Invoke(sender, "StopMedia");
+            try { await lane.WaitAsync(limit.Token); }
+            catch (TimeoutException) { }
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+            await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    [Fact]
+    public async Task InitialRetryUsesRemainingBudgetRatherThanRefreshingIt()
+    {
+        var deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 5;
+        await RecoverySender.WaitForLaneRetryAsync(50, false, deadline, CancellationToken.None);
+        var error = await Assert.ThrowsAsync<TimeoutException>(() =>
+            RecoverySender.WaitForLaneRetryAsync(2000, false, deadline, CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(1)));
+        Assert.Contains("Nearby connection setup exceeded 10 seconds", error.Message);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task RetryCancellationAndPostReadyRecoveryRemainIndependentOfInitialDeadline(
+        bool initiallyAttached, bool noNearbyDeadline)
+    {
+        using var stop = new CancellationTokenSource();
+        var deadline = noNearbyDeadline ? 0 : Stopwatch.GetTimestamp() +
+            (initiallyAttached ? -Stopwatch.Frequency : 30 * Stopwatch.Frequency);
+        var retry = RecoverySender.WaitForLaneRetryAsync(2000, initiallyAttached, deadline, stop.Token);
+        Assert.False(retry.IsCompleted);
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => retry);
+    }
+
+    [Theory]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    public async Task InitialReadyPublishedAfterNearbyDeadlineDoesNotActivateLane(uint track)
+    {
+        var sender = CreateSender(new Source(), new PacketAudioSource());
+        Invoke(sender, "PrepareLaneAttempt", track);
+        var recovery = Recovery(sender, track);
+        Set(recovery, "Announced", 1u);
+        Set(recovery, "AnnouncedIncarnation", 1);
+        Set(sender, "setupDeadlineTimestamp", Stopwatch.GetTimestamp() - Stopwatch.Frequency);
+        var ready = new Message(MessageType.StreamReady, 19, track, 1, -1, 0,
+            JsonData.Bytes(JsonData.Object(("ok", true), ("incarnation", 1))));
+
+        Invoke(sender, "HandleReady", ready, ready.Json());
+
+        var error = await Assert.ThrowsAsync<TimeoutException>(() => Get<TaskCompletionSource>(recovery, "Ready").Task);
+        Assert.Contains("Nearby connection setup exceeded 10 seconds", error.Message);
+        Assert.False(Get<bool>(recovery, "InitialReady"));
+        Assert.Equal(0, Get<int>(recovery, "ReadyIncarnation"));
+        Assert.Equal("WaitReady", Get<object>(recovery, "Phase").ToString());
+    }
+
+    [Theory]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    public async Task LateInitialReadyTerminatesLaneWithoutWaitingForTimer(uint track)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var sender = CreateSender(new Source(), new PacketAudioSource());
+        Set(sender, track == 1 ? "configuration" : "audioConfiguration",
+            track == 1 ? new byte[] { 1, 2, 3 } : JsonData.Bytes(new PacketAudioSource().Configuration));
+        Set(sender, "setupDeadlineTimestamp", Stopwatch.GetTimestamp() + 30 * Stopwatch.Frequency);
+        var endpoint = new ReceiverEndpoint(IPAddress.Loopback,
+            ((IPEndPoint)listener.LocalEndpoint).Port, "Synthetic", false);
+        var lane = InvokeTask(sender, "RunLaneAsync", endpoint, new string('A', 64), track);
+        try
+        {
+            using var peer = await listener.AcceptTcpClientAsync(limit.Token);
+            await Wire.ReadAsync(peer.GetStream(), limit.Token);
+            await Wire.WriteAsync(peer.GetStream(), Message.Control(MessageType.Hello, 19,
+                new { channel = track == 1 ? "video" : "audio", incarnation = 1 }), limit.Token);
+            var config = await Wire.ReadAsync(peer.GetStream(), limit.Token);
+            Set(sender, "setupDeadlineTimestamp", Stopwatch.GetTimestamp() - Stopwatch.Frequency);
+            var ready = new Message(MessageType.StreamReady, 19, track, config.Generation, -1, 0,
+                JsonData.Bytes(JsonData.Object(("ok", true), ("incarnation", 1))));
+            Invoke(sender, "HandleReady", ready, ready.Json());
+
+            var error = await Assert.ThrowsAsync<TimeoutException>(() => lane.WaitAsync(TimeSpan.FromSeconds(2)));
+            Assert.Contains("Nearby connection setup exceeded 10 seconds", error.Message);
+            Assert.False(Get<bool>(Recovery(sender, track), "InitialReady"));
+        }
+        finally
+        {
+            Get<TaskCompletionSource>(sender, "laneRetirementAllowed").TrySetResult();
+            Invoke(sender, "StopMedia");
+            try { await lane.WaitAsync(limit.Token); }
+            catch (TimeoutException) { }
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+            await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    [Theory]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    public async Task TimelyReadySurvivesDelayedConsumptionAndLaterLaneRecovery(uint track)
+    {
+        var sender = CreateSender(new Source(), new PacketAudioSource());
+        Invoke(sender, "PrepareLaneAttempt", track);
+        var recovery = Recovery(sender, track);
+        Set(recovery, "Announced", 1u);
+        Set(recovery, "AnnouncedIncarnation", 1);
+        Set(sender, "setupDeadlineTimestamp", Stopwatch.GetTimestamp() + 30 * Stopwatch.Frequency);
+        var ready = new Message(MessageType.StreamReady, 19, track, 1, -1, 0,
+            JsonData.Bytes(JsonData.Object(("ok", true), ("incarnation", 1))));
+
+        try
+        {
+            Invoke(sender, "HandleReady", ready, ready.Json());
+            Set(sender, "setupDeadlineTimestamp", Stopwatch.GetTimestamp() - Stopwatch.Frequency);
+            await Get<TaskCompletionSource>(recovery, "Ready").Task;
+            Assert.True(Get<bool>(recovery, "InitialReady"));
+
+            Assert.Equal(2, (int)Invoke(sender, "PrepareLaneAttempt", track)!);
+            Set(recovery, "Announced", 1u);
+            Set(recovery, "AnnouncedIncarnation", 2);
+            var replacement = new Message(MessageType.StreamReady, 19, track, 1, -1, 0,
+                JsonData.Bytes(JsonData.Object(("ok", true), ("incarnation", 2))));
+            Invoke(sender, "HandleReady", replacement, replacement.Json());
+            await Get<TaskCompletionSource>(recovery, "Ready").Task;
+            Assert.Equal(2, Get<int>(recovery, "ReadyIncarnation"));
+        }
+        finally
+        {
+            Invoke(sender, "StopMedia");
+            await Get<Task>(sender, "videoCleanup").WaitAsync(TimeSpan.FromSeconds(5));
+            await Get<Task>(sender, "audioCleanup").WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Theory]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    public void CancelledAttemptCannotPublishInitialReady(uint track)
+    {
+        var sender = CreateSender(new Source(), new PacketAudioSource());
+        Invoke(sender, "PrepareLaneAttempt", track);
+        var recovery = Recovery(sender, track);
+        Set(recovery, "Announced", 1u);
+        Set(recovery, "AnnouncedIncarnation", 1);
+        using var attempt = new CancellationTokenSource();
+        Set(recovery, "AttemptCancellation", attempt.Token);
+        attempt.Cancel();
+        var ready = new Message(MessageType.StreamReady, 19, track, 1, -1, 0,
+            JsonData.Bytes(JsonData.Object(("ok", true), ("incarnation", 1))));
+
+        Invoke(sender, "HandleReady", ready, ready.Json());
+
+        Assert.False(Get<TaskCompletionSource>(recovery, "Ready").Task.IsCompleted);
+        Assert.False(Get<bool>(recovery, "InitialReady"));
+    }
+
+    [Theory]
+    [InlineData(1u, false)]
+    [InlineData(1u, true)]
+    [InlineData(2u, false)]
+    [InlineData(2u, true)]
+    public void TimeoutAndReadyAreArbitratedAtPublication(uint track, bool readyFirst)
+    {
+        var sender = CreateSender(new Source(), new AudioSource());
+        Invoke(sender, "PrepareLaneAttempt", track);
+        var recovery = Recovery(sender, track);
+        Set(recovery, "Announced", 1u);
+        Set(recovery, "AnnouncedIncarnation", 1);
+        using var attempt = new CancellationTokenSource();
+        Set(recovery, "AttemptCancellation", attempt.Token);
+        var ready = new Message(MessageType.StreamReady, 19, track, 1, -1, 0,
+            JsonData.Bytes(JsonData.Object(("ok", true), ("incarnation", 1))));
+
+        if (readyFirst) Invoke(sender, "HandleReady", ready, ready.Json());
+        Invoke(sender, "CancelLaneAttemptOnTimeout", track, 1, attempt);
+        if (!readyFirst) Invoke(sender, "HandleReady", ready, ready.Json());
+
+        Assert.Equal(!readyFirst, attempt.IsCancellationRequested);
+        Assert.Equal(!readyFirst, Get<bool>(recovery, "AttemptRetired"));
+        Assert.Equal(readyFirst, Get<bool>(recovery, "InitialReady"));
+        Assert.Equal(readyFirst, Get<TaskCompletionSource>(recovery, "Ready").Task.IsCompletedSuccessfully);
+        if (readyFirst)
+        {
+            attempt.Cancel();
+            Set(recovery, "Generation", 2u);
+            Set(recovery, "Announced", 2u);
+            Set(recovery, "ReadyIncarnation", 0);
+            var replacement = new Message(MessageType.StreamReady, 19, track, 2, -1, 0,
+                JsonData.Bytes(JsonData.Object(("ok", true), ("incarnation", 1))));
+            Invoke(sender, "HandleReady", replacement, replacement.Json());
+            Assert.Equal(1u, Get<uint>(recovery, "ReadyGeneration"));
+        }
+        else
+        {
+            Assert.Equal(2, (int)Invoke(sender, "PrepareLaneAttempt", track)!);
+            using var replacement = new CancellationTokenSource();
+            Invoke(sender, "CancelLaneAttemptOnTimeout", track, 1, replacement);
+            Assert.False(replacement.IsCancellationRequested);
+            Assert.False(Get<bool>(recovery, "AttemptRetired"));
+        }
+    }
+
+    [Theory]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    public async Task TimeoutFencesReadyWithoutHoldingLaneGateDuringCancellation(uint track)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var sender = CreateSender(new Source(), new AudioSource());
+        Invoke(sender, "PrepareLaneAttempt", track);
+        var recovery = Recovery(sender, track);
+        Set(recovery, "Announced", 1u);
+        Set(recovery, "AnnouncedIncarnation", 1);
+        using var attempt = new CancellationTokenSource();
+        Set(recovery, "AttemptCancellation", attempt.Token);
+        var cancellationEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCancellation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = attempt.Token.Register(() =>
+        {
+            cancellationEntered.TrySetResult();
+            releaseCancellation.Task.GetAwaiter().GetResult();
+        });
+        var timeout = Task.Run(() => Invoke(sender, "CancelLaneAttemptOnTimeout", track, 1, attempt));
+        try
+        {
+            await cancellationEntered.Task.WaitAsync(limit.Token);
+            var ready = new Message(MessageType.StreamReady, 19, track, 1, -1, 0,
+                JsonData.Bytes(JsonData.Object(("ok", true), ("incarnation", 1))));
+            await Task.Run(() => Invoke(sender, "HandleReady", ready, ready.Json())).WaitAsync(limit.Token);
+            Assert.False(Get<bool>(recovery, "InitialReady"));
+            Assert.False(Get<TaskCompletionSource>(recovery, "Ready").Task.IsCompleted);
+        }
+        finally
+        {
+            releaseCancellation.TrySetResult();
+            await timeout.WaitAsync(limit.Token);
+        }
+    }
+
+    [Theory]
+    [InlineData(1u, false)]
+    [InlineData(1u, true)]
+    [InlineData(2u, false)]
+    [InlineData(2u, true)]
+    public async Task ReadyCannotOutrunExpiredAttemptWhileTimeoutWaitsForLaneGate(uint track, bool initiallyReady)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var sender = CreateSender(new Source(), new AudioSource());
+        Invoke(sender, "PrepareLaneAttempt", track);
+        var recovery = Recovery(sender, track);
+        Set(recovery, "Announced", 1u);
+        Set(recovery, "AnnouncedIncarnation", 1);
+        Set(recovery, "InitialReady", initiallyReady);
+        Set(recovery, "AttemptDeadlineTimestamp", Stopwatch.GetTimestamp() + 30 * Stopwatch.Frequency);
+        if (initiallyReady)
+            Set(sender, "setupDeadlineTimestamp", Stopwatch.GetTimestamp() - Stopwatch.Frequency);
+        using var attempt = new CancellationTokenSource();
+        Set(recovery, "AttemptCancellation", attempt.Token);
+        var ready = new Message(MessageType.StreamReady, 19, track, 1, -1, 0,
+            JsonData.Bytes(JsonData.Object(("ok", true), ("incarnation", 1))));
+        var gateHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timeoutStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = Task.Run(() =>
+        {
+            lock (Get<object>(recovery, "Gate"))
+            {
+                gateHeld.TrySetResult();
+                timeoutStarted.Task.GetAwaiter().GetResult();
+                Set(recovery, "AttemptDeadlineTimestamp", Stopwatch.GetTimestamp() - Stopwatch.Frequency);
+                Invoke(sender, "HandleReady", ready, ready.Json());
+            }
+        });
+        Task? timeout = null;
+        try
+        {
+            await gateHeld.Task.WaitAsync(limit.Token);
+            timeout = Task.Run(() =>
+            {
+                timeoutStarted.TrySetResult();
+                Invoke(sender, "CancelLaneAttemptOnTimeout", track, 1, attempt);
+            });
+            await handler.WaitAsync(limit.Token);
+            await timeout.WaitAsync(limit.Token);
+            var error = await Assert.ThrowsAsync<TimeoutException>(() => Get<TaskCompletionSource>(recovery, "Ready").Task);
+            Assert.Contains("attachment attempt timed out", error.Message);
+            Assert.Equal(initiallyReady, Get<bool>(recovery, "InitialReady"));
+            Assert.Equal(0, Get<int>(recovery, "ReadyIncarnation"));
+        }
+        finally
+        {
+            timeoutStarted.TrySetResult();
+            await handler.WaitAsync(limit.Token);
+            if (timeout is not null) await timeout.WaitAsync(limit.Token);
+        }
+    }
+
+    [Theory]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    public async Task ReadyDuringConfigWriteMustBePublishedBeforeNearbyDeadline(uint track)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var sockets = await SocketPair.CreateAsync(limit.Token);
+        using var delayed = new DelayedPayloadStream(sockets.LocalSocket, false);
+        using var attempt = new CancellationTokenSource();
+        var sender = CreateSender(new Source(), new PacketAudioSource());
+        Set(sender, track == 1 ? "configuration" : "audioConfiguration",
+            track == 1 ? new byte[] { 1, 2, 3 } : JsonData.Bytes(new PacketAudioSource().Configuration));
+        Set(sender, "setupDeadlineTimestamp", Stopwatch.GetTimestamp() + 30 * Stopwatch.Frequency);
+        Invoke(sender, "PrepareLaneAttempt", track);
+        var recovery = Recovery(sender, track);
+        var writer = InvokeTask(sender, "WriteLaneAttemptAsync", track, 1, delayed, attempt.Token);
+        try
+        {
+            var config = await Wire.ReadAsync(sockets.Remote, limit.Token);
+            await delayed.PayloadWritten.Task.WaitAsync(limit.Token);
+            var ready = new Message(MessageType.StreamReady, 19, track, config.Generation, -1, 0,
+                JsonData.Bytes(JsonData.Object(("ok", true), ("incarnation", 1))));
+            Invoke(sender, "HandleReady", ready, ready.Json());
+            Assert.False(Get<TaskCompletionSource>(recovery, "Ready").Task.IsCompleted);
+            Set(sender, "setupDeadlineTimestamp", Stopwatch.GetTimestamp() - Stopwatch.Frequency);
+            delayed.Release.TrySetResult();
+
+            var error = await Assert.ThrowsAsync<TimeoutException>(() =>
+                Get<TaskCompletionSource>(recovery, "Ready").Task.WaitAsync(limit.Token));
+            Assert.Contains("Nearby connection setup exceeded 10 seconds", error.Message);
+            Assert.False(Get<bool>(recovery, "InitialReady"));
+        }
+        finally
+        {
+            delayed.Release.TrySetResult();
+            attempt.Cancel();
+            await writer.WaitAsync(limit.Token);
+            Invoke(sender, "StopMedia");
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+            await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    [Fact]
+    public void PublishedReadyStillWinsTimeoutAfterSameLaneGenerationReplacement()
+    {
+        var sender = CreateSender(new Source(), null);
+        Set(sender, "configuration", new byte[] { 1, 2, 3 });
+        Invoke(sender, "PrepareLaneAttempt", 1u);
+        var recovery = Recovery(sender, 1);
+        Set(recovery, "Announced", 1u);
+        Set(recovery, "AnnouncedIncarnation", 1);
+        Set(recovery, "AttemptDeadlineTimestamp", Stopwatch.GetTimestamp() + 30 * Stopwatch.Frequency);
+        using var attempt = new CancellationTokenSource();
+        Set(recovery, "AttemptCancellation", attempt.Token);
+        var ready = new Message(MessageType.StreamReady, 19, 1, 1, -1, 0,
+            JsonData.Bytes(JsonData.Object(("ok", true), ("incarnation", 1))));
+        Invoke(sender, "HandleReady", ready, ready.Json());
+        Invoke(sender, "BeginAttempt", 1u, "test replacement", null, -1L, -1L);
+        Set(recovery, "AttemptDeadlineTimestamp", Stopwatch.GetTimestamp() - Stopwatch.Frequency);
+
+        Invoke(sender, "CancelLaneAttemptOnTimeout", 1u, 1, attempt);
+
+        Assert.False(attempt.IsCancellationRequested);
+        Assert.False(Get<bool>(recovery, "AttemptRetired"));
+        Set(recovery, "Announced", 2u);
+        Set(recovery, "AnnouncedIncarnation", 1);
+        var replacement = new Message(MessageType.StreamReady, 19, 1, 2, -1, 0,
+            JsonData.Bytes(JsonData.Object(("ok", true), ("incarnation", 1))));
+        Invoke(sender, "HandleReady", replacement, replacement.Json());
+        Assert.Equal(2u, Get<uint>(recovery, "ReadyGeneration"));
+    }
+
+    [Fact]
+    public void ReadyCannotActivateAudioLaneAfterRestartWasRequested()
+    {
+        var sender = CreateSender(new Source(), new AudioSource());
+        Invoke(sender, "PrepareLaneAttempt", 2u);
+        var recovery = Recovery(sender, 2);
+        Set(recovery, "Announced", 1u);
+        Set(recovery, "AnnouncedIncarnation", 1);
+        var restart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Set(recovery, "RestartLane", restart);
+        restart.SetResult();
+        var ready = new Message(MessageType.StreamReady, 19, 2, 1, -1, 0,
+            JsonData.Bytes(JsonData.Object(("ok", true), ("incarnation", 1))));
+
+        Invoke(sender, "HandleReady", ready, ready.Json());
+
+        Assert.False(Get<bool>(recovery, "InitialReady"));
+        Assert.False(Get<TaskCompletionSource>(recovery, "Ready").Task.IsCompleted);
     }
 
     [Theory]

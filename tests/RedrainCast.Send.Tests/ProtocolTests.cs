@@ -157,15 +157,17 @@ public sealed class ProtocolTests
     [Fact]
     public void DiscoveryUsesPacketSourceNotAdvertisedHostOrName()
     {
-        var table = new DiscoveryTable();
+        var clock = new DiscoveryTestClock();
+        var table = new DiscoveryTable(clock);
         var now = DateTimeOffset.UtcNow;
         var packet = Encoding.UTF8.GetBytes(
-            """{"protocol":"screencopy","version":4,"name":"TV","port":27184,"state":"available","host":"1.2.3.4"}""");
+            """{"protocol":"screencopy","version":4,"name":"TV","port":27184,"state":"available","host":"1.2.3.4","instanceId":"0123456789abcdef0123456789abcdef","addresses":["192.168.1.10","192.168.1.11"]}""");
         Assert.True(table.Observe(packet, IPAddress.Parse("192.168.1.10"), now));
         Assert.True(table.Observe(packet, IPAddress.Parse("192.168.1.11"), now));
         Assert.Equal(2, table.Snapshot(now).Count);
         Assert.Equal("192.168.1.10", table.Snapshot(now)[0].Address.ToString());
-        Assert.Empty(table.Snapshot(now.AddSeconds(6)));
+        clock.Elapsed = TimeSpan.FromSeconds(5);
+        Assert.Empty(table.Snapshot(now));
     }
 
     [Fact]
@@ -173,10 +175,13 @@ public sealed class ProtocolTests
     {
         var table = new DiscoveryTable();
         var now = DateTimeOffset.UtcNow;
-        for (var i = 1; i <= 65; i++)
+        for (var i = 1; i <= 64; i++)
             table.Observe(Encoding.UTF8.GetBytes(
-                """{"protocol":"screencopy","version":4,"name":"TV","port":27184,"state":"busy"}"""),
+                $$"""{"protocol":"screencopy","version":4,"name":"TV","port":27184,"state":"busy","instanceId":"{{i.ToString("x32")}}","addresses":["192.168.1.{{i}}"]}"""),
                 IPAddress.Parse($"192.168.1.{i}"), now);
+        Assert.Throws<ProtocolException>(() => table.Observe(Encoding.UTF8.GetBytes(
+            """{"protocol":"screencopy","version":4,"name":"TV","port":27184,"state":"busy","instanceId":"00000000000000000000000000000041","addresses":["192.168.1.65"]}"""),
+            IPAddress.Parse("192.168.1.65"), now));
         Assert.Equal(64, table.Snapshot(now).Count);
         Assert.All(table.Snapshot(now), item => Assert.True(item.Busy));
         Assert.False(table.Observe(Encoding.UTF8.GetBytes(

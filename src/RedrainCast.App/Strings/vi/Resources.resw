@@ -73,6 +73,7 @@
   <data name="VideoCodec" xml:space="preserve"><value>Bộ mã hóa video</value></data>
   <data name="ReceiverOrientation" xml:space="preserve"><value>Hướng hiển thị trên thiết bị nhận</value></data>
   <data name="Auto" xml:space="preserve"><value>Tự động</value></data>
+  <data name="AddressChoice" xml:space="preserve"><value>Địa chỉ: {0}</value><comment>{0} automatic selection label or full network address and optional interface details.</comment></data>
   <data name="Landscape" xml:space="preserve"><value>Ngang</value></data>
   <data name="Portrait" xml:space="preserve"><value>Dọc</value></data>
   <data name="SendAudio" xml:space="preserve"><value>Gửi âm thanh đến thiết bị nhận (tắt tiếng phát tại máy)</value></data>

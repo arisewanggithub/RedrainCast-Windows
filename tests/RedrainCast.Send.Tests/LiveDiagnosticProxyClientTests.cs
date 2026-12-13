@@ -70,7 +70,8 @@ public sealed class LiveDiagnosticProxyClientTests
     {
         var accept = listener.AcceptTcpClientAsync(token).AsTask();
         var connect = LiveDiagnosticProxyClient.ConnectAsync(collector, claim,
-            new ReceiverEndpoint(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, "test", false),
+            new ReceiverEndpoint(((IPEndPoint)listener.LocalEndpoint).Address,
+                ((IPEndPoint)listener.LocalEndpoint).Port, "test", false),
             Acceptance(claim), Now() + 4_000_000_000, Now, events.Enqueue, token);
         var peer = await accept;
         try
@@ -87,12 +88,15 @@ public sealed class LiveDiagnosticProxyClientTests
         }
     }
 
-    [Fact]
-    public async Task SeparateTokenLaneValidatesReadyAndRetainsSourceOnReceiverEof()
+    [Theory]
+    [InlineData(AddressFamily.InterNetwork)]
+    [InlineData(AddressFamily.InterNetworkV6)]
+    public async Task SeparateTokenLaneValidatesReadyAndRetainsSourceOnReceiverEof(AddressFamily family)
     {
         var (collector, owner, claim) = Armed();
         var events = new ConcurrentQueue<LiveDiagnosticProxyEvent>();
-        var listener = new TcpListener(IPAddress.Loopback, 0);
+        var address = family == AddressFamily.InterNetwork ? IPAddress.Loopback : IPAddress.IPv6Loopback;
+        var listener = new TcpListener(address, 0);
         listener.Start();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         using var setup = new CancellationTokenSource();
@@ -100,8 +104,13 @@ public sealed class LiveDiagnosticProxyClientTests
         {
             var accept = listener.AcceptTcpClientAsync(timeout.Token).AsTask();
             var connect = LiveDiagnosticProxyClient.ConnectAsync(collector, claim,
-                new ReceiverEndpoint(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, "test", false),
-                Acceptance(claim), Now() + 4_000_000_000, Now, events.Enqueue, timeout.Token, setup.Token);
+                new ReceiverEndpoint(address, ((IPEndPoint)listener.LocalEndpoint).Port, "test", false),
+                Acceptance(claim), Now() + 4_000_000_000, Now, events.Enqueue, timeout.Token, setup.Token,
+                socket =>
+                {
+                    Assert.Equal(family, socket.AddressFamily);
+                    socket.Bind(new IPEndPoint(address, 0));
+                });
             using var peer = await accept;
             using var stream = peer.GetStream();
             var hello = await Wire.ReadAsync(stream, timeout.Token);
@@ -131,19 +140,22 @@ public sealed class LiveDiagnosticProxyClientTests
         finally { listener.Stop(); collector.RevokeLocalConsent(); }
     }
 
-    [Fact]
-    public async Task BadReadyStopsArmedAttemptBeforeAnyMediaPermission()
+    [Theory]
+    [InlineData(AddressFamily.InterNetwork)]
+    [InlineData(AddressFamily.InterNetworkV6)]
+    public async Task BadReadyStopsArmedAttemptBeforeAnyMediaPermission(AddressFamily family)
     {
         var (collector, owner, claim) = Armed();
         var events = new ConcurrentQueue<LiveDiagnosticProxyEvent>();
-        var listener = new TcpListener(IPAddress.Loopback, 0);
+        var address = family == AddressFamily.InterNetwork ? IPAddress.Loopback : IPAddress.IPv6Loopback;
+        var listener = new TcpListener(address, 0);
         listener.Start();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         try
         {
             var accept = listener.AcceptTcpClientAsync(timeout.Token).AsTask();
             var connect = LiveDiagnosticProxyClient.ConnectAsync(collector, claim,
-                new ReceiverEndpoint(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, "test", false),
+                new ReceiverEndpoint(address, ((IPEndPoint)listener.LocalEndpoint).Port, "test", false),
                 Acceptance(claim), Now() + 4_000_000_000, Now, events.Enqueue, timeout.Token);
             using var peer = await accept;
             using var stream = peer.GetStream();
@@ -289,13 +301,16 @@ public sealed class LiveDiagnosticProxyClientTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ExplicitEndOrRevocationClosesLaneWithoutInventingLoss(bool revoke)
+    [InlineData(false, AddressFamily.InterNetwork)]
+    [InlineData(true, AddressFamily.InterNetwork)]
+    [InlineData(false, AddressFamily.InterNetworkV6)]
+    [InlineData(true, AddressFamily.InterNetworkV6)]
+    public async Task ExplicitEndOrRevocationClosesLaneWithoutInventingLoss(bool revoke, AddressFamily family)
     {
         var (collector, owner, claim) = Armed();
         var events = new ConcurrentQueue<LiveDiagnosticProxyEvent>();
-        var listener = new TcpListener(IPAddress.Loopback, 0);
+        var address = family == AddressFamily.InterNetwork ? IPAddress.Loopback : IPAddress.IPv6Loopback;
+        var listener = new TcpListener(address, 0);
         listener.Start();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         try

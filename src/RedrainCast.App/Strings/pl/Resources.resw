@@ -73,6 +73,7 @@
   <data name="VideoCodec" xml:space="preserve"><value>Kodek wideo</value></data>
   <data name="ReceiverOrientation" xml:space="preserve"><value>Orientacja odbiornika</value></data>
   <data name="Auto" xml:space="preserve"><value>Automatyczna</value></data>
+  <data name="AddressChoice" xml:space="preserve"><value>Adres: {0}</value><comment>{0} automatic selection label or full network address and optional interface details.</comment></data>
   <data name="Landscape" xml:space="preserve"><value>Pozioma</value></data>
   <data name="Portrait" xml:space="preserve"><value>Pionowa</value></data>
   <data name="SendAudio" xml:space="preserve"><value>Wysyłaj dźwięk do odbiornika (wycisza odtwarzanie lokalne)</value></data>
