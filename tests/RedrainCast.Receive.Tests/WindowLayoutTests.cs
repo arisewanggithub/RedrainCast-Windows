@@ -15,10 +15,12 @@ public sealed class WindowLayoutTests
     public void InitialSizeScalesLogicalClientSizeAndFitsWorkArea(int dpi)
     {
         var placement = WindowLayout.Place((uint)dpi, -3200, 80, 3200, 1800, 16, 60);
-        Assert.Equal(Math.Min((int)Math.Ceiling(1040 * dpi / 96.0) + 16, 3008), placement.Width);
+        var expectedWidth = Math.Min((int)Math.Ceiling(1220 * dpi / 96.0) + 16, 3008);
+        Assert.Equal(expectedWidth, placement.Width);
         Assert.Equal(Math.Min((int)Math.Ceiling(820 * dpi / 96.0) + 60, 1692), placement.Height);
         Assert.InRange(placement.X, -3200, -placement.Width);
         Assert.InRange(placement.Y, 80, 1880 - placement.Height);
+        Assert.Equal(expectedWidth, placement.MinimumWidth);
         Assert.InRange(placement.MinimumWidth, 1, placement.Width);
         Assert.InRange(placement.MinimumHeight, 1, placement.Height);
     }
@@ -28,6 +30,7 @@ public sealed class WindowLayoutTests
     {
         var placement = WindowLayout.Place(288, 0, 0, 800, 600, 16, 60);
         Assert.Equal(752, placement.Width);
+        Assert.Equal(752, placement.MinimumWidth);
         Assert.Equal(564, placement.Height);
     }
 
