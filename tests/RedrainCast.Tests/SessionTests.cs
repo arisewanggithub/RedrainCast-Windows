@@ -123,9 +123,12 @@ public sealed class SessionTests
         var clicks = document.Descendants().Select(element => element.Attribute("Click")?.Value).OfType<string>().ToArray();
         Assert.DoesNotContain(clicks, value => value.Contains("Refresh", StringComparison.OrdinalIgnoreCase) ||
             value.Contains("StopReceiving", StringComparison.Ordinal) || value.Contains("StartReceiving", StringComparison.Ordinal));
-        Assert.DoesNotContain(document.Descendants(), element => element.Name.LocalName is "ComboBox" or "ToggleSwitch");
+        Assert.DoesNotContain(document.Descendants(), element => element.Name.LocalName == "ToggleSwitch");
         var name = XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml");
-        Assert.Single(document.Descendants(), element => element.Attribute(name)?.Value == "ReceiverList");
+        var receivers = Assert.Single(document.Descendants(), element => element.Attribute(name)?.Value == "ReceiverList");
+        var selector = Assert.Single(document.Descendants(), element => element.Name.LocalName == "ComboBox");
+        Assert.Contains(selector, receivers.Descendants());
+        Assert.Equal("{x:Bind AddressChoices, Mode=OneWay}", selector.Attribute("ItemsSource")?.Value);
         Assert.Contains(document.Descendants(), element => element.Attribute(name)?.Value == "ReadinessTitle" &&
             int.Parse(element.Attribute("FontSize")!.Value) >= 24);
     }

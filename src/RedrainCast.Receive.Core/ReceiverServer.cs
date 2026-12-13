@@ -190,7 +190,14 @@ public sealed class ReceiverServer : IAsyncDisposable
             throw new InvalidOperationException("No active diagnostic-capable video session.");
     }
 #endif
-    public byte[] Advertisement => Discovery.Advertisement(name, Port, IsBusy, instanceId, factory.HdrCapabilities);
+    public byte[] Advertisement
+    {
+        get
+        {
+            var addresses = ReceiverAddresses.LocalCandidates().Select(item => item.Address).ToArray();
+            return Discovery.Advertisement(name, Port, IsBusy, instanceId, factory.HdrCapabilities, addresses);
+        }
+    }
     public ReceiveStatistics? Statistics
     {
         get
@@ -391,7 +398,7 @@ public sealed class ReceiverServer : IAsyncDisposable
 
     private async Task AdvertiseAsync()
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        using var timer = new PeriodicTimer(Discovery.NextOfferInterval(Random.Shared));
         using var broadcaster = new DiscoveryBroadcaster(error =>
             notify(new("Discovery warning", $"UDP advertisement failed: {error.SocketErrorCode}. Manual TCP connection remains available.")));
         string? network = null;
@@ -400,11 +407,13 @@ public sealed class ReceiverServer : IAsyncDisposable
         {
             do
             {
-                var addresses = Discovery.Addresses();
-                var candidates = ReceiverAddresses.LocalCandidates(error =>
+                var snapshot = ReceiverAddresses.Capture(error =>
                     notify(new("Discovery warning", $"Interface disappeared during hardware lookup " +
                         $"(code={error.NativeErrorCode}); skipped this snapshot. Address refresh and discovery will continue.")));
-                var signature = string.Join(",", addresses.Select(item => item.Address));
+                var candidates = snapshot.Addresses;
+                var addresses = ReceiverAddresses.OfferSources(candidates,
+                    ((IPEndPoint)listener.LocalEndpoint).Address, dualMode);
+                var signature = string.Join(",", snapshot.NetworkAddresses);
                 var displaySignature = string.Join("\n", candidates.Select(item => $"{item.Address}\t{item.AdapterName}"));
                 var changed = addressDisplay != displaySignature;
                 var discoveryChanged = network != signature;
@@ -425,10 +434,12 @@ public sealed class ReceiverServer : IAsyncDisposable
                 if (discoveryChanged)
                 {
                     notify(new("Listening", "UDP discovery targets: " +
-                        string.Join(", ", addresses.Select(item => $"{item.Address} -> {Discovery.DisplayEndpoint(item.Broadcast, Discovery.Port)}"))));
+                        string.Join(", ", addresses.Select(item =>
+                            $"{item.Address} -> {(item.Address.AddressFamily == AddressFamily.InterNetwork
+                                ? Discovery.Ipv4MulticastAddress : Discovery.Ipv6MulticastAddress)}:{Discovery.Port}"))));
                 }
-                var bytes = Advertisement;
-                await broadcaster.PublishAsync(addresses, bytes, lifetime.Token);
+                await PublishAdvertisementAsync(broadcaster, candidates);
+                timer.Period = Discovery.NextOfferInterval(Random.Shared);
             } while (await timer.WaitForNextTickAsync(lifetime.Token));
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -436,6 +447,26 @@ public sealed class ReceiverServer : IAsyncDisposable
         {
             notify(new("Discovery failed", $"Network enumeration failed: {error.Message}. Stop and restart the listener."));
         }
+    }
+
+    internal async ValueTask PublishAdvertisementAsync(DiscoveryBroadcaster broadcaster,
+        IReadOnlyList<ReceiverAddress> candidates)
+    {
+        byte[] bytes;
+        try
+        {
+            bytes = Discovery.Advertisement(name, Port, IsBusy, instanceId, factory.HdrCapabilities,
+                candidates.Select(item => item.Address).ToArray());
+        }
+        catch (ArgumentException error)
+        {
+            notify(new("Discovery warning", $"{error.Message} Manual TCP connection remains available; address refresh will continue."));
+            await broadcaster.PublishAsync([], [], lifetime.Token);
+            return;
+        }
+        var addresses = ReceiverAddresses.OfferSources(candidates,
+            ((IPEndPoint)listener.LocalEndpoint).Address, dualMode);
+        await broadcaster.PublishAsync(addresses, bytes, lifetime.Token);
     }
 
     public async Task DisconnectAsync(string reason = "user")

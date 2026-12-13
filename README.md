@@ -17,6 +17,10 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
   Copy buttons produce canonical `IP:Port` values without display spaces.
 - Nearby receivers update automatically. Each device has its own Send button;
   there is no duplicate destination dropdown or Refresh button.
+  Availability appears beside the receiver name. Multi-address receivers offer a
+  responsive **Address: Auto** selector with Send at the card edge; full address
+  choices wrap when needed, and receiver identities remain available to assistive
+  technology without visible GUIDs.
 - The active destination is pinned first, including manually entered devices
   and devices whose discovery advertisement expires. Its row shows Connecting
   with Cancel, Casting with Stop, or Stopping with a disabled control.
@@ -413,11 +417,28 @@ and application-based Windows Firewall rules. TCP listener ports are OS-assigned
 UDP 27183 remains the sender's known discovery listening port. Do not expose
 either to the internet. Network access does not grant remote mouse/keyboard control.
 
-An optional protocol-v4 `instanceId` UUID identifies a receiver across port
-changes. New peers replace old advertisements from that instance on the same IP,
+Protocol-v4 multicast advertisements require an `instanceId` UUID and the full
+displayed `addresses` list. The UUID groups a receiver across port changes,
 and each app filters its own identity without hiding other local app instances.
-V4 advertisements without an ID remain supported and expire normally.
-This identifier is not authentication.
+Only the observed packet source is refreshed, and it must be a member of the
+advertised address list. Endpoints expire independently after five seconds
+using monotonic elapsed time; the receiver entry disappears after its last
+endpoint expires. Discovery expiry does not stop an active cast.
+Legacy advertisements without an ID or address list are not supported.
+The identifier is not authentication.
+
+For Nearby sending, the original address selection is rechecked against live
+discovery after the source picker, before each connection attempt, and after
+TCP connects. Expired, busy, changed, or conflicting observations are rejected;
+Auto tries only addresses from the original selection, while an explicit address
+never falls back. This is a best-effort stale-discovery check: an endpoint can
+change after the check, and neither discovery nor HELLO authenticates the peer.
+
+Manual IP/port connections keep the entered endpoint without acquiring a
+discovery identity. After choosing a missing video source, matching discovery
+observations are only busy/self rejection hints; any such claim blocks the
+attempt, regardless of discovery order. Other conflicting identities remain
+separate cards, and discovery expiry does not remove the manual active control.
 
 The receive engine accepts uncapped (0) or 1–240 FPS requests for hardware H.264, HEVC and AV1, with
 optional PCM/AAC/Opus audio. The send engine uses Windows Graphics Capture,
@@ -825,15 +846,18 @@ The connection HELLO rechecks support, the request and acceptance agree on an ex
 `videoColor`, and every video configuration/recovery generation repeats it.
 Missing support or acknowledgement never permits sending HDR optimistically.
 Discovery remains limited to 1024 bytes; decoder and display probes are cached,
-not repeated on every broadcast. HDR-eligible capture sources negotiate color mode
+not repeated on every multicast offer. HDR-eligible capture sources negotiate color mode
 from the live receiver HELLO before preparation. A validated HDR capability v1
 reply allows the current receiver's 45-second setup deadline. Legacy receivers
 (or unknown capability revisions) use an SDR-only preflight: the sender closes
 that connection without SESSION_REQUEST or capture, prepares once within the
 separate 30-second capture-preparation budget, then reconnects and renegotiates
 recovery and receiver options under a fresh 10-second setup deadline. Late HDR
-capabilities do not upgrade already-prepared SDR resources. Non-HDR-eligible
-sources retain preparation before connecting; capture starts only after SESSION_ACCEPT.
+capabilities do not upgrade already-prepared SDR resources. Nearby instead has
+one absolute 10-second setup deadline starting when connecting begins, with no
+HDR extension and no control reconnect or address fallback after the first
+successful control TCP connection. Non-HDR-eligible sources retain
+preparation before connecting; capture starts only after SESSION_ACCEPT.
 While preparing on the negotiated control connection, the sender services setup
 PING/PONG with session zero and exact signed-int32 nonces. The same reader carries
 any partially received frame into session acceptance and handles queued setup
@@ -1200,10 +1224,16 @@ Success requires the control reader to confirm that session's receiver Stop and
 successfully send SESSION_END; SESSION_END alone is not Stop proof, and independent
 control or acknowledgement failures are never suppressed.
 
-Discovery is IPv4; manual destinations also support IPv6.
-Normal receivers listen on both IPv4 and IPv6; IPv6 connections must be entered
-manually using a bracketed address and the current port. UDP discovery remains
-IPv4-only. The displayed address list does not change listener binding or UDP discovery.
+Receivers offer discovery using source-bound IPv4 multicast `239.255.83.67`
+and IPv6 multicast `ff12::d343:5243` on UDP 27183, with TTL/hop limit 1.
+Each eligible multicast source sends the full displayed address list immediately
+and approximately every two seconds with bounded jitter; IPv6 link-local addresses
+are excluded, while ULA/global IPv6 addresses remain eligible. Only listener-covered, multicast-capable paths
+send offers. There is no broadcast fallback. Snapshots exceeding 16 addresses
+or 1024 serialized bytes disable automatic offers with an explicit warning,
+without truncation; address refresh and manual TCP connection remain available.
+Normal receivers listen on both IPv4 and IPv6. The displayed address list
+does not change listener binding.
 Startup logs record the actual TCP bind separately from displayed local candidates;
 the bind address, routing, and firewall rules determine whether a candidate is
 reachable. Explicit IPv4-only binds do not accept IPv6 just because it is listed.
@@ -1224,7 +1254,7 @@ shared/CGNAT and IPv4 link-local addresses remain eligible, as do globally usabl
 special-purpose exceptions such as `192.0.0.9` and `192.0.0.10`.
 See [RFC 7335 §§1–4](https://www.rfc-editor.org/rfc/rfc7335.html#section-1)
 and the [IANA IPv4 special-purpose registry](https://www.iana.org/assignments/iana-ipv4-special-registry/).
-Binding, IPv4-first ordering and UDP discovery are unchanged.
+Binding and IPv4-first display ordering are unchanged.
 
 **IMS limitation:** the current .NET/IP Helper address enumeration and
 [`MIB_IF_ROW2`](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_if_row2)

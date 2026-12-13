@@ -5,16 +5,55 @@ using System.Runtime.InteropServices;
 
 namespace RedrainCast.Receive.Core;
 
-public sealed record ReceiverAddress(IPAddress Address, string AdapterName);
+public sealed record ReceiverAddress(IPAddress Address, string AdapterName, int InterfaceIndex = 0,
+    bool SupportsMulticast = false);
+
+internal sealed record ReceiverAddressSnapshot(IReadOnlyList<ReceiverAddress> Addresses,
+    IReadOnlyList<IPAddress> NetworkAddresses);
 
 public static class ReceiverAddresses
 {
     public static IReadOnlyList<ReceiverAddress> LocalCandidates(
         Action<NetworkInformationException>? onInterfaceDisappeared = null) =>
-        SelectAddresses(NetworkInterface.GetAllNetworkInterfaces()
-            .Where(adapter => IsDisplayAdapter(adapter, IsHardwareInterface, onInterfaceDisappeared))
-            .SelectMany(adapter => adapter.GetIPProperties().UnicastAddresses
-                .Select(item => new ReceiverAddress(item.Address, adapter.Name))));
+        Capture(onInterfaceDisappeared).Addresses;
+
+    internal static ReceiverAddressSnapshot Capture(
+        Action<NetworkInformationException>? onInterfaceDisappeared = null)
+    {
+        var candidates = new List<ReceiverAddress>();
+        var networkAddresses = new List<IPAddress>();
+        foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (adapter.OperationalStatus != OperationalStatus.Up ||
+                adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+            var properties = adapter.GetIPProperties();
+            var unicast = properties.UnicastAddresses.ToArray();
+            // Preserve IPv4-only network-change teardown, including non-display adapters.
+            networkAddresses.AddRange(unicast.Select(item => item.Address).Where(address =>
+                address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(address)));
+            if (!IsDisplayAdapter(adapter, IsHardwareInterface, onInterfaceDisappeared)) continue;
+            var ipv4Index = adapter.Supports(NetworkInterfaceComponent.IPv4)
+                ? properties.GetIPv4Properties()?.Index ?? 0 : 0;
+            var ipv6Index = adapter.Supports(NetworkInterfaceComponent.IPv6)
+                ? properties.GetIPv6Properties()?.Index ?? 0 : 0;
+            candidates.AddRange(unicast.Select(item => new ReceiverAddress(item.Address, adapter.Name,
+                item.Address.AddressFamily == AddressFamily.InterNetwork ? ipv4Index : ipv6Index,
+                adapter.SupportsMulticast)));
+        }
+        return new(SelectAddresses(candidates), networkAddresses.Distinct()
+            .OrderBy(address => address.ToString(), StringComparer.Ordinal).ToArray());
+    }
+
+    internal static IReadOnlyList<ListenerAddress> OfferSources(IReadOnlyList<ReceiverAddress> addresses,
+        IPAddress listenerAddress, bool dualMode) =>
+        addresses.Where(item => item.SupportsMulticast && item.InterfaceIndex > 0 &&
+            (listenerAddress.Equals(IPAddress.Any)
+                ? item.Address.AddressFamily == AddressFamily.InterNetwork
+                : listenerAddress.Equals(IPAddress.IPv6Any)
+                    ? dualMode || item.Address.AddressFamily == AddressFamily.InterNetworkV6
+                    : listenerAddress.Equals(item.Address)))
+            .Select(item => new ListenerAddress(item.Address, AdapterName: item.AdapterName,
+                InterfaceIndex: item.InterfaceIndex)).ToArray();
 
     internal static bool IsDisplayAdapter(NetworkInterface adapter, Func<NetworkInterface, bool> isHardwareInterface,
         Action<NetworkInformationException>? onInterfaceDisappeared = null)

@@ -8,13 +8,14 @@ public enum LiveDiagnosticProxyEvent { Ready, SetupFailed, ReceiverEnded, Receiv
 /// <summary>
 /// Separate sender-owned socket to the receiver's existing cast endpoint. The host must
 /// negotiate the offer/request on control first and await this READY before starting media.
+/// The socket uses the cast endpoint's address family and optional setup binding.
 /// No automatic capability advertisement or reconnection is installed.
 /// </summary>
 public sealed class LiveDiagnosticProxyClient : IAsyncDisposable
 {
     private readonly LiveDiagnosticCollector collector;
     private readonly LiveDiagnosticCollector.Claim claim;
-    private readonly TcpClient transport = new(AddressFamily.InterNetwork);
+    private readonly TcpClient transport;
     private readonly CancellationTokenSource lifetime;
     private readonly Action<LiveDiagnosticProxyEvent> report;
     private int disposed;
@@ -22,27 +23,28 @@ public sealed class LiveDiagnosticProxyClient : IAsyncDisposable
     public Task Completion { get; private set; } = Task.CompletedTask;
 
     private LiveDiagnosticProxyClient(LiveDiagnosticCollector collector, LiveDiagnosticCollector.Claim claim,
-        Action<LiveDiagnosticProxyEvent> report, CancellationToken cancellationToken)
+        Action<LiveDiagnosticProxyEvent> report, CancellationToken cancellationToken, AddressFamily family)
     {
         this.collector = collector;
         this.claim = claim;
         this.report = report;
+        transport = new(family);
         lifetime = CancellationTokenSource.CreateLinkedTokenSource(claim.Lifetime, cancellationToken);
     }
 
     public static async Task<LiveDiagnosticProxyClient> ConnectAsync(LiveDiagnosticCollector collector,
         LiveDiagnosticCollector.Claim claim, ReceiverEndpoint receiver, Message acceptance,
         long setupDeadlineNs, Func<long> monotonicNanoseconds, Action<LiveDiagnosticProxyEvent> report,
-        CancellationToken cancellationToken = default, CancellationToken setupCancellationToken = default)
+        CancellationToken cancellationToken = default, CancellationToken setupCancellationToken = default,
+        Action<Socket>? configureSocket = null)
     {
         ArgumentNullException.ThrowIfNull(collector);
         ArgumentNullException.ThrowIfNull(claim);
         ArgumentNullException.ThrowIfNull(receiver);
         ArgumentNullException.ThrowIfNull(monotonicNanoseconds);
         ArgumentNullException.ThrowIfNull(report);
-        if (receiver.Address.AddressFamily != AddressFamily.InterNetwork)
-            throw new ArgumentException("The diagnostic proxy slice requires an IPv4 cast endpoint.", nameof(receiver));
-        var client = new LiveDiagnosticProxyClient(collector, claim, report, cancellationToken);
+        var client = new LiveDiagnosticProxyClient(collector, claim, report, cancellationToken,
+            receiver.Address.AddressFamily);
         try
         {
             var now = monotonicNanoseconds();
@@ -60,6 +62,7 @@ public sealed class LiveDiagnosticProxyClient : IAsyncDisposable
             if (now < 0 || remaining < 1_000_000) throw new FormatException("Expired diagnostic setup.");
             setup.CancelAfter(TimeSpan.FromTicks(remaining / 100));
             client.transport.NoDelay = true;
+            configureSocket?.Invoke(client.transport.Client);
             await client.transport.ConnectAsync(receiver.Address, receiver.Port, setup.Token).ConfigureAwait(false);
             var stream = client.transport.GetStream();
             await collector.StartLaneHelloWrite(claim, hello =>

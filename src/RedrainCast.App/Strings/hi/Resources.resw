@@ -73,6 +73,7 @@
   <data name="VideoCodec" xml:space="preserve"><value>वीडियो कोडेक</value></data>
   <data name="ReceiverOrientation" xml:space="preserve"><value>रिसीवर का ओरिएंटेशन</value></data>
   <data name="Auto" xml:space="preserve"><value>स्वचालित</value></data>
+  <data name="AddressChoice" xml:space="preserve"><value>पता: {0}</value><comment>{0} automatic selection label or full network address and optional interface details.</comment></data>
   <data name="Landscape" xml:space="preserve"><value>लैंडस्केप</value></data>
   <data name="Portrait" xml:space="preserve"><value>पोर्ट्रेट</value></data>
   <data name="SendAudio" xml:space="preserve"><value>रिसीवर को ऑडियो भेजें (स्थानीय प्लेबैक की आवाज़ बंद हो जाती है)</value></data>

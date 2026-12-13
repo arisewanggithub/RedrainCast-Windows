@@ -73,6 +73,7 @@
   <data name="VideoCodec" xml:space="preserve"><value>Video codec bileşeni</value></data>
   <data name="ReceiverOrientation" xml:space="preserve"><value>Alıcı yönü</value></data>
   <data name="Auto" xml:space="preserve"><value>Otomatik</value></data>
+  <data name="AddressChoice" xml:space="preserve"><value>Adres: {0}</value><comment>{0} automatic selection label or full network address and optional interface details.</comment></data>
   <data name="Landscape" xml:space="preserve"><value>Yatay</value></data>
   <data name="Portrait" xml:space="preserve"><value>Dikey</value></data>
   <data name="SendAudio" xml:space="preserve"><value>Sesi alıcıya gönder (yerel oynatımın sesini kapatır)</value></data>

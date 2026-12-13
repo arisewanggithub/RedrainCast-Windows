@@ -5,6 +5,39 @@ namespace RedrainCast.Tests;
 
 public sealed class SourcePickerTests
 {
+    [Fact]
+    public void ManualPickerRefreshChecksHintsWithoutReplacingTargetAndNearbyUsesSeparateSetup()
+    {
+        var main = Fixture("MainWindow.xaml");
+        var manualStart = main.IndexOf("private async Task StartSendingAsync", StringComparison.Ordinal);
+        var nearbyStart = main.IndexOf("private async Task StartNearbySendingAsync", manualStart, StringComparison.Ordinal);
+        var manual = main[manualStart..nearbyStart];
+        var pickerStart = manual.IndexOf("if (settings.EnableVideo && !HasCaptureSource)", StringComparison.Ordinal);
+        var pickerEnd = manual.IndexOf("sending = SendAsync(endpoint)", pickerStart, StringComparison.Ordinal);
+        var picker = manual[pickerStart..pickerEnd];
+        Assert.Contains("await (chooseSource ?? PickSourceAsync)()", picker);
+        Assert.Contains("sending is not null || !CanSend || settings.EnableVideo && !HasCaptureSource", picker);
+        Assert.Contains("ManualDestinationCheck.RejectionKey(endpoint, discovered, IsSelf)", picker);
+        Assert.Contains("ReportAction(new ArgumentException", picker);
+        Assert.DoesNotContain("endpoint =", manual);
+        Assert.DoesNotContain("ManualDestinationCheck", manual[..pickerStart]);
+        Assert.Contains("endpoint.Busy || IsSelf(endpoint)", manual[..pickerStart]);
+
+        var nearby = main[nearbyStart..main.IndexOf("private async Task SendAsync", nearbyStart, StringComparison.Ordinal)];
+        Assert.Contains("new NearbyConnectionSetup(group, candidate, nearbyDirectory)", nearby);
+        Assert.Contains("setup.ThrowIfUnavailable()", nearby);
+        Assert.Contains("sending = SendAsync(endpoint, setup)", nearby);
+        Assert.DoesNotContain("ManualDestinationCheck", nearby);
+        var clickStart = main.IndexOf("private async void ManualConnect_Click", StringComparison.Ordinal);
+        var click = main[clickStart..main.IndexOf("private void CopyAddress_Click", clickStart, StringComparison.Ordinal)];
+        Assert.Contains("target = EndpointText.Parse(input.Text)", click);
+        Assert.Contains("await StartSendingAsync(target)", click);
+        var deviceStart = main.IndexOf("private async void DeviceAction_Click", StringComparison.Ordinal);
+        var device = main[deviceStart..manualStart];
+        Assert.Contains("else if (row.Group is { } group)", device);
+        Assert.Contains("await StartNearbySendingAsync(group, candidate)", device);
+    }
+
     private sealed record Source(string Name, SourceIdentity Identity);
     private static string Fixture(string name) =>
         File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", name + ".cs.txt"));

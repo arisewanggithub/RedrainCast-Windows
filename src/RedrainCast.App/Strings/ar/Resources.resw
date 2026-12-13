@@ -73,6 +73,7 @@
   <data name="VideoCodec" xml:space="preserve"><value>برنامج ترميز الفيديو</value></data>
   <data name="ReceiverOrientation" xml:space="preserve"><value>اتجاه العرض لدى المُستقبِل</value></data>
   <data name="Auto" xml:space="preserve"><value>تلقائي</value></data>
+  <data name="AddressChoice" xml:space="preserve"><value>العنوان: {0}</value><comment>{0} automatic selection label or full network address and optional interface details.</comment></data>
   <data name="Landscape" xml:space="preserve"><value>أفقي</value></data>
   <data name="Portrait" xml:space="preserve"><value>عمودي</value></data>
   <data name="SendAudio" xml:space="preserve"><value>إرسال الصوت إلى المُستقبِل (يكتم التشغيل المحلي)</value></data>

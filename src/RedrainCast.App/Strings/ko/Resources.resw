@@ -73,6 +73,7 @@
   <data name="VideoCodec" xml:space="preserve"><value>비디오 코덱</value></data>
   <data name="ReceiverOrientation" xml:space="preserve"><value>수신 화면 방향</value></data>
   <data name="Auto" xml:space="preserve"><value>자동</value></data>
+  <data name="AddressChoice" xml:space="preserve"><value>주소: {0}</value><comment>{0} automatic selection label or full network address and optional interface details.</comment></data>
   <data name="Landscape" xml:space="preserve"><value>가로</value></data>
   <data name="Portrait" xml:space="preserve"><value>세로</value></data>
   <data name="SendAudio" xml:space="preserve"><value>수신 장치로 오디오 보내기(로컬 재생 음소거)</value></data>

@@ -10,8 +10,12 @@ receiver chosen by the user. It also receives screen/audio streams from peers
 that can reach its listening port. Incoming casts are accepted automatically.
 
 Use only on trusted local networks. Custom TCP screen/audio traffic and UDP
-discovery are not authenticated or encrypted. Discovery broadcasts this PC's
-device name, control port and availability. No account or cloud relay is used.
+discovery are not authenticated or encrypted. Discovery multicasts this PC's
+device name, control port, availability, instance identifier and displayed IP
+addresses over IPv4 and IPv6 multicast on the local network. Discovered endpoints
+expire independently after five seconds without a refreshed offer, measured
+using monotonic elapsed time; expiry does not stop an active cast.
+No account or cloud relay is used.
 The app does not intentionally record media, upload telemetry or retain
 screen/audio payloads. Runtime media dependencies do not introduce a cloud
 service.

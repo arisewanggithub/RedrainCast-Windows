@@ -1,14 +1,11 @@
 using System.Net;
-using System.Net.Sockets;
-using System.Diagnostics;
-using System.Text.Json;
 using System.Globalization;
 using RedrainCast.Protocol;
 
 namespace RedrainCast.Send.Core;
 
 public sealed record ReceiverEndpoint(IPAddress Address, int Port, string Name, bool Busy, string? InstanceId = null,
-    HdrReceiverCapabilities? Capabilities = null)
+    HdrReceiverCapabilities? Capabilities = null, string? NetworkKey = null, string? InterfaceName = null)
 {
     public HdrReceiverCapabilities HdrCapabilities => Capabilities ?? HdrReceiverCapabilities.None;
     public string Key => $"{Address}:{Port}";
@@ -102,94 +99,15 @@ public sealed class ReceiverSelection
 
 public sealed class DiscoveryTable
 {
-    private readonly Dictionary<string, (ReceiverEndpoint Endpoint, DateTimeOffset Seen)> entries = [];
+    private readonly ReceiverDirectory directory;
 
-    public bool Observe(ReadOnlySpan<byte> payload, IPAddress source, DateTimeOffset now)
-    {
-        Expire(now);
-        if (payload.Length > 1024) throw new ProtocolException("Discovery packet exceeds 1024 bytes.");
-        var json = StrictJson.Parse(payload);
-        if (StrictJson.String(json, "protocol", 32) != "screencopy") return false;
-        var version = StrictJson.Integer(json, "version");
-        if (version != Wire.Version) return false;
-        var name = StrictJson.String(json, "name", 80);
-        var port = StrictJson.Integer(json, "port");
-        var state = StrictJson.String(json, "state", 16);
-        if (name.Length == 0 || port is < 1 or > 65535 || state is not ("available" or "busy"))
-            throw new ProtocolException("Invalid discovery fields.");
-        string? instanceId = null;
-        if (json.TryGetProperty("instanceId", out _))
-        {
-            var value = StrictJson.String(json, "instanceId", 80);
-            if (!Guid.TryParse(value, out var identity)) throw new ProtocolException("Invalid receiver instance ID.");
-            instanceId = identity.ToString("N");
-            foreach (var key in entries.Where(item => item.Value.Endpoint.InstanceId == instanceId &&
-                         item.Value.Endpoint.Address.Equals(source) && item.Value.Endpoint.Port != port)
-                         .Select(item => item.Key).ToArray())
-                entries.Remove(key);
-        }
-        HdrReceiverCapabilities? capabilities = null;
-        if (json.TryGetProperty("receiveCapabilities", out _))
-        {
-            try { capabilities = HdrVideoProtocol.Capabilities(json); }
-            catch (FormatException error) { throw new ProtocolException(error.Message); }
-        }
-        var endpoint = new ReceiverEndpoint(source, port, name, state == "busy", instanceId, capabilities);
-        if (!entries.ContainsKey(endpoint.Key) && entries.Count >= 64) return false;
-        entries[endpoint.Key] = (endpoint, now);
-        return true;
-    }
+    public DiscoveryTable(TimeProvider? timeProvider = null) => directory = new(timeProvider: timeProvider);
 
-    public IReadOnlyList<ReceiverEndpoint> Snapshot(DateTimeOffset now)
-    {
-        Expire(now);
-        return entries.Values.Select(item => item.Endpoint).OrderBy(item => item.Key).ToArray();
-    }
+    public bool Observe(ReadOnlySpan<byte> payload, IPAddress source, DateTimeOffset now,
+        string? networkKey = null, string? interfaceName = null) =>
+        directory.Observe(payload, source, new(networkKey ?? "legacy", 0, interfaceName ?? ""), now);
 
-    private void Expire(DateTimeOffset now)
-    {
-        foreach (var key in entries.Where(item => now - item.Value.Seen >= TimeSpan.FromSeconds(6))
-                     .Select(item => item.Key).ToArray())
-            entries.Remove(key);
-    }
-}
-
-public sealed class ReceiverDiscovery
-{
-    public async Task RunAsync(Action<IReadOnlyList<ReceiverEndpoint>> changed,
-        Action<string> diagnostic, CancellationToken cancellationToken, int port = 27183)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(port);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(port, 65535);
-        using var socket = new UdpClient(AddressFamily.InterNetwork);
-        socket.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-        socket.Client.Bind(new IPEndPoint(IPAddress.Any, port));
-        var table = new DiscoveryTable();
-        var receive = socket.ReceiveAsync(cancellationToken).AsTask();
-        var tick = Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
-        var lastWarning = 0L;
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            if (await Task.WhenAny(receive, tick) == receive)
-            {
-                var packet = await receive;
-                try { table.Observe(packet.Buffer, packet.RemoteEndPoint.Address, DateTimeOffset.UtcNow); }
-                catch (Exception error) when (error is ProtocolException or JsonException)
-                {
-                    if (lastWarning == 0 || Stopwatch.GetElapsedTime(lastWarning) >= TimeSpan.FromSeconds(1))
-                    {
-                        lastWarning = Stopwatch.GetTimestamp();
-                        diagnostic($"Ignored invalid discovery from {packet.RemoteEndPoint.Address}: {error.Message} (diagnostics limited to once/second)");
-                    }
-                }
-                receive = socket.ReceiveAsync(cancellationToken).AsTask();
-            }
-            cancellationToken.ThrowIfCancellationRequested();
-            if (tick.IsCompleted)
-            {
-                changed(table.Snapshot(DateTimeOffset.UtcNow));
-                tick = Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
-            }
-        }
-    }
+    public IReadOnlyList<ReceiverEndpoint> Snapshot(DateTimeOffset now) =>
+        directory.Snapshot(now).SelectMany(group => group.Endpoints.Select(candidate => candidate.Endpoint))
+            .OrderBy(endpoint => endpoint.Key, StringComparer.Ordinal).ToArray();
 }

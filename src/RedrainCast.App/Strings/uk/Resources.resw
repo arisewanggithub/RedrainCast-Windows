@@ -73,6 +73,7 @@
   <data name="VideoCodec" xml:space="preserve"><value>Відеокодек</value></data>
   <data name="ReceiverOrientation" xml:space="preserve"><value>Орієнтація приймача</value></data>
   <data name="Auto" xml:space="preserve"><value>Автоматично</value></data>
+  <data name="AddressChoice" xml:space="preserve"><value>Адреса: {0}</value><comment>{0} automatic selection label or full network address and optional interface details.</comment></data>
   <data name="Landscape" xml:space="preserve"><value>Альбомна</value></data>
   <data name="Portrait" xml:space="preserve"><value>Книжкова</value></data>
   <data name="SendAudio" xml:space="preserve"><value>Передавати звук на приймач (вимикає локальне відтворення звуку)</value></data>

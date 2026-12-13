@@ -102,7 +102,7 @@ public sealed class V4SenderProtocolTests
         var table = new DiscoveryTable();
         var now = DateTimeOffset.UtcNow;
         static byte[] Announcement(int version, int port) => Encoding.UTF8.GetBytes(
-            $$"""{"protocol":"screencopy","version":{{version}},"name":"TV","port":{{port}},"state":"available"}""");
+            $$"""{"protocol":"screencopy","version":{{version}},"name":"TV","port":{{port}},"state":"available","instanceId":"0123456789abcdef0123456789abcdef","addresses":["127.0.0.1"]}""");
         Assert.True(table.Observe(Announcement(4, 27184), IPAddress.Loopback, now));
         Assert.False(table.Observe(Announcement(3, 27185), IPAddress.Loopback, now));
         Assert.False(table.Observe(Announcement(2, 27186), IPAddress.Loopback, now));

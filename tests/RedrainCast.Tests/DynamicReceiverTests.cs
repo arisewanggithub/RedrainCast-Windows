@@ -28,10 +28,11 @@ public sealed class DynamicReceiverTests
     {
         var packet = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            protocol = "screencopy", version = 4, name = "Invalid", port = 50432, state = "available", instanceId = identity
+            protocol = "screencopy", version = 4, name = "Invalid", port = 50432, state = "available",
+            instanceId = identity, addresses = new[] { "192.0.2.1" }
         });
         Assert.Throws<RedrainCast.Send.Core.ProtocolException>(() =>
-            new DiscoveryTable().Observe(packet, IPAddress.Loopback, DateTimeOffset.UtcNow));
+            new DiscoveryTable().Observe(packet, IPAddress.Parse("192.0.2.1"), DateTimeOffset.UtcNow));
     }
 
     [Fact]
@@ -69,9 +70,12 @@ public sealed class DynamicReceiverTests
         current.Start(false);
         var table = new DiscoveryTable();
         var now = DateTimeOffset.UtcNow;
-        Assert.True(table.Observe(old.Advertisement, IPAddress.Loopback, now));
+        var source = IPAddress.Parse("192.0.2.1");
+        byte[] Advertisement(int port) => RedrainCast.Receive.Core.Discovery.Advertisement(
+            "Same instance", port, false, id, addresses: [source]);
+        Assert.True(table.Observe(Advertisement(old.Port), source, now));
         Assert.Equal(old.Port, Assert.Single(table.Snapshot(now)).Port);
-        Assert.True(table.Observe(current.Advertisement, IPAddress.Loopback, now));
+        Assert.True(table.Observe(Advertisement(current.Port), source, now));
         var endpoint = Assert.Single(table.Snapshot(now));
         Assert.Equal(current.Port, endpoint.Port);
         Assert.Equal(id, endpoint.InstanceId);
@@ -83,55 +87,37 @@ public sealed class DynamicReceiverTests
         var table = new DiscoveryTable();
         var now = DateTimeOffset.UtcNow;
         var id = Guid.NewGuid().ToString("N");
-        table.Observe(RedrainCast.Receive.Core.Discovery.Advertisement("First", 51000, false, id), IPAddress.Loopback, now);
-        table.Observe(RedrainCast.Receive.Core.Discovery.Advertisement("First", 51000, false, id), IPAddress.Parse("192.0.2.1"), now);
-        table.Observe(RedrainCast.Receive.Core.Discovery.Advertisement("Second", 52000, false, Guid.NewGuid().ToString("N")), IPAddress.Loopback, now);
-        table.Observe(RedrainCast.Receive.Core.Discovery.Advertisement("First", 53000, false, id), IPAddress.Loopback, now);
+        var first = IPAddress.Parse("192.0.2.1");
+        var second = IPAddress.Parse("192.0.2.2");
+        byte[] Advertisement(string name, int port, string identity) =>
+            RedrainCast.Receive.Core.Discovery.Advertisement(name, port, false, identity, addresses: [first, second]);
+        table.Observe(Advertisement("First", 51000, id), first, now);
+        table.Observe(Advertisement("First", 51000, id), second, now);
+        table.Observe(Advertisement("Second", 52000, Guid.NewGuid().ToString("N")), first, now);
+        table.Observe(Advertisement("First", 53000, id), first, now);
         var endpoints = table.Snapshot(now);
         Assert.Equal(3, endpoints.Count);
-        Assert.Contains(endpoints, endpoint => endpoint.Address.Equals(IPAddress.Parse("192.0.2.1")) && endpoint.Port == 51000);
+        Assert.Contains(endpoints, endpoint => endpoint.Address.Equals(second) && endpoint.Port == 51000);
         Assert.Contains(endpoints, endpoint => endpoint.Port == 52000);
         Assert.Contains(endpoints, endpoint => endpoint.Port == 53000);
     }
 
     [Fact]
-    public async Task MultipleDiscoveryListenersReceiveTheSameBroadcast()
+    public void IndependentDirectoriesAcceptTheSameMulticastButNotBroadcast()
     {
-        using var reservation = new UdpClient(AddressFamily.InterNetwork);
-        reservation.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-        reservation.Client.Bind(new IPEndPoint(IPAddress.Any, 0));
-        var port = ((IPEndPoint)reservation.Client.LocalEndPoint!).Port;
-        await using var first = new ReceiverServer("First", new UnavailablePlaybackFactory(), _ => { }, bindAddress: IPAddress.Loopback);
-        await using var second = new ReceiverServer("Second", new UnavailablePlaybackFactory(), _ => { }, bindAddress: IPAddress.Loopback);
-        first.Start(false);
-        second.Start(false);
-        using var stop = new CancellationTokenSource();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-        var firstSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var secondSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Observe(IReadOnlyList<ReceiverEndpoint> items, TaskCompletionSource completion)
+        var source = IPAddress.Parse("192.0.2.1");
+        var context = new DiscoveryContext("test-network", 7, "Ethernet");
+        var now = DateTimeOffset.UnixEpoch;
+        var packet = RedrainCast.Receive.Core.Discovery.Advertisement(
+            "Receiver", 50000, false, Guid.NewGuid().ToString("N"), addresses: [source]);
+        foreach (var directory in new[] { new ReceiverDirectory(), new ReceiverDirectory() })
         {
-            if (items.Any(item => item.Port == first.Port) && items.Any(item => item.Port == second.Port))
-                completion.TrySetResult();
-        }
-        var one = new ReceiverDiscovery().RunAsync(items => Observe(items, firstSeen), _ => { }, stop.Token, port);
-        var two = new ReceiverDiscovery().RunAsync(items => Observe(items, secondSeen), _ => { }, stop.Token, port);
-        try
-        {
-            using var sender = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)) { EnableBroadcast = true };
-            var destination = new IPEndPoint(IPAddress.Parse("127.255.255.255"), port);
-            await sender.SendAsync(first.Advertisement, destination, timeout.Token);
-            await sender.SendAsync(second.Advertisement, destination, timeout.Token);
-            await Task.WhenAll(firstSeen.Task, secondSeen.Task).WaitAsync(timeout.Token);
-        }
-        finally
-        {
-            stop.Cancel();
-            foreach (var task in new[] { one, two })
-            {
-                try { await task; }
-                catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-            }
+            Assert.False(ReceiverDiscovery.ObserveDatagram(directory, packet, new(source, 40000),
+                IPAddress.Broadcast, context, now));
+            Assert.Empty(directory.Snapshot(now));
+            Assert.True(ReceiverDiscovery.ObserveDatagram(directory, packet, new(source, 40000),
+                ReceiverDiscovery.IPv4Group, context, now));
+            Assert.Equal(50000, Assert.Single(Assert.Single(directory.Snapshot(now)).Endpoints).Endpoint.Port);
         }
     }
 }

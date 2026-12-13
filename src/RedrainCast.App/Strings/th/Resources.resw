@@ -73,6 +73,7 @@
   <data name="VideoCodec" xml:space="preserve"><value>ตัวแปลงสัญญาณวิดีโอ</value></data>
   <data name="ReceiverOrientation" xml:space="preserve"><value>แนวการแสดงผลของเครื่องรับ</value></data>
   <data name="Auto" xml:space="preserve"><value>อัตโนมัติ</value></data>
+  <data name="AddressChoice" xml:space="preserve"><value>ที่อยู่: {0}</value><comment>{0} automatic selection label or full network address and optional interface details.</comment></data>
   <data name="Landscape" xml:space="preserve"><value>แนวนอน</value></data>
   <data name="Portrait" xml:space="preserve"><value>แนวตั้ง</value></data>
   <data name="SendAudio" xml:space="preserve"><value>ส่งเสียงไปยังเครื่องรับ (ปิดเสียงที่เล่นบนเครื่องนี้)</value></data>

@@ -1473,11 +1473,16 @@ public sealed class ListenerTests
     [Fact]
     public void DiscoveryMatchesPairedContractWithoutHostOrCodes()
     {
-        var json = JsonObject.Parse(Discovery.Advertisement("Test", 27184, true));
+        var identity = Guid.NewGuid().ToString("N");
+        var json = JsonObject.Parse(Discovery.Advertisement("Test", 27184, true, identity,
+            addresses: [IPAddress.Parse("192.0.2.1"), IPAddress.Parse("fd00::1")]));
         Assert.Equal("screencopy", JsonObject.Text(json, "protocol"));
         Assert.Equal(4, JsonObject.Number(json, "version"));
         Assert.Equal("busy", JsonObject.Text(json, "state"));
-        Assert.Equal(5, json.EnumerateObject().Count());
+        Assert.True(json.TryGetProperty("addresses", out var addresses));
+        Assert.Equal(JsonValueKind.Array, addresses.ValueKind);
+        Assert.Equal(identity, JsonObject.Text(json, "instanceId"));
+        Assert.Equal(7, json.EnumerateObject().Count());
     }
 
     [Fact]

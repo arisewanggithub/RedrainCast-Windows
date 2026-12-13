@@ -1,4 +1,5 @@
 using System.Text;
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using RedrainCast.Protocol;
@@ -94,12 +95,20 @@ public sealed class JsonSerializationTests
     }
 
     [Fact]
-    public void DiscoveryRetainsExactShapeAndOmitsOnlyAbsentInstanceId()
+    public void DiscoveryIncludesExplicitAddressesAndPreservesOptionalHelperIdentity()
     {
-        const string expected = """{"protocol":"screencopy","version":4,"name":"TV","port":27184,"state":"available"}""";
-        Assert.Equal(expected, Encoding.UTF8.GetString(Receiver.Discovery.Advertisement("TV", 27184, false)));
-        Assert.Equal(expected.Replace("available", "busy")[..^1] + ""","instanceId":""}""",
-            Encoding.UTF8.GetString(Receiver.Discovery.Advertisement("TV", 27184, true, "")));
+        const string expected = """{"protocol":"screencopy","version":4,"name":"TV","port":27184,"state":"available","addresses":["192.0.2.1"]}""";
+        IPAddress[] addresses = [IPAddress.Parse("192.0.2.1")];
+        Assert.Equal(expected, Encoding.UTF8.GetString(
+            Receiver.Discovery.Advertisement("TV", 27184, false, addresses: addresses)));
+        const string identity = "0123456789abcdef0123456789abcdef";
+        var advertised = Receiver.Discovery.Advertisement("TV", 27184, true, identity, addresses: addresses);
+        var json = StrictJson.Parse(advertised);
+        Assert.Equal(identity, json.GetProperty("instanceId").GetString());
+        Assert.Equal("busy", json.GetProperty("state").GetString());
+        var table = new DiscoveryTable();
+        Assert.True(table.Observe(advertised, addresses[0], DateTimeOffset.UnixEpoch));
+        Assert.Equal(identity, Assert.Single(table.Snapshot(DateTimeOffset.UnixEpoch)).InstanceId);
     }
 
     [Fact]

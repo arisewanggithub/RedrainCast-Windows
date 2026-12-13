@@ -84,26 +84,52 @@
                                     <DataTemplate x:DataType="core:ReceiverRow">
                                         <Border Padding="12" Margin="0,0,0,10" CornerRadius="8" BorderThickness="1"
                                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
-                                            <Grid ColumnSpacing="8">
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                                <StackPanel Spacing="4">
-                                                    <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                                    <TextBlock Text="{x:Bind DisplayAddress}" FontFamily="Consolas" TextWrapping="Wrap" FlowDirection="LeftToRight"/>
-                                                    <TextBlock Text="{x:Bind Status}" FontSize="13" FontWeight="SemiBold"
+                                            <StackPanel Spacing="8">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap"
+                                                               AutomationProperties.HelpText="{x:Bind IdentityLabel, Mode=OneWay}"/>
+                                                    <TextBlock Grid.Column="1" Text="{x:Bind Status, Mode=OneWay}" FontSize="13" FontWeight="SemiBold"
+                                                               TextWrapping="Wrap" MaxWidth="160" TextAlignment="Right"
                                                                AutomationProperties.LiveSetting="Polite"/>
-                                                    <TextBlock Text="{x:Bind Parameters}" FontSize="12" TextWrapping="Wrap" FlowDirection="LeftToRight"
-                                                               Visibility="{x:Bind local:MainWindow.OptionalTextVisibility(Parameters)}"/>
-                                                    <TextBlock Text="{x:Bind Encoder}" FontSize="12" TextWrapping="Wrap" FlowDirection="LeftToRight"
+                                                </Grid>
+                                                <Grid ColumnSpacing="8" HorizontalAlignment="Stretch">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                    <ComboBox ItemsSource="{x:Bind AddressChoices, Mode=OneWay}"
+                                                              SelectedItem="{x:Bind SelectedAddress, Mode=TwoWay}"
+                                                              MinWidth="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalAlignment="Center"
+                                                              MaxDropDownHeight="240" IsEnabled="{x:Bind CanSelectAddress, Mode=OneWay}"
+                                                              Visibility="{x:Bind local:MainWindow.CardVisibility(ShowAddressSelector), Mode=OneWay}"
+                                                              AutomationProperties.Name="{x:Bind Name, Mode=OneWay}"
+                                                              AutomationProperties.HelpText="{x:Bind IdentityLabel, Mode=OneWay}"
+                                                              DropDownOpened="NearbyAddress_DropDownOpened" DropDownClosed="NearbyAddress_DropDownClosed">
+                                                        <ComboBox.ItemTemplate>
+                                                            <DataTemplate x:DataType="core:ReceiverAddressChoice">
+                                                                <TextBlock Text="{x:Bind Label}" TextWrapping="Wrap" FlowDirection="LeftToRight"/>
+                                                            </DataTemplate>
+                                                        </ComboBox.ItemTemplate>
+                                                    </ComboBox>
+                                                    <TextBlock Text="{x:Bind DisplayAddress, Mode=OneWay}" FontFamily="Consolas" TextWrapping="Wrap" FlowDirection="LeftToRight"
+                                                               VerticalAlignment="Center"
+                                                               Visibility="{x:Bind local:MainWindow.CardVisibility(ShowAddressText), Mode=OneWay}"/>
+                                                    <Button Grid.Column="1" Tag="{x:Bind}" Click="DeviceAction_Click"
+                                                            IsEnabled="{x:Bind CanAct, Mode=OneWay}" VerticalAlignment="Center" MaxWidth="100"
+                                                            AutomationProperties.Name="{x:Bind ActionHelp, Mode=OneWay}"
+                                                            AutomationProperties.HelpText="{x:Bind IdentityLabel, Mode=OneWay}"
+                                                            Style="{StaticResource AccentButtonStyle}">
+                                                        <TextBlock Text="{x:Bind ActionLabel, Mode=OneWay}" TextWrapping="Wrap"/>
+                                                    </Button>
+                                                </Grid>
+                                                <StackPanel Spacing="4">
+                                                    <TextBlock Text="{x:Bind Parameters, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" FlowDirection="LeftToRight"
+                                                               Visibility="{x:Bind local:MainWindow.OptionalTextVisibility(Parameters), Mode=OneWay}"/>
+                                                    <TextBlock Text="{x:Bind Encoder, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" FlowDirection="LeftToRight"
                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                               Visibility="{x:Bind local:MainWindow.OptionalTextVisibility(Encoder)}"/>
-                                                    <TextBlock Text="{x:Bind Notice}" FontSize="12" TextWrapping="Wrap"
-                                                               Visibility="{x:Bind local:MainWindow.OptionalTextVisibility(Notice)}"/>
+                                                               Visibility="{x:Bind local:MainWindow.OptionalTextVisibility(Encoder), Mode=OneWay}"/>
+                                                    <TextBlock Text="{x:Bind Notice, Mode=OneWay}" FontSize="12" TextWrapping="Wrap"
+                                                               Visibility="{x:Bind local:MainWindow.OptionalTextVisibility(Notice), Mode=OneWay}"/>
                                                 </StackPanel>
-                                                <Button Grid.Column="1" Content="{x:Bind ActionLabel}" Tag="{x:Bind}" Click="DeviceAction_Click"
-                                                        IsEnabled="{x:Bind CanAct}" VerticalAlignment="Center"
-                                                        AutomationProperties.Name="{x:Bind ActionHelp}"
-                                                        Style="{StaticResource AccentButtonStyle}"/>
-                                            </Grid>
+                                            </StackPanel>
                                         </Border>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>

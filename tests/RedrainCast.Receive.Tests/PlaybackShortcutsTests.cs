@@ -70,8 +70,10 @@ public sealed class PlaybackShortcutsTests
         Assert.Contains(document.Descendants(), element => element.Attribute(name)?.Value == "AddressList");
         var layout = document.Descendants().Single(element => element.Attribute(name)?.Value == "HomePage");
         Assert.Null(layout.Attribute("MinHeight"));
-        Assert.DoesNotContain(document.Descendants(), element => element.Name.LocalName == "ComboBox");
-        Assert.Contains(document.Descendants(), element => element.Attribute(name)?.Value == "ReceiverList");
+        var receivers = Assert.Single(document.Descendants(), element => element.Attribute(name)?.Value == "ReceiverList");
+        var selector = Assert.Single(document.Descendants(), element => element.Name.LocalName == "ComboBox");
+        Assert.Contains(selector, receivers.Descendants());
+        Assert.Equal("{x:Bind AddressChoices, Mode=OneWay}", selector.Attribute("ItemsSource")?.Value);
         Assert.Contains(document.Descendants(), element => element.Attribute(name)?.Value == "ReadinessTitle" &&
             int.Parse(element.Attribute("FontSize")!.Value) >= 24);
         Assert.Single(document.Descendants(), element => element.Name.LocalName == "InfoBar");

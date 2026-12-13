@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -25,6 +26,7 @@ public sealed class PairedSenderIntegrationTests
     [InlineData("ready")]
     [InlineData("bad-ready")]
     [InlineData("revoked")]
+    [InlineData("stopped")]
     public async Task ArmedSenderNegotiatesAndRequiresReadyBeforeMedia(string scenario)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
@@ -71,6 +73,17 @@ public sealed class PairedSenderIntegrationTests
                 Assert.False(source.Started.Task.IsCompleted);
                 return;
             }
+            if (scenario == "stopped")
+            {
+                stop.Cancel();
+                Assert.Equal(MessageType.Stop, (await Wire.ReadAsync(stream, limit.Token)).Type);
+                await Wire.WriteAsync(stream, Message.Control(MessageType.SessionEnd, request.Session,
+                    JsonData.Object(("reason", "user"))), limit.Token);
+                await cast.WaitAsync(limit.Token);
+                Assert.False(listener.Pending());
+                Assert.False(source.Started.Task.IsCompleted);
+                return;
+            }
             var bootstrap = JsonData.Object(("session", request.Session.ToString()), ("pairId", pair),
                 ("captureId", "receiver-capture"), ("clockId", "receiver-clock"), ("complete", true), ("loss", false),
                 ("stages", JsonData.Array(DiagnosticProxyProtocol.BootstrapStages.Select((stage, index) => (stage, index)),
@@ -97,8 +110,18 @@ public sealed class PairedSenderIntegrationTests
             var afterStop = Now();
             Assert.InRange(TerminalDeadline(collector)!.Value,
                 beforeStop + 22_000_000_000L, afterStop + 22_000_000_000L);
-            try { await cast.WaitAsync(limit.Token); }
-            catch (IOException) { }
+            Assert.Equal(MessageType.Stop, (await Wire.ReadAsync(stream, limit.Token)).Type);
+            var claim = PairClaim(collector);
+            var frozen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = claim.Lifetime.Register(() => frozen.TrySetResult());
+            await DiagnosticProxyWire.WriteAsync(diagnostic,
+                JsonSerializer.SerializeToElement(ReceiverTerminal(claim)), limit.Token);
+            Assert.Equal(0, await diagnostic.ReadAsync(new byte[1].AsMemory(), limit.Token));
+            await Wire.WriteAsync(stream, Message.Control(MessageType.SessionEnd, request.Session,
+                JsonData.Object(("reason", "user"))), limit.Token);
+            await cast.WaitAsync(limit.Token);
+            await frozen.Task.WaitAsync(limit.Token);
+            Assert.True(collector.Status(owner, pair)["receiverRole"]!["outcome"]!["confirmed"]!.GetValue<bool>());
         }
         finally
         {
@@ -258,6 +281,86 @@ public sealed class PairedSenderIntegrationTests
         stop.Cancel();
         Assert.Equal(10_000_000_000L, TerminalDeadline(fixture.Collector));
         await running.WaitAsync(fixture.Limit.Token);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RecoverySetupHonorsEarlierPairedOrNearbyDeadline(bool pairedEarlier)
+    {
+        using var fixture = new TerminalFixture();
+        fixture.Set("pairedSetupDeadlineNs", pairedEarlier ? 6_000_000_000L : 9_000_000_000L);
+        fixture.Set("setupDeadlineTimestamp", Stopwatch.GetTimestamp() +
+            (pairedEarlier ? 5 * Stopwatch.Frequency : Stopwatch.Frequency));
+        var running = fixture.Run(CancellationToken.None);
+        Assert.Equal(MessageType.SessionRequest, (await Wire.ReadAsync(fixture.PeerStream, fixture.Limit.Token)).Type);
+        await Assert.ThrowsAsync<IOException>(() => running.WaitAsync(TimeSpan.FromSeconds(3)));
+    }
+
+    [Fact]
+    public async Task NearbyHelloHonorsShorterPairedLease()
+    {
+        long now = 1_000_000_000;
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var collector = new LiveDiagnosticCollector(["session"], () => Interlocked.Read(ref now));
+        collector.EnableLocalConsent();
+        var owner = collector.AcquireCollector();
+        collector.ArmNextCast(owner, ["session"], ["session"], 120_000, 100);
+        Interlocked.Exchange(ref now, 120_000_000_000);
+        var adapter = NetworkInterface.GetAllNetworkInterfaces().First(item =>
+            item.NetworkInterfaceType == NetworkInterfaceType.Loopback);
+        var candidate = new ReceiverCandidate(Endpoint(listener),
+            Assert.IsType<DiscoveryContext>(ReceiverDiscovery.CreateContext(adapter, AddressFamily.InterNetwork)),
+            DateTimeOffset.UnixEpoch);
+        using var nearby = new NearbyConnectionSetup(
+            new ReceiverGroup("0123456789abcdef0123456789abcdef", "fixture", false, null, [candidate]), null);
+        var source = new AudioSource();
+        var cast = new SenderSession { PairedDiagnostics = collector, NearbySetup = nearby }.RunAsync(
+            nearby.InitialEndpoint, new(EnableVideo: false, EnableAudio: true, AudioCodec: "raw"),
+            null, _ => { }, limit.Token, source);
+        try
+        {
+            using var control = await listener.AcceptTcpClientAsync(limit.Token);
+            Assert.Equal(MessageType.Hello, (await Wire.ReadAsync(control.GetStream(), limit.Token)).Type);
+            await Assert.ThrowsAsync<IOException>(() => cast.WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.False(source.Started.Task.IsCompleted);
+            Assert.False(listener.Pending());
+        }
+        finally
+        {
+            limit.Cancel();
+            collector.RevokeLocalConsent();
+            try { await cast.WaitAsync(TimeSpan.FromSeconds(3)); }
+            catch (Exception error) when (error is IOException or OperationCanceledException) { }
+        }
+    }
+
+    private static LiveDiagnosticCollector.Claim PairClaim(LiveDiagnosticCollector collector)
+    {
+        var pair = collector.GetType().GetField("pair", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(collector)!;
+        return (LiveDiagnosticCollector.Claim)pair.GetType().GetProperty("Claim")!.GetValue(pair)!;
+    }
+
+    private static JsonObject ReceiverTerminal(LiveDiagnosticCollector.Claim claim)
+    {
+        var admission = JsonData.Object(("total", "0"));
+        foreach (var reason in new[] { "routine_capacity", "critical_capacity", "closed_capture", "expired", "oversized_record" })
+            admission[reason] = JsonData.Object(("count", "0"), ("firstMonoNs", null), ("lastMonoNs", null));
+        var retention = new JsonObject();
+        foreach (var reason in new[] { "routine", "critical", "oversized" })
+            retention[reason] = JsonData.Object(("count", "0"), ("firstSeq", null), ("lastSeq", null), ("exactRange", false));
+        return JsonData.Object(("v", 2), ("type", "ENDED"), ("pairId", claim.PairId),
+            ("session", claim.Session.ToString()), ("armGeneration", claim.ArmGeneration.ToString()),
+            ("captureId", "receiver-capture"), ("clockId", "receiver-clock"),
+            ("reason", "receiver_retired_stop"), ("endedNs", "100"),
+            ("mediaRetirement", "succeeded"), ("ownershipCleanup", "unknown"), ("tailTruncated", false),
+            ("captureEnd", JsonData.Object(("atNs", "90"), ("reason", "receiver_retired_stop"),
+                ("complete", true), ("truncated", false))),
+            ("sourceLoss", JsonData.Object(("schema", "loss_watermarks"), ("publishedSeq", "0"),
+                ("oldestRetainedSeq", "0"), ("latestRetainedSeq", "0"),
+                ("admission", admission), ("retention", retention))));
     }
 
     private static long? TerminalDeadline(LiveDiagnosticCollector collector)

@@ -73,6 +73,7 @@
   <data name="VideoCodec" xml:space="preserve"><value>Kodek video</value></data>
   <data name="ReceiverOrientation" xml:space="preserve"><value>Orientasi penerima</value></data>
   <data name="Auto" xml:space="preserve"><value>Automatik</value></data>
+  <data name="AddressChoice" xml:space="preserve"><value>Alamat: {0}</value><comment>{0} automatic selection label or full network address and optional interface details.</comment></data>
   <data name="Landscape" xml:space="preserve"><value>Landskap</value></data>
   <data name="Portrait" xml:space="preserve"><value>Potret</value></data>
   <data name="SendAudio" xml:space="preserve"><value>Hantar audio kepada penerima (membisukan main balik setempat)</value></data>

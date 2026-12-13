@@ -36,6 +36,8 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
     LiveTelemetryRegistry? liveTelemetry = null, OptionalFeatureCapabilities? supportedFeatures = null)
 {
     public OptionalFeatureCapabilities ReceiverFeatures { get; private set; } = OptionalFeatureCapabilities.None;
+    public NearbyConnectionSetup? NearbySetup { get; init; }
+    public Action<ReceiverEndpoint>? ReceiverConfirmed { get; init; }
     internal LiveDiagnosticCollector? PairedDiagnostics { get; init; }
     internal DirectTelemetryObserver? ControlObserver { get; init; }
     internal SenderPostAdmissionObservation? IntakeObservation { get; init; }
@@ -138,7 +140,7 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                 }, localTelemetry, liveCast, PairedDiagnostics, pairedClaim, pairedLifecycle, ControlObserver,
                 RetireDiagnostics, intakeObservation, () => recoveryOwnsSources = true,
                 capabilities => ReceiverFeatures = capabilities,
-                supportedFeatures ?? DiagnosticFeatureIds.VideoDropPoints);
+                supportedFeatures ?? DiagnosticFeatureIds.VideoDropPoints, NearbySetup, ReceiverConfirmed);
         }
         catch (Exception error)
         {
@@ -209,7 +211,8 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
         LiveDiagnosticCollector? pairedDiagnostics, LiveDiagnosticCollector.Claim? pairedClaim,
         PairedSetupLifecycle? pairedLifecycle, DirectTelemetryObserver? controlObserver, Action retireDiagnostics,
         SenderPostAdmissionObservation? intakeObservation, Action transferRecoverySources,
-        Action<OptionalFeatureCapabilities> featuresDiscovered, OptionalFeatureCapabilities understoodFeatures)
+        Action<OptionalFeatureCapabilities> featuresDiscovered, OptionalFeatureCapabilities understoodFeatures,
+        NearbyConnectionSetup? nearbySetup, Action<ReceiverEndpoint>? receiverConfirmed)
     {
         settings.Validate();
         if (settings.EnableVideo != (source is not null))
@@ -222,7 +225,11 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
         using var videoClient = new TcpClient(endpoint.Address.AddressFamily) { NoDelay = true };
         using var audioClient = new TcpClient(endpoint.Address.AddressFamily) { NoDelay = true };
         using var lifetime = new CancellationTokenSource();
-        using var capture = CancellationTokenSource.CreateLinkedTokenSource(stopToken, lifetime.Token);
+        using var networkLost = new CancellationTokenSource();
+        using var capture = CancellationTokenSource.CreateLinkedTokenSource(stopToken, lifetime.Token, networkLost.Token,
+            nearbySetup?.NetworkChanged ?? CancellationToken.None);
+        NearbyNetworkBinding? networkBinding = null;
+        CancellationTokenRegistration networkRegistration = default;
         using var pairedStop = pairedLifecycle is null ? default :
             stopToken.Register(pairedLifecycle.ObserveTerminal);
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(capture.Token);
@@ -307,8 +314,10 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
             await writeGate.WaitAsync(deadline.Token);
             try
             {
-                // A started control frame is not truncated by Stop's shorter acknowledgement timeout.
-                using var writing = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                // Session control frames outlive Stop's short ACK timeout; Nearby HELLO is setup-owned.
+                using var writing = message.Type == MessageType.Hello && nearbySetup is not null
+                    ? CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, token)
+                    : CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                 writing.CancelAfter(TimeSpan.FromSeconds(10));
                 MediaTiming.Record(MediaStage.TcpWriteBegin, message.Session, message.Track, message.Generation,
                     message.PtsUs, a: message.Payload.Length);
@@ -600,6 +609,8 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                 await PrepareCapture(capture.Token);
             }
             state("Connecting");
+            var nearbyDeadline = nearbySetup is null ? 0 :
+                Stopwatch.GetTimestamp() + 10 * Stopwatch.Frequency;
             var setup = pairedClaim is null ? CancellationTokenSource.CreateLinkedTokenSource(capture.Token) :
                 CancellationTokenSource.CreateLinkedTokenSource(capture.Token, pairedClaim.Lifetime);
             long pairedSetupDeadlineNs = 0;
@@ -619,8 +630,8 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
             {
                 if (liveCast is { } initial)
                     liveSetupArm = initial.Authority.BeginSetupArm(initial.CastToken, setup, 10_000);
-                if (pairedClaim is null) setup.CancelAfter(TimeSpan.FromSeconds(10));
-                else
+                var setupTimeout = TimeSpan.FromSeconds(10);
+                if (pairedClaim is not null)
                 {
                     var now = pairedDiagnostics!.MonotonicNow();
                     pairedSetupDeadlineNs = Math.Min(pairedClaim.ExpiresNs,
@@ -628,8 +639,15 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                     pairedLifecycle?.SetPhaseDeadline(pairedSetupDeadlineNs);
                     var remaining = pairedSetupDeadlineNs - now;
                     if (remaining < 1_000_000) throw new TimeoutException("Paired diagnostic setup expired.");
-                    setup.CancelAfter(TimeSpan.FromTicks(remaining / 100));
+                    setupTimeout = TimeSpan.FromTicks(remaining / 100);
                 }
+                if (nearbyDeadline != 0)
+                {
+                    var remaining = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), nearbyDeadline);
+                    if (remaining <= TimeSpan.Zero) throw new TimeoutException("Nearby connection setup exceeded 10 seconds.");
+                    if (remaining < setupTimeout) setupTimeout = remaining;
+                }
+                setup.CancelAfter(setupTimeout);
                 if (liveCast is not null) CompleteLiveSetupArm();
                 var helloFields = JsonData.Object(("role", "sender"), ("versions", JsonData.Value(new[] { Wire.Version })),
                     ("name", "RedrainCast"), ("uncappedFps", true));
@@ -647,10 +665,19 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                 }
                 async Task<Message> ConnectHello()
                 {
-                    await client.ConnectAsync(endpoint.Address, endpoint.Port, setup.Token);
+                    if (nearbySetup is null)
+                        await client.ConnectAsync(endpoint.Address, endpoint.Port, setup.Token);
+                    else
+                    {
+                        client.Dispose();
+                        (client, endpoint, networkBinding) = await nearbySetup.ConnectAsync(setup.Token);
+                        if (networkBinding is not null)
+                            networkRegistration = networkBinding.Lost.Register(networkLost.Cancel);
+                    }
+                    setup.Token.ThrowIfCancellationRequested();
                     if (controlObserver is not null || intakeObservation is not null) controlConnectionOrdinal++;
                     stream = client.GetStream();
-                    Action? admitHello = null;
+                    Action? admitHello = () => setup.Token.ThrowIfCancellationRequested();
                     if (liveCast is { } supplied)
                     {
                         var arm = liveSetupArm ?? throw new ProtocolException("The live cast setup arm is unavailable.");
@@ -712,14 +739,15 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                     var extendedSetup = hello.Json().TryGetProperty("receiveCapabilities", out var hdrPayload) &&
                         hdrPayload.GetProperty("version").GetInt32() == HdrVideoProtocol.Version;
                     var useHdr = extendedSetup && hdrCapabilities.CanReceiveHdr10;
-                    if (extendedSetup)
+                    // Nearby keeps its original setup budget and never repeats a successful TCP/HELLO.
+                    if (extendedSetup && nearbySetup is null)
                     {
                         if (liveCast is { } extended)
                             liveSetupArm = extended.Authority.BeginSetupArm(extended.CastToken, setup, 45_000);
                         setup.CancelAfter(TimeSpan.FromSeconds(45));
                         if (liveCast is not null) CompleteLiveSetupArm();
                     }
-                    else
+                    else if (nearbySetup is null)
                     {
                         // A legacy peer's ten-second setup budget cannot include cold capture preparation.
                         if (liveCast is not null) RetireLiveConnection();
@@ -733,7 +761,7 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                         await hdrSource.ConfigureHdrAsync(useHdr, token);
                         await PrepareCapture(token);
                     }
-                    if (extendedSetup)
+                    if (extendedSetup || nearbySetup is not null)
                     {
                         setupControls = new(stream!, (packet, token) => Send(packet, token), capture.Token);
                         await setupControls.PrepareAsync(PrepareHdr, setup.Token);
@@ -744,7 +772,7 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                     if (useHdr) state("Native HDR10 negotiated: HEVC Main10, BT.2020/PQ.");
                     else
                         state("Receiver has no usable HDR10 playback mode; casting continues with HDR-to-SDR conversion.");
-                    if (!extendedSetup)
+                    if (!extendedSetup && nearbySetup is null)
                     {
                         setup.Dispose();
                         setup = CancellationTokenSource.CreateLinkedTokenSource(capture.Token);
@@ -801,6 +829,8 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                         throw new ProtocolException("Unrequested recovery acknowledgement.");
                     }
                     ObserveHelloValidation(valid: true);
+                    setup.Token.ThrowIfCancellationRequested();
+                    receiverConfirmed?.Invoke(endpoint);
                     if (settings.ShowPlaybackStatistics && !effectiveOptions.PlaybackStats)
                         state("Receiver option unavailable: Playback statistics require a compatible receiver; casting continues without the overlay.");
                     recoveryDelegated = true;
@@ -808,14 +838,18 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                     pairedLifecycle?.Handoff();
                     if (liveCast is not null) RetireLiveConnection();
                     await RecoverySender.RunWithIntakeObservationAsync(endpoint, settings,
-                        source as IRecoverableVideoSource, audio, state, session, stream!, stopToken,
+                        source as IRecoverableVideoSource, audio, state, session, stream!,
+                        nearbySetup is null ? stopToken : capture.Token,
                         liveDiagnosticBridge: null, effectiveOptions: effectiveOptions, telemetry: telemetry,
                         ownerRetired: () => recoveryRetired = true, pairedDiagnostics: pairedDiagnostics,
                         pairedClaim: pairedClaim, pairedSetupDeadlineNs: pairedSetupDeadlineNs,
                         directObserver: controlObserver, directConnectionOrdinal: controlConnectionOrdinal,
                         retireDiagnostics: retireDiagnostics, intakeObservation: intakeObservation,
                         optionalFeatures: optionalFeatures, featuresDiscovered: featuresDiscovered,
-                        setupControls: setupControls);
+                        setupControls: setupControls, networkBinding: networkBinding,
+                        setupDeadlineTimestamp: nearbyDeadline);
+                    if (networkLost.IsCancellationRequested || nearbySetup?.NetworkChanged.IsCancellationRequested == true)
+                        throw new IOException("The selected Nearby network was lost.");
                     return;
                 }
                 state("Negotiating");
@@ -917,6 +951,8 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
         }
         catch (OperationCanceledException) when (capture.IsCancellationRequested)
         {
+            if (networkLost.IsCancellationRequested || nearbySetup?.NetworkChanged.IsCancellationRequested == true)
+                terminal.Record(new IOException("The selected Nearby network was lost."));
         }
         catch (OperationCanceledException error)
         {
@@ -1011,6 +1047,8 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
             }
             finally
             {
+                networkRegistration.Dispose();
+                networkBinding?.Dispose();
                 if (!recoveryDelegated && intakeObservation is not null)
                 {
                     try { lifetime.Cancel(); }
