@@ -13,9 +13,10 @@ public static class WindowLayout
         var maximumHeight = Math.Max(1, (int)(workHeight * 0.94));
         int Width(int dips) => (int)Math.Min(maximumWidth, Math.Ceiling(dips * dpi / 96.0) + frameWidth);
         int Height(int dips) => (int)Math.Min(maximumHeight, Math.Ceiling(dips * dpi / 96.0) + frameHeight);
-        var width = Width(1040);
+        var minimumWidth = Width(1220);
+        var width = Math.Max(Width(1040), minimumWidth);
         var height = Height(820);
         return new(checked(x + (workWidth - width) / 2), checked(y + (workHeight - height) / 2),
-            width, height, Width(560), Height(420));
+            width, height, minimumWidth, Height(420));
     }
 }
