@@ -9,6 +9,18 @@ namespace RedrainCast.Tests;
 public sealed class ReceiverRowsTests
 {
     [Theory]
+    [InlineData("fd00::1", true)]
+    [InlineData("fe80::1", true)]
+    [InlineData("fe80::1%12", true)]
+    [InlineData("fe80::1%13", false)]
+    [InlineData("fe80::2", false)]
+    public void LocalSelfCheckRetainsHiddenAddressesAndRespectsExplicitLinkLocalScope(string value, bool expected)
+    {
+        IPAddress[] local = [IPAddress.Parse("fd00::1"), IPAddress.Parse("fe80::1%12")];
+        Assert.Equal(expected, ManualDestinationCheck.IsLocalAddress(IPAddress.Parse(value), local));
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(2)]
@@ -61,11 +73,17 @@ public sealed class ReceiverRowsTests
     [InlineData("[2001:0db8:0:0:0:0:0:1]:27184", "2001:db8::1", 27184, true)]
     [InlineData("[fe80::1%3]:27184", "fe80::1%3", 27184, true)]
     [InlineData("[fe80::1%3]:27184", "fe80::1%4", 27184, false)]
-    [InlineData("[fe80::1]:27184", "fe80::1%3", 27184, false)]
+    [InlineData("[fe80::1]:27184", "fe80::1%3", 27184, true)]
+    [InlineData("[fe80::1]:27184", "fe80::1%4", 27184, true)]
+    [InlineData("[fe80::1]:27184", "fe80::1", 27184, true)]
+    [InlineData("[fe80::1%3]:27184", "fe80::1", 27184, false)]
+    [InlineData("[fe80::1]:27184", "fe80::1%3", 27185, false)]
+    [InlineData("[fe80::1]:27184", "fe80::2%3", 27184, false)]
+    [InlineData("[2001:db8::1]:27184", "2001:db8::1%3", 27184, false)]
     [InlineData("192.0.2.1:27184", "::ffff:192.0.2.1", 27184, false)]
     [InlineData("192.0.2.1:27184", "192.0.2.1", 27185, false)]
     [InlineData("192.0.2.1:27184", "192.0.2.2", 27184, false)]
-    public void ManualPickerRefreshUsesParsedAddressScopeAndExactPort(
+    public void ManualPickerRefreshUsesExplicitScopeOrUnscopedLinkLocalBytesAndExactPort(
         string manual, string address, int port, bool matches)
     {
         var target = EndpointText.Parse(manual);
@@ -73,6 +91,50 @@ public sealed class ReceiverRowsTests
 
         Assert.Equal(matches ? "ReceiverBusy" : null,
             ManualDestinationCheck.RejectionKey(target, [claim], _ => false));
+        Assert.Equal(matches ? "ChooseOtherDevice" : null,
+            ManualDestinationCheck.RejectionKey(target, [claim with { Busy = false }],
+                endpoint => endpoint.InstanceId == "claim"));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void CopiedLinkLocalPickerRefreshVetoesBusyOrSelfAcrossInterfacesWithoutChangingTarget(bool self, bool reverse)
+    {
+        var target = EndpointText.Parse(EndpointText.FormatLocalAddress(IPAddress.Parse("fe80::1%12"), 27184, false));
+        var available = new ReceiverEndpoint(IPAddress.Parse("fe80::1%3"), 27184, "Available", false, "available");
+        var rejected = available with
+        {
+            Address = IPAddress.Parse("fe80::1%4"), Busy = !self, InstanceId = self ? "self" : "busy"
+        };
+        ReceiverEndpoint[] discovered = reverse ? [rejected, available] : [available, rejected];
+
+        Assert.Equal(self ? "ChooseOtherDevice" : "ReceiverBusy",
+            ManualDestinationCheck.RejectionKey(target, discovered, endpoint => endpoint.InstanceId == "self"));
+        Assert.Equal(0, target.Address.ScopeId);
+        Assert.Null(target.InstanceId);
+        Assert.Null(target.NetworkKey);
+        Assert.False(target.Busy);
+        Assert.Null(ManualDestinationCheck.RejectionKey(target, [available], _ => false));
+        Assert.Null(ManualDestinationCheck.RejectionKey(target, [], _ => false));
+    }
+
+    [Theory]
+    [InlineData("[fe80::1]:27184", 27184, true)]
+    [InlineData("[fe80::1%3]:27184", 27184, true)]
+    [InlineData("[fe80::1%4]:27184", 27184, false)]
+    [InlineData("[fe80::1]:27185", 27184, false)]
+    [InlineData("[fe80::2]:27184", 27184, false)]
+    public void ManualLinkLocalSelfVetoUsesLocalScopeAndReceiverPort(string manual, int receiverPort, bool self)
+    {
+        var target = EndpointText.Parse(manual);
+        IPAddress[] local = [IPAddress.Parse("fe80::1%3")];
+
+        Assert.Equal(self ? "ChooseOtherDevice" : null,
+            ManualDestinationCheck.RejectionKey(target, [], endpoint =>
+                endpoint.Port == receiverPort && ManualDestinationCheck.IsLocalAddress(endpoint.Address, local)));
     }
 
     [Theory]
@@ -137,6 +199,66 @@ public sealed class ReceiverRowsTests
         Assert.Equal(EndpointText.Format(ipv6.Endpoint.Address, ipv6.Endpoint.Port), card.DisplayAddress);
         Assert.False(card.ShowAddressSelector);
         Assert.True(card.CanAct);
+    }
+
+    [Fact]
+    public void LinkLocalChoicesHideScopesDistinguishInterfacesAndRetainSelectionOnRefresh()
+    {
+        var first = Candidate("fe80::1%12", 12);
+        var second = Candidate("fe80::1%13", 13);
+        var unique = Candidate("fe80::2%14", 14);
+        var group = Group("receiver", first, second, unique);
+        var card = Assert.Single(ReceiverRows.CreateGroups([group], null, true));
+
+        var firstChoice = card.AddressChoices.Single(choice => choice.Candidate == first);
+        var secondChoice = card.AddressChoices.Single(choice => choice.Candidate == second);
+        var uniqueChoice = card.AddressChoices.Single(choice => choice.Candidate == unique);
+        Assert.Equal("Address: [fe80::1] : 27184 - Adapter 12 (12) - network-12", firstChoice.Label);
+        Assert.Equal("Address: [fe80::1] : 27184 - Adapter 13 (13) - network-13", secondChoice.Label);
+        Assert.Equal("Address: [fe80::2] : 27184", uniqueChoice.Label);
+        card.SelectedAddress = secondChoice;
+
+        card.UpdateFrom(Assert.Single(ReceiverRows.CreateGroups([group with
+        {
+            Endpoints = [first, second with { SeenAt = second.SeenAt.AddSeconds(1) }]
+        }], null, true)));
+
+        Assert.True(card.SelectedAddress!.Candidate!.Matches(second));
+        Assert.Equal(IPAddress.Parse("fe80::1%13"), card.SelectedAddress.Candidate.Endpoint.Address);
+        Assert.Same(second.Endpoint, card.SelectedAddress.Candidate.Endpoint);
+        using var setup = new NearbyConnectionSetup(card.Group!, card.SelectedAddress.Candidate);
+        Assert.Equal(IPAddress.Parse("fe80::1%13"), setup.InitialEndpoint.Address);
+    }
+
+    [Fact]
+    public void LinkLocalChoicesWithDifferentPortsDoNotNeedInterfaceLabels()
+    {
+        var first = Candidate("fe80::1%12", 12);
+        var second = Candidate("fe80::1%13", 13);
+        second = second with { Endpoint = second.Endpoint with { Port = 27185 } };
+        var card = Assert.Single(ReceiverRows.CreateGroups([Group("receiver", first, second)], null, true));
+
+        Assert.Equal("Address: [fe80::1] : 27184",
+            card.AddressChoices.Single(choice => choice.Candidate == first).Label);
+        Assert.Equal("Address: [fe80::1] : 27185",
+            card.AddressChoices.Single(choice => choice.Candidate == second).Label);
+    }
+
+    [Fact]
+    public void NonLinkLocalChoiceLabelsKeepExistingScopeAndDuplicatePresentation()
+    {
+        var ipv4 = Candidate("192.0.2.1");
+        var duplicateIpv4 = Candidate("192.0.2.1", 2);
+        var global = Candidate("2001:db8::1%12", 12);
+        var card = Assert.Single(ReceiverRows.CreateGroups(
+            [Group("receiver", ipv4, duplicateIpv4, global)], null, true));
+
+        Assert.Equal("Address: 192.0.2.1 : 27184 - Adapter 1 (1) - network-1",
+            card.AddressChoices.Single(choice => choice.Candidate == ipv4).Label);
+        Assert.Equal("Address: 192.0.2.1 : 27184 - Adapter 2 (2) - network-2",
+            card.AddressChoices.Single(choice => choice.Candidate == duplicateIpv4).Label);
+        Assert.Equal("Address: [2001:db8::1%12] : 27184",
+            card.AddressChoices.Single(choice => choice.Candidate == global).Label);
     }
 
     [Fact]

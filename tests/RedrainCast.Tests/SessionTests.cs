@@ -57,6 +57,105 @@ public sealed class SessionTests
     }
 
     [Theory]
+    [InlineData("fe80::1%12", "[fe80::1] : 27184", "[fe80::1]:27184")]
+    [InlineData("fe80::1%4294967295", "[fe80::1] : 27184", "[fe80::1]:27184")]
+    [InlineData("2001:db8::1%12", "[2001:db8::1] : 27184", "[2001:db8::1]:27184")]
+    [InlineData("fd00::1%12", "[fd00::1] : 27184", "[fd00::1]:27184")]
+    [InlineData("fe80::1", "[fe80::1] : 27184", "[fe80::1]:27184")]
+    [InlineData("::1", "[::1] : 27184", "[::1]:27184")]
+    [InlineData("192.0.2.1", "192.0.2.1 : 27184", "192.0.2.1:27184")]
+    public void LocalAddressDisplayAndCopyOmitScopeWithoutChangingInternalEndpoint(
+        string input, string expectedDisplay, string expectedCopy)
+    {
+        var address = IPAddress.Parse(input);
+        var canonical = EndpointText.Format(address, 27184, false);
+
+        Assert.Equal(expectedDisplay, EndpointText.FormatLocalAddress(address, 27184));
+        var copy = EndpointText.FormatLocalAddress(address, 27184, false);
+        Assert.Equal(expectedCopy, copy);
+        var copied = EndpointText.Parse(copy);
+        Assert.Equal(address.GetAddressBytes(), copied.Address.GetAddressBytes());
+        Assert.Equal(expectedDisplay, EndpointText.Format(copied.Address, copied.Port));
+        Assert.Equal(input, address.ToString());
+        Assert.Equal(canonical, EndpointText.Format(address, 27184, false));
+        Assert.Equal(address, EndpointText.Parse(canonical).Address);
+    }
+
+    [Fact]
+    public void IdenticalLocalAddressDisplaysKeepDistinctScopedIdentitiesAndAdapterLabels()
+    {
+        var first = IPAddress.Parse("fe80::1%12");
+        var second = IPAddress.Parse("fe80::1%13");
+        var firstKey = Discovery.DisplayEndpoint(first, 27184);
+        var secondKey = Discovery.DisplayEndpoint(second, 27184);
+        var state = new ReceiverUiState().Apply(new("Listening", "snapshot",
+            [firstKey, secondKey, firstKey],
+            new Dictionary<string, string> { [firstKey] = "Ethernet", [secondKey] = "Wi-Fi" }));
+
+        Assert.Equal(2, state.Addresses.Count);
+        Assert.Equal("Ethernet", state.AdapterLabels[firstKey]);
+        Assert.Equal("Wi-Fi", state.AdapterLabels[secondKey]);
+        Assert.Equal(EndpointText.FormatLocalAddress(first, 27184),
+            EndpointText.FormatLocalAddress(second, 27184));
+        Assert.NotEqual(firstKey, secondKey);
+    }
+
+    [Theory]
+    [InlineData("2001:db8::1%12", "2001:db8::1", "2001:db8::1%73")]
+    [InlineData("fd00::1%12", "fd00::1", "fd00::1%73")]
+    [InlineData("fe80::1%12", "fe80::1", "fe80::1%73")]
+    [InlineData("192.0.2.1", "192.0.2.1", "192.0.2.1")]
+    public void DiscoveryWireOmitsReceiverScopeAndSenderMatchesSourceBytes(
+        string receiverLiteral, string wireLiteral, string senderSourceLiteral)
+    {
+        var receiverAddress = IPAddress.Parse(receiverLiteral);
+        var payload = Discovery.Advertisement("Test", 27184, false,
+            "0123456789abcdef0123456789abcdef", addresses: [receiverAddress]);
+        using var json = System.Text.Json.JsonDocument.Parse(payload);
+        Assert.Equal(wireLiteral,
+            Assert.Single(json.RootElement.GetProperty("addresses").EnumerateArray()).GetString());
+        var source = IPAddress.Parse(senderSourceLiteral);
+        var context = new RedrainCast.Send.Core.DiscoveryContext("sender-network", 7, "Sender adapter");
+        var directory = new RedrainCast.Send.Core.ReceiverDirectory();
+        var destination = source.AddressFamily == AddressFamily.InterNetwork
+            ? RedrainCast.Send.Core.ReceiverDiscovery.IPv4Group : RedrainCast.Send.Core.ReceiverDiscovery.IPv6Group;
+
+        Assert.True(RedrainCast.Send.Core.ReceiverDiscovery.ObserveDatagram(directory, payload,
+            new IPEndPoint(source, 40000), destination, context, DateTimeOffset.UtcNow, ingressInterfaceIndex: 7));
+
+        var candidate = Assert.Single(Assert.Single(directory.Snapshot(DateTimeOffset.UtcNow)).Endpoints);
+        Assert.Equal(source.IsIPv6LinkLocal
+            ? new IPAddress(source.GetAddressBytes(), context.InterfaceIndex) : source, candidate.Endpoint.Address);
+        Assert.Equal(context, candidate.Context);
+        Assert.Equal(receiverLiteral, receiverAddress.ToString());
+    }
+
+    [Fact]
+    public void LinkLocalAdvertisementRequiresMatchingSourceAndHidesOwnIdentity()
+    {
+        var identity = "0123456789abcdef0123456789abcdef";
+        var payload = Discovery.Advertisement("Test", 27184, false, identity,
+            addresses: [IPAddress.Parse("192.0.2.1"), IPAddress.Parse("fe80::1%12")]);
+        var context = new RedrainCast.Send.Core.DiscoveryContext("sender-network", 7, "Sender adapter");
+        var directory = new RedrainCast.Send.Core.ReceiverDirectory();
+        var now = DateTimeOffset.UtcNow;
+        Assert.True(RedrainCast.Send.Core.ReceiverDiscovery.ObserveDatagram(directory, payload,
+            new IPEndPoint(IPAddress.Parse("fe80::1%12"), 40000),
+            RedrainCast.Send.Core.ReceiverDiscovery.IPv6Group, context, now, ingressInterfaceIndex: 7));
+        Assert.Equal(IPAddress.Parse("fe80::1%7"),
+            Assert.Single(Assert.Single(directory.Snapshot(now)).Endpoints).Endpoint.Address);
+        Assert.Throws<RedrainCast.Send.Core.ProtocolException>(() =>
+            RedrainCast.Send.Core.ReceiverDiscovery.ObserveDatagram(directory, payload,
+                new IPEndPoint(IPAddress.Parse("fe80::2%7"), 40000),
+                RedrainCast.Send.Core.ReceiverDiscovery.IPv6Group, context, now, ingressInterfaceIndex: 7));
+        var self = new RedrainCast.Send.Core.ReceiverDirectory(identity);
+        Assert.False(RedrainCast.Send.Core.ReceiverDiscovery.ObserveDatagram(self, payload,
+            new IPEndPoint(IPAddress.Parse("fe80::1%12"), 40000),
+            RedrainCast.Send.Core.ReceiverDiscovery.IPv6Group, context, now, ingressInterfaceIndex: 7));
+        Assert.Empty(self.Snapshot(now));
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("192.168.1.42")]
     [InlineData("hostname:27184")]

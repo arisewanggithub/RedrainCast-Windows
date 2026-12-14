@@ -9,7 +9,7 @@ public sealed record ReceiverAddress(IPAddress Address, string AdapterName, int 
     bool SupportsMulticast = false);
 
 internal sealed record ReceiverAddressSnapshot(IReadOnlyList<ReceiverAddress> Addresses,
-    IReadOnlyList<IPAddress> NetworkAddresses);
+    IReadOnlyList<IPAddress> SelfAddresses, IReadOnlyList<IPAddress> NetworkAddresses);
 
 public static class ReceiverAddresses
 {
@@ -20,7 +20,7 @@ public static class ReceiverAddresses
     internal static ReceiverAddressSnapshot Capture(
         Action<NetworkInformationException>? onInterfaceDisappeared = null)
     {
-        var candidates = new List<ReceiverAddress>();
+        var candidates = new List<(ReceiverAddress Address, NetworkInterfaceType Type)>();
         var networkAddresses = new List<IPAddress>();
         foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
         {
@@ -36,11 +36,14 @@ public static class ReceiverAddresses
                 ? properties.GetIPv4Properties()?.Index ?? 0 : 0;
             var ipv6Index = adapter.Supports(NetworkInterfaceComponent.IPv6)
                 ? properties.GetIPv6Properties()?.Index ?? 0 : 0;
-            candidates.AddRange(unicast.Select(item => new ReceiverAddress(item.Address, adapter.Name,
+            candidates.AddRange(unicast.Select(item => (new ReceiverAddress(item.Address, adapter.Name,
                 item.Address.AddressFamily == AddressFamily.InterNetwork ? ipv4Index : ipv6Index,
-                adapter.SupportsMulticast)));
+                adapter.SupportsMulticast), adapter.NetworkInterfaceType)));
         }
-        return new(SelectAddresses(candidates), networkAddresses.Distinct()
+        var display = SelectDisplayAddresses(candidates);
+        var selfAddresses = SelectSelfAddresses(candidates, display);
+        return new(display, selfAddresses,
+            networkAddresses.Distinct()
             .OrderBy(address => address.ToString(), StringComparer.Ordinal).ToArray());
     }
 
@@ -52,7 +55,9 @@ public static class ReceiverAddresses
                 : listenerAddress.Equals(IPAddress.IPv6Any)
                     ? dualMode || item.Address.AddressFamily == AddressFamily.InterNetworkV6
                     : listenerAddress.Equals(item.Address)))
-            .Select(item => new ListenerAddress(item.Address, AdapterName: item.AdapterName,
+            .Select(item => new ListenerAddress(item.Address.IsIPv6LinkLocal
+                    ? new IPAddress(item.Address.GetAddressBytes(), item.InterfaceIndex) : item.Address,
+                AdapterName: item.AdapterName,
                 InterfaceIndex: item.InterfaceIndex)).ToArray();
 
     internal static bool IsDisplayAdapter(NetworkInterface adapter, Func<NetworkInterface, bool> isHardwareInterface,
@@ -70,16 +75,40 @@ public static class ReceiverAddresses
         }
     }
 
+    internal static IReadOnlyList<ReceiverAddress> SelectDisplayAddresses(
+        IEnumerable<(ReceiverAddress Address, NetworkInterfaceType Type)> addresses) =>
+        OrderAddresses(addresses.Where(item => IsEligibleAddress(item.Address.Address, item.Type))
+            .Select(item => item.Address));
+
+    internal static IReadOnlyList<IPAddress> SelectSelfAddresses(
+        IEnumerable<(ReceiverAddress Address, NetworkInterfaceType Type)> candidates,
+        IReadOnlyList<ReceiverAddress> display) =>
+        SelectAdvertisementAddresses(SelectAddresses(candidates.Select(item => item.Address)).Concat(display))
+            .Select(item => item.Address).ToArray();
+
     internal static IReadOnlyList<ReceiverAddress> SelectAddresses(IEnumerable<ReceiverAddress> addresses) =>
-        addresses.Where(item => !IPAddress.IsLoopback(item.Address) &&
-                (item.Address.AddressFamily == AddressFamily.InterNetwork && IsDisplayIpv4(item.Address) ||
-                 item.Address.AddressFamily == AddressFamily.InterNetworkV6 &&
-                 !item.Address.IsIPv6LinkLocal && !item.Address.IsIPv6Multicast &&
-                 !item.Address.Equals(IPAddress.IPv6Any)))
+        OrderAddresses(addresses.Where(item => IsEligibleAddress(item.Address, null)));
+
+    internal static IReadOnlyList<ReceiverAddress> SelectAdvertisementAddresses(IEnumerable<ReceiverAddress> addresses) =>
+        OrderAddresses(addresses.Where(item => IsEligibleAddress(item.Address, null) ||
+            item.Address.AddressFamily == AddressFamily.InterNetworkV6 && item.Address.IsIPv6LinkLocal));
+
+    private static IReadOnlyList<ReceiverAddress> OrderAddresses(IEnumerable<ReceiverAddress> addresses) =>
+        addresses
             .DistinctBy(item => item.Address)
             .OrderBy(item => item.Address.AddressFamily == AddressFamily.InterNetwork ? 0 : 1)
             .ThenBy(item => item.Address.ToString(), StringComparer.Ordinal)
             .ToArray();
+
+    private static bool IsEligibleAddress(IPAddress address, NetworkInterfaceType? type) =>
+        !IPAddress.IsLoopback(address) &&
+        (address.AddressFamily == AddressFamily.InterNetwork && IsDisplayIpv4(address) ||
+         address.AddressFamily == AddressFamily.InterNetworkV6 &&
+         (type is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Ethernet3Megabit or
+             NetworkInterfaceType.FastEthernetT or NetworkInterfaceType.FastEthernetFx or
+             NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.Wireless80211
+             ? address.IsIPv6LinkLocal : !address.IsIPv6LinkLocal) &&
+         !address.IsIPv6Multicast && !address.Equals(IPAddress.IPv6Any));
 
     private static bool IsDisplayIpv4(IPAddress address)
     {

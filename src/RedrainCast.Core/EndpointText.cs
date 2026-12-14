@@ -7,6 +7,9 @@ namespace RedrainCast.Core;
 
 public static class EndpointText
 {
+    public static string FormatLocalAddress(IPAddress address, int port, bool spaced = true) =>
+        Format(new IPAddress(address.GetAddressBytes()), port, spaced);
+
     public static string Format(IPAddress address, int port, bool spaced = true)
     {
         var endpoint = ReceiverEndpoint.Manual(address.ToString(), port);

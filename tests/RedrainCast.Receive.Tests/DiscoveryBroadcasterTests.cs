@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.Json;
 using RedrainCast.Receive.Core;
@@ -8,6 +9,45 @@ namespace RedrainCast.Receive.Tests;
 
 public sealed class DiscoveryBroadcasterTests
 {
+    [Fact]
+    public async Task DisplayedLanAddressesAreTheOnlyOfferSourcesAndSenderUsesIngressScope()
+    {
+        var candidates = new[]
+        {
+            (new ReceiverAddress(IPAddress.Parse("192.0.2.1"), "LAN", 12, true), NetworkInterfaceType.Ethernet),
+            (new ReceiverAddress(IPAddress.Parse("fe80::1%12"), "LAN", 12, true), NetworkInterfaceType.Ethernet),
+            (new ReceiverAddress(IPAddress.Parse("fd00::1"), "LAN", 12, true), NetworkInterfaceType.Ethernet)
+        };
+        var selected = ReceiverAddresses.SelectDisplayAddresses(candidates);
+        if (!Socket.OSSupportsIPv6) return;
+        await using var server = new ReceiverServer("Test", new UnavailablePlaybackFactory(), _ => { });
+        server.Start(false);
+        var sockets = new List<TestSocket>();
+        using var broadcaster = new DiscoveryBroadcaster(_ => Assert.Fail("Unexpected failure"), source =>
+        {
+            var socket = new TestSocket(source);
+            sockets.Add(socket);
+            return socket;
+        });
+        await server.PublishAdvertisementAsync(broadcaster, selected);
+
+        Assert.Equal(2, sockets.Count);
+        var ipv6 = Assert.Single(sockets, socket => socket.Source.Address.IsIPv6LinkLocal);
+        Assert.Equal(12, ipv6.Source.Address.ScopeId);
+        Assert.Equal(12, Assert.Single(ipv6.Packets).Destination.Address.ScopeId);
+        using var json = JsonDocument.Parse(ipv6.Packets[0].Payload);
+        Assert.Equal(new[] { "192.0.2.1", "fe80::1" },
+            json.RootElement.GetProperty("addresses").EnumerateArray().Select(value => value.GetString()));
+        var context = new RedrainCast.Send.Core.DiscoveryContext("sender", 7, "sender LAN");
+        var directory = new RedrainCast.Send.Core.ReceiverDirectory();
+        var now = DateTimeOffset.UtcNow;
+        Assert.True(RedrainCast.Send.Core.ReceiverDiscovery.ObserveDatagram(directory, ipv6.Packets[0].Payload,
+            new(ipv6.Source.Address, 40000), ipv6.Packets[0].Destination.Address, context, now,
+            ingressInterfaceIndex: 7));
+        Assert.Equal(IPAddress.Parse("fe80::1%7"),
+            Assert.Single(Assert.Single(directory.Snapshot(now)).Endpoints).Endpoint.Address);
+    }
+
     [Fact]
     public async Task EveryRoundSendsTheFullSnapshotFromEverySourceAndReusesSockets()
     {

@@ -59,6 +59,6 @@ public sealed class EndpointDisplayTests
                 new(true, true, true), longAddresses)).Message);
         Assert.Contains("excluded", Assert.Throws<ArgumentException>(() =>
             Discovery.Advertisement("Test", 54321, false, Guid.NewGuid().ToString("N"),
-                addresses: [IPAddress.Parse("fe80::1")])).Message);
+                addresses: [IPAddress.IPv6Loopback])).Message);
     }
 }

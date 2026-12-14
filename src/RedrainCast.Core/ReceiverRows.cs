@@ -114,10 +114,15 @@ public sealed record ReceiverRow : INotifyPropertyChanged
         Group = group;
         IdentityLabel = identityLabel;
         string Label(string address) => string.Format(CultureInfo.CurrentCulture, addressFormat, address);
+        string DisplayEndpoint(ReceiverEndpoint endpoint) => endpoint.Address.IsIPv6LinkLocal
+            ? EndpointText.FormatLocalAddress(endpoint.Address, endpoint.Port)
+            : EndpointText.Format(endpoint.Address, endpoint.Port);
         AddressChoices = new[] { new ReceiverAddressChoice(Label(automatic), null) }.Concat(group.Endpoints.Select(candidate =>
-            new ReceiverAddressChoice(Label(group.Endpoints.Count(other => other.Endpoint.Key == candidate.Endpoint.Key) > 1
-                ? $"{EndpointText.Format(candidate.Endpoint.Address, candidate.Endpoint.Port)} - {candidate.Context.InterfaceName} ({candidate.Context.InterfaceIndex}) - {candidate.Context.NetworkId}"
-                : EndpointText.Format(candidate.Endpoint.Address, candidate.Endpoint.Port)), candidate))).ToArray();
+            new ReceiverAddressChoice(Label(group.Endpoints.Count(other => candidate.Endpoint.Address.IsIPv6LinkLocal
+                    ? DisplayEndpoint(other.Endpoint) == DisplayEndpoint(candidate.Endpoint)
+                    : other.Endpoint.Key == candidate.Endpoint.Key) > 1
+                ? $"{DisplayEndpoint(candidate.Endpoint)} - {candidate.Context.InterfaceName} ({candidate.Context.InterfaceIndex}) - {candidate.Context.NetworkId}"
+                : DisplayEndpoint(candidate.Endpoint)), candidate))).ToArray();
         selectedAddress = AddressChoices[0];
     }
 }
