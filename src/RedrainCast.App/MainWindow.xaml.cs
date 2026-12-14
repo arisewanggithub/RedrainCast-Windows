@@ -282,7 +282,8 @@ public sealed partial class MainWindow : Window
                 copiedEndpoint = null;
                 localAddresses.Clear();
                 localAddresses.UnionWith([IPAddress.Loopback, IPAddress.IPv6Loopback]);
-                foreach (var endpoint in notice.ListeningEndpoints) localAddresses.Add(EndpointText.Parse(endpoint).Address);
+                if (notice.SelfAddresses is not null) localAddresses.UnionWith(notice.SelfAddresses);
+                else foreach (var endpoint in notice.ListeningEndpoints) localAddresses.Add(EndpointText.Parse(endpoint).Address);
             }
             if (notice.State is "Start failed" or "Listener failed" or "Cleanup failed") receiverFaulted = true;
             if (receiverState.ProblemCode is not null && notice.State == receiverState.ProblemCode)
@@ -396,7 +397,8 @@ public sealed partial class MainWindow : Window
 
     private bool IsSelf(ReceiverEndpoint endpoint) =>
         endpoint.InstanceId == instanceId ||
-        receiver is not null && localAddresses.Contains(endpoint.Address) && endpoint.Port == receiver.Port;
+        receiver is not null && ManualDestinationCheck.IsLocalAddress(endpoint.Address, localAddresses) &&
+        endpoint.Port == receiver.Port;
 
     private bool CanSend => !closing && !picking && receiverState.ProblemCode != "Cleanup failed" &&
         roles.Role == CastRole.Idle && (settings.EnableVideo || settings.EnableAudio);
@@ -483,7 +485,7 @@ public sealed partial class MainWindow : Window
         {
             var parsed = EndpointText.Parse(endpoint);
             return new AddressRow(receiverState.AdapterLabels.TryGetValue(endpoint, out var label) ? label : L("LocalNetwork"),
-                EndpointText.Format(parsed.Address, parsed.Port), EndpointText.Format(parsed.Address, parsed.Port, false));
+                EndpointText.FormatLocalAddress(parsed.Address, parsed.Port), EndpointText.FormatLocalAddress(parsed.Address, parsed.Port, false));
         }).ToArray() : Array.Empty<AddressRow>();
         SettingsButton.IsEnabled = !closing && !picking && role == CastRole.Idle;
         ChooseSource.IsEnabled = SettingsButton.IsEnabled && settings.EnableVideo;
@@ -890,7 +892,7 @@ public sealed partial class MainWindow : Window
             data.SetText(endpoint);
             Clipboard.SetContent(data);
             var parsed = EndpointText.Parse(endpoint);
-            copiedEndpoint = EndpointText.Format(parsed.Address, parsed.Port);
+            copiedEndpoint = EndpointText.FormatLocalAddress(parsed.Address, parsed.Port);
             AddressFeedback.Text = L("CopiedAddress", strings.LeftToRight(copiedEndpoint));
         }
         catch (Exception error) { ReportAction(error, "CopyFailed"); }

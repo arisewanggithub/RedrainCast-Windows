@@ -8,9 +8,12 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
 - The home screen automatically listens for incoming casts and prominently
   displays actual readiness and adapter-labeled `IP : Port` endpoints.
   The receiver address list shows IPv4 before IPv6 on active hardware interfaces,
-  excluding virtual/software-only (including VPN/tunnel) interfaces and IPv6
-  link-local addresses. Non-receiver special-use IPv4 addresses are also hidden;
+  excluding virtual/software-only (including VPN/tunnel) interfaces. Wi-Fi and
+  wired LAN interfaces show only link-local IPv6 addresses; other interface types
+  continue to show eligible non-link-local IPv6 addresses. Non-receiver special-use IPv4 addresses are also hidden;
   [classification limits](#receiver-address-classification-limits) apply.
+  Receiver address display and copied addresses omit receiver-local IPv6 scope IDs
+  (the `%` suffix); scoped address identities and connection/discovery interface handling remain local.
   These are local candidates, not a reachability guarantee.
   An interface disappearing during hardware lookup is skipped with a discovery
   warning; other interfaces keep refreshing. Unexpected lookup errors remain visible.
@@ -20,7 +23,8 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
   Availability appears beside the receiver name. Multi-address receivers offer a
   responsive **Address: Auto** selector with Send at the card edge; full address
   choices wrap when needed, and receiver identities remain available to assistive
-  technology without visible GUIDs.
+  technology without visible GUIDs. Link-local IPv6 choices hide the local scope
+  suffix; matching addresses on different interfaces include interface labels.
 - The active destination is pinned first, including manually entered devices
   and devices whose discovery advertisement expires. Its row shows Connecting
   with Cancel, Casting with Stop, or Stopping with a disabled control.
@@ -437,8 +441,13 @@ change after the check, and neither discovery nor HELLO authenticates the peer.
 Manual IP/port connections keep the entered endpoint without acquiring a
 discovery identity. After choosing a missing video source, matching discovery
 observations are only busy/self rejection hints; any such claim blocks the
-attempt, regardless of discovery order. Other conflicting identities remain
-separate cards, and discovery expiry does not remove the manual active control.
+attempt, regardless of discovery order. Hints require the same port and exact
+address, including any explicitly entered IPv6 scope. An unscoped link-local
+address (including a copied receiver address) conservatively matches equal address
+bytes on any discovered interface for busy/self rejection only; it does not select
+an interface, acquire a scope or adopt discovery identity. Other conflicting
+identities remain separate cards, and discovery expiry does not remove the manual
+active control.
 
 The receive engine accepts uncapped (0) or 1–240 FPS requests for hardware H.264, HEVC and AV1, with
 optional PCM/AAC/Opus audio. The send engine uses Windows Graphics Capture,
@@ -1226,9 +1235,14 @@ control or acknowledgement failures are never suppressed.
 
 Receivers offer discovery using source-bound IPv4 multicast `239.255.83.67`
 and IPv6 multicast `ff12::d343:5243` on UDP 27183, with TTL/hop limit 1.
-Each eligible multicast source sends the full displayed address list immediately
-and approximately every two seconds with bounded jitter; IPv6 link-local addresses
-are excluded, while ULA/global IPv6 addresses remain eligible. Only listener-covered, multicast-capable paths
+Each eligible multicast source sends the displayed address list immediately
+and approximately every two seconds with bounded jitter. On Wi-Fi and wired LAN,
+the IPv6 addresses and offer sources are link-local rather than ULA/global;
+other interface types retain the existing non-link-local IPv6 policy.
+Wire address literals omit receiver-local IPv6 scope IDs. Senders match the packet
+source by address bytes and retain their own ingress network/interface context;
+receiver-local scoped identities and native multicast interface selection stay local.
+Only listener-covered, multicast-capable paths
 send offers. There is no broadcast fallback. Snapshots exceeding 16 addresses
 or 1024 serialized bytes disable automatic offers with an explicit warning,
 without truncation; address refresh and manual TCP connection remain available.
@@ -1265,7 +1279,7 @@ Without a verified context-to-address association, IMS-only addresses cannot
 safely be hidden. Adapter names, descriptions and cellular types are not evidence;
 normal cellular Internet addresses remain eligible.
 
-**IPv6 privacy limitation:** all otherwise eligible IPv6 addresses are retained;
+**IPv6 privacy limitation:** all otherwise eligible non-LAN IPv6 addresses are retained;
 no stable-over-temporary preference is applied. Windows supports temporary
 addresses, but a reliable per-unicast privacy classifier has **not been verified
 in the documented contracts reviewed below**. This is not a claim that no such
@@ -1368,7 +1382,7 @@ Thus Public/Temporary diagnostic labels demonstrably exist, but neither their
 existence nor PowerShell's origin-based grouping establishes a documented
 per-address SDK privacy contract. The reviewed public references and installed
 headers do not verify how netsh obtains those labels. No undocumented flags,
-binary inspection or guessed mapping was used; IPv6 retention remains unchanged.
+binary inspection or guessed mapping was used.
 
 **Equivalence metadata is available, but is not privacy evidence.** The native
 unicast row supplies an interface LUID and a non-persistent interface index;
@@ -1390,7 +1404,7 @@ In particular, ULA has global scope by default
 ([RFC 4193 §3.3](https://www.rfc-editor.org/rfc/rfc4193.html#section-3.3)):
 scope alone must not merge ULA with globally routed unicast addresses.
 Temporary-only addresses, different interfaces and distinct prefixes remain
-eligible under the existing IPv6 display filters and exact-address deduplication.
+eligible where permitted by the IPv6 display filters and exact-address deduplication.
 
 ## Diagnosing a failed cast
 

@@ -26,7 +26,7 @@ public static class Discovery
     }
 
     public static IReadOnlyList<ListenerAddress> Addresses() =>
-        ReceiverAddresses.OfferSources(ReceiverAddresses.LocalCandidates(), IPAddress.IPv6Any, true);
+        ReceiverAddresses.OfferSources(ReceiverAddresses.Capture().Addresses, IPAddress.IPv6Any, true);
 
     public static byte[] Advertisement(string name, int port, bool busy, string? instanceId = null,
         HdrReceiverCapabilities? capabilities = null, IReadOnlyList<IPAddress>? addresses = null)
@@ -36,10 +36,10 @@ public static class Discovery
             ("port", port), ("state", busy ? "busy" : "available"));
         if (instanceId is not null) fields["instanceId"] = instanceId;
         if (capabilities is { Hdr10: true }) fields["receiveCapabilities"] = capabilities.WireValue;
-        var selected = addresses ?? ReceiverAddresses.LocalCandidates().Select(item => item.Address).ToArray();
+        var selected = addresses ?? ReceiverAddresses.Capture().Addresses.Select(item => item.Address).ToArray();
         if (selected.Count > MaximumAddresses)
             throw new ArgumentException("Discovery snapshot exceeds 16 addresses; automatic offers are disabled.");
-        var eligible = ReceiverAddresses.SelectAddresses(selected.Select(address => new ReceiverAddress(address, "")));
+        var eligible = ReceiverAddresses.SelectAdvertisementAddresses(selected.Select(address => new ReceiverAddress(address, "")));
         if (eligible.Count != selected.Distinct().Count())
             throw new ArgumentException("Discovery address list contains an excluded address.");
         fields["addresses"] = new JsonArray(eligible.Select(item =>

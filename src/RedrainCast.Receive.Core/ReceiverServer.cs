@@ -8,7 +8,7 @@ using RedrainCast.Protocol;
 namespace RedrainCast.Receive.Core;
 
 public sealed record ReceiverNotice(string State, string Detail, IReadOnlyList<string>? ListeningEndpoints = null,
-    IReadOnlyDictionary<string, string>? AdapterLabels = null);
+    IReadOnlyDictionary<string, string>? AdapterLabels = null, IReadOnlyList<IPAddress>? SelfAddresses = null);
 
 public sealed class ReceiverServer : IAsyncDisposable
 {
@@ -194,7 +194,7 @@ public sealed class ReceiverServer : IAsyncDisposable
     {
         get
         {
-            var addresses = ReceiverAddresses.LocalCandidates().Select(item => item.Address).ToArray();
+            var addresses = ReceiverAddresses.Capture().Addresses.Select(item => item.Address).ToArray();
             return Discovery.Advertisement(name, Port, IsBusy, instanceId, factory.HdrCapabilities, addresses);
         }
     }
@@ -403,6 +403,7 @@ public sealed class ReceiverServer : IAsyncDisposable
             notify(new("Discovery warning", $"UDP advertisement failed: {error.SocketErrorCode}. Manual TCP connection remains available.")));
         string? network = null;
         string? addressDisplay = null;
+        string? selfAddressSignature = null;
         try
         {
             do
@@ -415,7 +416,9 @@ public sealed class ReceiverServer : IAsyncDisposable
                     ((IPEndPoint)listener.LocalEndpoint).Address, dualMode);
                 var signature = string.Join(",", snapshot.NetworkAddresses);
                 var displaySignature = string.Join("\n", candidates.Select(item => $"{item.Address}\t{item.AdapterName}"));
+                var selfSignature = string.Join("\n", snapshot.SelfAddresses);
                 var changed = addressDisplay != displaySignature;
+                var selfChanged = selfAddressSignature != selfSignature;
                 var discoveryChanged = network != signature;
                 if (network is not null && signature != network)
                 {
@@ -424,12 +427,14 @@ public sealed class ReceiverServer : IAsyncDisposable
                 }
                 network = signature;
                 addressDisplay = displaySignature;
-                if (changed || discoveryChanged)
+                selfAddressSignature = selfSignature;
+                if (changed || discoveryChanged || selfChanged)
                 {
                     notify(new("Listening", "Displayed local candidate addresses refreshed; reachability is not guaranteed. " +
                         "Listener bind, routing, and firewall rules determine connectivity.",
                         candidates.Select(item => Discovery.DisplayEndpoint(item.Address, Port)).ToArray(),
-                        candidates.ToDictionary(item => Discovery.DisplayEndpoint(item.Address, Port), item => item.AdapterName)));
+                        candidates.ToDictionary(item => Discovery.DisplayEndpoint(item.Address, Port), item => item.AdapterName),
+                        snapshot.SelfAddresses));
                 }
                 if (discoveryChanged)
                 {

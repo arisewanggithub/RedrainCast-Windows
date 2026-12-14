@@ -56,6 +56,75 @@ public sealed class ReceiverAddressTests
         Assert.Equal(expected, ReceiverAddresses.IsDisplayAdapter(adapter, _ => hardware));
     }
 
+    [Theory]
+    [InlineData(NetworkInterfaceType.Ethernet)]
+    [InlineData(NetworkInterfaceType.Ethernet3Megabit)]
+    [InlineData(NetworkInterfaceType.FastEthernetT)]
+    [InlineData(NetworkInterfaceType.FastEthernetFx)]
+    [InlineData(NetworkInterfaceType.GigabitEthernet)]
+    [InlineData(NetworkInterfaceType.Wireless80211)]
+    public void LanDisplayShowsOnlyLinkLocalIpv6WithoutChangingIpv4(NetworkInterfaceType type)
+    {
+        var ipv4 = Candidate("192.0.2.1");
+        var linkLocal = Candidate("fe80::1%12");
+        var addresses = new[] { ipv4, linkLocal, Candidate("2001:db8::1"), Candidate("fd00::1"),
+            Candidate("::"), Candidate("::1"), Candidate("ff02::1"), Candidate("224.0.0.1") };
+
+        var selected = ReceiverAddresses.SelectDisplayAddresses(addresses.Select(address => (address, type)));
+
+        Assert.Equal(new[] { ipv4, linkLocal }, selected);
+        Assert.Equal("[fe80::1%12] : 27184", Discovery.DisplayEndpoint(selected[1].Address, 27184));
+    }
+
+    [Theory]
+    [InlineData(NetworkInterfaceType.Wwanpp)]
+    [InlineData(NetworkInterfaceType.Wwanpp2)]
+    [InlineData(NetworkInterfaceType.Unknown)]
+    public void OtherInterfaceTypesKeepPreviousIpv6Policy(NetworkInterfaceType type)
+    {
+        var addresses = new[] { Candidate("fe80::1%12"), Candidate("fd00::1"),
+            Candidate("2001:db8::1"), Candidate("192.0.2.1") };
+
+        Assert.Equal(ReceiverAddresses.SelectAddresses(addresses),
+            ReceiverAddresses.SelectDisplayAddresses(addresses.Select(address => (address, type))));
+    }
+
+    [Fact]
+    public void DisplayFiltersBeforeDeduplicatingAcrossInterfaceTypes()
+    {
+        var address = Candidate("2001:db8::1", "LAN");
+        var cellular = address with { AdapterName = "Cellular" };
+
+        Assert.Equal(new[] { cellular }, ReceiverAddresses.SelectDisplayAddresses(new[]
+        {
+            (address, NetworkInterfaceType.Ethernet), (cellular, NetworkInterfaceType.Wwanpp)
+        }));
+    }
+
+    [Fact]
+    public void AdvertisementUsesLanDisplaySelectionButSelfCheckRetainsHiddenAddresses()
+    {
+        var ipv4 = Candidate("192.0.2.1");
+        var linkLocal = Candidate("fe80::1%12") with { InterfaceIndex = 12, SupportsMulticast = true };
+        var ula = Candidate("fd00::1");
+        var cellular = Candidate("2001:db8::1");
+        var candidates = new[] { (ipv4, NetworkInterfaceType.Ethernet),
+            (linkLocal, NetworkInterfaceType.Wireless80211), (ula, NetworkInterfaceType.Ethernet),
+            (cellular, NetworkInterfaceType.Wwanpp) };
+
+        var discovery = ReceiverAddresses.SelectDisplayAddresses(candidates);
+        Assert.Equal(new[] { ipv4, cellular, linkLocal }, discovery);
+        Assert.Contains(ula.Address, ReceiverAddresses.SelectSelfAddresses(candidates, discovery));
+        Assert.Contains(linkLocal.Address, ReceiverAddresses.SelectSelfAddresses(candidates, discovery));
+        using var advertisement = System.Text.Json.JsonDocument.Parse(Discovery.Advertisement(
+            "Test", 27184, false, addresses: discovery.Select(item => item.Address).ToArray()));
+        Assert.Equal(new[] { "192.0.2.1", "2001:db8::1", "fe80::1" },
+            advertisement.RootElement.GetProperty("addresses").EnumerateArray().Select(item => item.GetString()));
+        var sources = ReceiverAddresses.OfferSources(discovery, IPAddress.IPv6Any, true);
+        Assert.Equal(linkLocal.Address, Assert.Single(sources).Address);
+        Assert.Equal(12, sources[0].InterfaceIndex);
+    }
+
     [Fact]
     public void KeepsOtherUnicastAddressesWithIpv4FirstAndStableLabels()
     {
@@ -170,7 +239,7 @@ public sealed class ReceiverAddressTests
             .SelectMany(adapter => adapter.GetIPProperties().UnicastAddresses.Select(item => item.Address))
             .ToHashSet();
         Assert.All(candidates, candidate => Assert.Contains(candidate.Address, local));
-        Assert.Equal(candidates, ReceiverAddresses.SelectAddresses(candidates));
+        Assert.Equal(candidates.Count, candidates.Select(candidate => candidate.Address).Distinct().Count());
     }
 
     private static ReceiverAddress Candidate(string address, string adapter = "Ethernet") =>
@@ -193,6 +262,17 @@ public sealed class ReceiverAddressTests
         Assert.Equal(3, ReceiverAddresses.OfferSources(candidates, IPAddress.IPv6Any, true).Count);
         Assert.Single(ReceiverAddresses.OfferSources(candidates, IPAddress.Parse("fd00::1"), false));
         Assert.Empty(ReceiverAddresses.OfferSources(candidates, IPAddress.Loopback, false));
+    }
+
+    [Theory]
+    [InlineData("fe80::1")]
+    [InlineData("fe80::1%99")]
+    public void LinkLocalOfferSourceUsesItsOwnInterfaceScope(string address)
+    {
+        var source = Candidate(address) with { InterfaceIndex = 12, SupportsMulticast = true };
+        var offer = Assert.Single(ReceiverAddresses.OfferSources([source], IPAddress.IPv6Any, true));
+        Assert.Equal(IPAddress.Parse("fe80::1%12"), offer.Address);
+        Assert.Equal(12, offer.InterfaceIndex);
     }
 
     private sealed class TestAdapter(NetworkInterfaceType type, OperationalStatus status) : NetworkInterface
