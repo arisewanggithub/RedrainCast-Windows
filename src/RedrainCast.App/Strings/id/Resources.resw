@@ -221,7 +221,7 @@ Pratinjau langsung bersifat lokal dan hanya berjalan selama pemilih ini terbuka.
   <data name="AudioQueueLimit" xml:space="preserve"><value>Batas antrean audio</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} durasi milidetik dengan format bahasa antarmuka.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>Pilih video saja, audio saja, atau video dan audio.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>Pilih 250, 500, 750, atau 1000 ms untuk setiap trek aktif.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Pilih 250, 500, 750, 1000, atau 2000 ms untuk setiap trek aktif.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>Di Pengaturan, pilih video saja, audio saja, atau video dan audio. Audio saja tidak memerlukan layar atau jendela dan tetap di beranda saat diputar. Kontrol layar penuh berlaku untuk video. Berbagi audio mengirim keluaran audio PC dan membisukan pemutaran lokal.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>Lanjutan: laporan sesi</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>Hapus semua laporan</value></data>

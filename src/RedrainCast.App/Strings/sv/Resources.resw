@@ -221,7 +221,7 @@ Realtidsförhandsvisningarna är lokala och körs endast medan det här väljarf
   <data name="AudioQueueLimit" xml:space="preserve"><value>Gräns för ljudkö</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} tid i millisekunder formaterad för gränssnittets språk.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>Välj endast video, endast ljud eller video och ljud.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>Välj 250, 500, 750 eller 1000 ms för varje aktiverat spår.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Välj 250, 500, 750, 1000 eller 2000 ms för varje aktiverat spår.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>Välj endast video, endast ljud eller video och ljud i inställningarna. Endast ljud kräver ingen skärm eller något fönster och stannar på startsidan under uppspelning. Helskärmskontroller gäller video. Ljuddelning skickar datorns ljudutgång och tystar lokal uppspelning.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>Avancerat: sessionsrapporter</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>Rensa alla rapporter</value></data>

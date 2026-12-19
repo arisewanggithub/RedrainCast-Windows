@@ -221,7 +221,7 @@
   <data name="AudioQueueLimit" xml:space="preserve"><value>ऑडियो कतार सीमा</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} मिलीसेकंड</value><comment>{0} इंटरफ़ेस भाषा में स्वरूपित मिलीसेकंड अवधि।</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>केवल वीडियो, केवल ऑडियो या वीडियो और ऑडियो चुनें।</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>हर चालू ट्रैक के लिए 250, 500, 750 या 1000 मिलीसेकंड चुनें।</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>हर चालू ट्रैक के लिए 250, 500, 750, 1000 या 2000 मिलीसेकंड चुनें।</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>सेटिंग में केवल वीडियो, केवल ऑडियो या वीडियो और ऑडियो चुनें। केवल ऑडियो के लिए डिस्प्ले या विंडो आवश्यक नहीं है और प्लेबैक के दौरान होम स्क्रीन बनी रहती है। फ़ुलस्क्रीन नियंत्रण वीडियो के लिए हैं। ऑडियो साझा करने से PC का आउटपुट ऑडियो भेजा जाता है और स्थानीय प्लेबैक म्यूट होता है।</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>उन्नत: सत्र रिपोर्ट</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>सभी रिपोर्ट मिटाएँ</value></data>

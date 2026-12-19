@@ -221,7 +221,7 @@
   <data name="AudioQueueLimit" xml:space="preserve"><value>Ліміт черги звуку</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} мс</value><comment>{0} тривалість у мілісекундах у форматі мови інтерфейсу.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>Виберіть лише відео, лише звук або відео та звук.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>Виберіть 250, 500, 750 або 1000 мс для кожної ввімкненої доріжки.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Виберіть 250, 500, 750, 1000 або 2000 мс для кожної ввімкненої доріжки.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>У налаштуваннях виберіть лише відео, лише звук або відео та звук. Лише звук не потребує екрана чи вікна та залишається на головній сторінці під час відтворення. Повноекранні елементи керування стосуються відео. Спільний доступ до звуку передає аудіовихід ПК і вимикає локальне відтворення.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>Додатково: звіти про сеанси</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>Видалити всі звіти</value></data>

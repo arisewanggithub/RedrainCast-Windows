@@ -221,7 +221,7 @@ Podglądy na żywo są lokalne i działają tylko wtedy, gdy to okno wyboru jest
   <data name="AudioQueueLimit" xml:space="preserve"><value>Limit kolejki dźwięku</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} czas w milisekundach w formacie języka interfejsu.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>Wybierz tylko wideo, tylko dźwięk lub wideo i dźwięk.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>Wybierz 250, 500, 750 lub 1000 ms dla każdej włączonej ścieżki.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Wybierz 250, 500, 750, 1000 lub 2000 ms dla każdej włączonej ścieżki.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>W ustawieniach wybierz tylko wideo, tylko dźwięk lub wideo i dźwięk. Sam dźwięk nie wymaga ekranu ani okna i pozostaje na stronie głównej podczas odtwarzania. Pełny ekran dotyczy wideo. Udostępnianie dźwięku przesyła wyjście audio komputera i wycisza lokalne odtwarzanie.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>Zaawansowane: raporty sesji</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>Wyczyść wszystkie raporty</value></data>

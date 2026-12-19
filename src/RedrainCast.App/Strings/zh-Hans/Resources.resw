@@ -221,7 +221,7 @@
   <data name="AudioQueueLimit" xml:space="preserve"><value>音频队列时长上限</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} 毫秒</value><comment>{0} 使用界面语言格式的队列时长（毫秒）。</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>请选择仅视频、仅音频或视频和音频。</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>请为每个启用的轨道选择 250、500、750 或 1000 毫秒。</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>请为每个启用的轨道选择 250、500、750、1000 或 2000 毫秒。</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>在设置中选择仅视频、仅音频或视频和音频。仅音频无需选择显示器或窗口，播放时保留在主界面。全屏控制仅适用于视频。音频共享发送电脑输出音频并静音本地播放。</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>高级：会话报告</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>清除所有报告</value></data>

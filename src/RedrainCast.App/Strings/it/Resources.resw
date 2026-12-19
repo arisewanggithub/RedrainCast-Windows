@@ -221,7 +221,7 @@ Le anteprime in tempo reale sono locali e vengono eseguite solo mentre questa fi
   <data name="AudioQueueLimit" xml:space="preserve"><value>Limite della coda audio</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} durata in millisecondi formattata secondo la lingua dell’interfaccia.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>Scegli solo video, solo audio oppure video e audio.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>Scegli 250, 500, 750 o 1000 ms per ogni traccia abilitata.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Scegli 250, 500, 750, 1000 o 2000 ms per ogni traccia abilitata.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>Nelle impostazioni scegli solo video, solo audio oppure video e audio. Solo audio non richiede schermo o finestra e resta nella schermata iniziale durante la riproduzione. Lo schermo intero riguarda il video. La condivisione audio trasmette l’uscita del PC e silenzia la riproduzione locale.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>Avanzate: rapporti di sessione</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>Cancella tutti i rapporti</value></data>

@@ -221,7 +221,7 @@
   <data name="AudioQueueLimit" xml:space="preserve"><value>ขีดจำกัดคิวเสียง</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} มิลลิวินาที</value><comment>{0} ระยะเวลาเป็นมิลลิวินาทีในรูปแบบภาษาของส่วนติดต่อ</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>เลือกวิดีโอเท่านั้น เสียงเท่านั้น หรือวิดีโอและเสียง</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>เลือก 250, 500, 750 หรือ 1000 มิลลิวินาทีสำหรับแต่ละแทร็กที่เปิดใช้</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>เลือก 250, 500, 750, 1000 หรือ 2000 มิลลิวินาทีสำหรับแต่ละแทร็กที่เปิดใช้</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>ในการตั้งค่า เลือกวิดีโอเท่านั้น เสียงเท่านั้น หรือวิดีโอและเสียง เสียงเท่านั้นไม่ต้องเลือกจอแสดงผลหรือหน้าต่างและจะอยู่ที่หน้าหลักขณะเล่น การควบคุมเต็มหน้าจอใช้กับวิดีโอ การแชร์เสียงส่งเสียงเอาต์พุตของ PC และปิดเสียงการเล่นในเครื่อง</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>ขั้นสูง: รายงานเซสชัน</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>ล้างรายงานทั้งหมด</value></data>

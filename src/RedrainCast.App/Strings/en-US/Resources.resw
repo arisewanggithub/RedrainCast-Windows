@@ -221,7 +221,7 @@ Live previews are local and run only while this picker is open.</value></data>
   <data name="AudioQueueLimit" xml:space="preserve"><value>Audio queue limit</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} queue limit in milliseconds, formatted using the UI culture.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>Choose video only, audio only, or video and audio.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>Choose a queue limit of 250, 500, 750 or 1000 ms for each enabled track.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Choose a queue limit of 250, 500, 750, 1000 or 2000 ms for each enabled track.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>In Settings, choose video only, audio only, or video and audio. Audio-only does not require a display or window and stays on the home screen while playing. Fullscreen controls apply to video. Audio sharing sends PC output audio and silences local playback.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>Advanced: session reports</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>Clear all reports</value></data>

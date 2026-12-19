@@ -221,7 +221,7 @@ As prévias ao vivo são locais e funcionam apenas enquanto este seletor está a
   <data name="AudioQueueLimit" xml:space="preserve"><value>Limite da fila de áudio</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} duração em milissegundos no formato da interface.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>Escolha somente vídeo, somente áudio ou vídeo e áudio.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>Escolha 250, 500, 750 ou 1000 ms para cada faixa ativada.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Escolha 250, 500, 750, 1000 ou 2000 ms para cada faixa ativada.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>Nas configurações, escolha somente vídeo, somente áudio ou vídeo e áudio. Somente áudio não exige tela nem janela e permanece na tela inicial durante a reprodução. Os controles de tela cheia se aplicam ao vídeo. O compartilhamento de áudio transmite a saída do PC e silencia a reprodução local.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>Avançado: relatórios de sessão</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>Limpar todos os relatórios</value></data>

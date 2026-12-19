@@ -26,7 +26,7 @@ public sealed record ReceiverOptionCapabilities(bool PlaybackStats = false, bool
     }
     private static void ValidateLimit(int limit)
     {
-        if (!ReceiverOptionProtocol.IsQueueLimit(limit)) throw new FormatException("Queue limits must be 250, 500, 750 or 1000 ms.");
+        if (!ReceiverOptionProtocol.IsQueueLimit(limit)) throw new FormatException("Queue limits must be 250, 500, 750, 1000 or 2000 ms.");
     }
     public JsonObject WireValue => JsonData.Object(("version", ReceiverOptionProtocol.Version),
         ("supported", JsonData.Value(new[] { PlaybackStats ? "playbackStats" : null,
@@ -38,7 +38,7 @@ public static class ReceiverOptionProtocol
 {
     public const int Version = 1;
     public const int MaximumBytes = 2048;
-    public static bool IsQueueLimit(int value) => value is 250 or 500 or 750 or 1000;
+    public static bool IsQueueLimit(int value) => value is 250 or 500 or 750 or 1000 or 2000;
     private static void Envelope(JsonElement value)
     {
         if (value.ValueKind != JsonValueKind.Object || Encoding.UTF8.GetByteCount(value.GetRawText()) > MaximumBytes)
@@ -102,7 +102,7 @@ public static class ReceiverOptionProtocol
         {
             if (!value.TryGetProperty(name, out var limit)) return null;
             if (limit.ValueKind != JsonValueKind.Number || !limit.TryGetInt32(out var milliseconds) || !IsQueueLimit(milliseconds))
-                throw new FormatException($"receiverOptions.{name} requires an exact integer 250, 500, 750 or 1000.");
+                throw new FormatException($"receiverOptions.{name} requires an exact integer 250, 500, 750, 1000 or 2000.");
             if (version != Version || !supported) throw new FormatException($"receiverOptions.{name} was not negotiated.");
             return milliseconds;
         }

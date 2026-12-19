@@ -30,7 +30,7 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
         };
 
     public static IReadOnlyList<int> FpsPresets { get; } = Array.AsReadOnly<int>([0, 15, 24, 25, 30, 48, 50, 60, 90, 120]);
-    public static IReadOnlyList<int> QueueLimitPresets { get; } = Array.AsReadOnly<int>([250, 500, 750, 1000]);
+    public static IReadOnlyList<int> QueueLimitPresets { get; } = Array.AsReadOnly<int>([250, 500, 750, 1000, 2000]);
 
     // Positive media-type hint, never a replacement for the uncapped capture limit.
     [JsonIgnore]
@@ -41,7 +41,7 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
         if (!EnableVideo && !EnableAudio)
             throw new ArgumentException("Enable video, audio, or both before sending.");
         if (!ReceiverOptionProtocol.IsQueueLimit(VideoQueueLimitMs) || !ReceiverOptionProtocol.IsQueueLimit(AudioQueueLimitMs))
-            throw new ArgumentException("Queue limits must be 250, 500, 750 or 1000 ms.");
+            throw new ArgumentException("Queue limits must be 250, 500, 750, 1000 or 2000 ms.");
         if (EnableAudio && (AudioCodec is not ("aac" or "opus" or "raw") ||
             (AudioCodec == "raw" ? AudioBitrate <= 0 : AudioBitrate is < 16_000 or > 512_000)))
             throw new ArgumentException("Choose PCM, AAC or Opus; AAC and Opus require a bitrate from 16000 to 512000 bits/s, and PCM requires a positive saved bitrate.");

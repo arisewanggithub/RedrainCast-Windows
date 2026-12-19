@@ -221,7 +221,7 @@
   <data name="AudioQueueLimit" xml:space="preserve"><value>音声キューの上限</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} ミリ秒</value><comment>{0} UI 言語で書式設定したミリ秒の時間。</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>映像のみ、音声のみ、または映像と音声を選択してください。</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>有効な各トラックに 250、500、750、1000 ミリ秒のいずれかを選択してください。</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>有効な各トラックに 250、500、750、1000、2000 ミリ秒のいずれかを選択してください。</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>設定で映像のみ、音声のみ、または映像と音声を選択します。音声のみではディスプレイやウィンドウの選択は不要で、再生中もホーム画面に留まります。全画面操作は映像に適用されます。音声共有は PC の出力音声を送信し、ローカル再生をミュートします。</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>詳細設定: セッションレポート</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>すべてのレポートを削除</value></data>

@@ -221,7 +221,7 @@
   <data name="AudioQueueLimit" xml:space="preserve"><value>오디오 대기열 제한</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0}밀리초</value><comment>{0} UI 언어 형식의 밀리초 시간.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>비디오만, 오디오만 또는 비디오 및 오디오를 선택하세요.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>활성화된 각 트랙에 250, 500, 750 또는 1000밀리초를 선택하세요.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>활성화된 각 트랙에 250, 500, 750, 1000 또는 2000밀리초를 선택하세요.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>설정에서 비디오만, 오디오만 또는 비디오 및 오디오를 선택하세요. 오디오만 모드는 디스플레이나 창이 필요 없으며 재생 중 홈 화면을 유지합니다. 전체 화면 제어는 비디오에 적용됩니다. 오디오 공유는 PC 출력 오디오를 전송하고 로컬 재생을 음소거합니다.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>고급: 세션 보고서</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>모든 보고서 삭제</value></data>

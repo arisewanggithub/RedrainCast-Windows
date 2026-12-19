@@ -221,7 +221,7 @@
   <data name="AudioQueueLimit" xml:space="preserve"><value>حد قائمة انتظار الصوت</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} مللي ثانية</value><comment>{0} مدة بالمللي ثانية بتنسيق لغة الواجهة.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>اختر فيديو فقط أو صوت فقط أو فيديو وصوت.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>اختر 250 أو 500 أو 750 أو 1000 مللي ثانية لكل مسار مفعّل.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>اختر 250 أو 500 أو 750 أو 1000 أو 2000 مللي ثانية لكل مسار مفعّل.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>في الإعدادات، اختر فيديو فقط أو صوت فقط أو فيديو وصوت. لا يتطلب الصوت فقط شاشة أو نافذة ويبقى في الشاشة الرئيسية أثناء التشغيل. تنطبق عناصر التحكم بملء الشاشة على الفيديو. ترسل مشاركة الصوت خرج صوت الكمبيوتر وتكتم التشغيل المحلي.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>متقدم: تقارير الجلسة</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>مسح جميع التقارير</value></data>
