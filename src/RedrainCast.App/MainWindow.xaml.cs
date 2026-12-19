@@ -1395,8 +1395,19 @@ public sealed partial class MainWindow : Window
             var audioCodecChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "AudioCodecInput");
             var audioBitrateInput = inputs.OfType<TextBox>().Single(input => input.Name == "AudioBitrateInput");
             var modeChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "CastingModeInput");
+            var videoQueueChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "VideoQueueLimitInput");
+            var audioQueueChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "AudioQueueLimitInput");
             var videoGroup = settingsPanel.Children.OfType<StackPanel>().Single(group => group.Name == "VideoSettingsGroup");
             var audioGroup = settingsPanel.Children.OfType<StackPanel>().Single(group => group.Name == "AudioSettingsGroup");
+            foreach (var queue in new[] { videoQueueChoice, audioQueueChoice })
+            {
+                if (queue.SelectedValue is not 250 ||
+                    !queue.Items.Cast<ComboBoxItem>().Select(item => (int)item.Tag).SequenceEqual(new[] { 250, 500, 750, 1000, 2000 }))
+                    throw new InvalidOperationException("Each queue dropdown must offer the existing presets and 2000 ms, with 250 ms selected by default.");
+                queue.SelectedValue = 2000;
+                if (queue.SelectedValue is not 2000)
+                    throw new InvalidOperationException("The queue dropdown could not select 2000 ms.");
+            }
             if (audioCodecChoice.SelectedValue is not "opus" || audioBitrateInput.Text != 192.ToString(strings.Culture) ||
                 !audioCodecChoice.Items.Cast<ComboBoxItem>().Select(item => (string)item.Tag).SequenceEqual(new[] { "opus", "aac", "raw" }))
                 throw new InvalidOperationException("Audio must offer Opus by default, AAC and PCM, with 192 kbps for encoded audio.");
@@ -1416,7 +1427,8 @@ public sealed partial class MainWindow : Window
                 modeChoice.SelectedValue = selectedMode;
                 if (videoGroup.Visibility != (selectedMode is 0 or 2 ? Visibility.Visible : Visibility.Collapsed) ||
                     audioGroup.Visibility != (selectedMode is 1 or 2 ? Visibility.Visible : Visibility.Collapsed) ||
-                    audioCodecChoice.SelectedValue is not "aac" || audioBitrateInput.Text != "128")
+                    audioCodecChoice.SelectedValue is not "aac" || audioBitrateInput.Text != "128" ||
+                    videoQueueChoice.SelectedValue is not 2000 || audioQueueChoice.SelectedValue is not 2000)
                     throw new InvalidOperationException("Disabled track settings must be hidden without losing unsaved audio preferences.");
             }
             if (fpsChoice.IsEditable ||
@@ -1435,7 +1447,8 @@ public sealed partial class MainWindow : Window
             if (fpsChoice.SelectedValue is not int selectedFps || selectedFps != 120)
                 throw new InvalidOperationException("The FPS dropdown could not select 120 FPS.");
             await CloseDialogAsync();
-            settings = settings with { MaxFps = 47, VideoBitrate = 1_500_000, AudioCodec = "aac", AudioBitrate = 128_000 };
+            settings = settings with { MaxFps = 47, VideoBitrate = 1_500_000, AudioCodec = "aac", AudioBitrate = 128_000,
+                VideoQueueLimitMs = 2000, AudioQueueLimitMs = 2000 };
             await OpenDialogAsync();
             if (currentDialog?.Content is not ScrollViewer { Content: StackPanel legacySettingsPanel } ||
                 SharingSettingsInputs(legacySettingsPanel).OfType<ComboBox>().Single(combo => combo.Name == "VideoFpsInput") is not { IsEditable: false, SelectedValue: int legacyFps } legacyFpsChoice ||
@@ -1443,6 +1456,9 @@ public sealed partial class MainWindow : Window
                     .SequenceEqual(CaptureSettings.FpsPresets.Append(47).Order()))
                 throw new InvalidOperationException("The FPS dropdown did not preserve the saved custom cap alongside the common presets.");
             var savedInputs = SharingSettingsInputs(legacySettingsPanel).ToArray();
+            if (savedInputs.OfType<ComboBox>().Single(combo => combo.Name == "VideoQueueLimitInput").SelectedValue is not 2000 ||
+                savedInputs.OfType<ComboBox>().Single(combo => combo.Name == "AudioQueueLimitInput").SelectedValue is not 2000)
+                throw new InvalidOperationException("Opening settings must preserve both saved 2000 ms queue selections.");
             var legacyBitrate = savedInputs.OfType<ComboBox>().Single(combo => combo.Name == "VideoBitrateInput");
             if (legacyBitrate.SelectedValue is not 1_500_000 ||
                 !legacyBitrate.Items.Cast<ComboBoxItem>().Select(item => (int)item.Tag)
@@ -1466,7 +1482,7 @@ public sealed partial class MainWindow : Window
             if (rawBitrate.Visibility != Visibility.Visible || rawBitrate.Text != 128.ToString(strings.Culture))
                 throw new InvalidOperationException("Switching from PCM must restore the saved compressed bitrate without substituting the PCM wire rate.");
             await CloseDialogAsync();
-            return "Settings group video/audio and hide disabled tracks without losing input; audio defaults to Opus/192 kbps, offers AAC and PCM and retains saved choices; FPS defaults to Uncapped, allows 120 and preserves saved custom caps.";
+            return "Settings group video/audio and hide disabled tracks without losing input; audio defaults to Opus/192 kbps, offers AAC and PCM and retains saved choices; FPS defaults to Uncapped, allows 120 and preserves saved custom caps; both queue dropdowns offer and retain 2000 ms.";
         }
         finally
         {

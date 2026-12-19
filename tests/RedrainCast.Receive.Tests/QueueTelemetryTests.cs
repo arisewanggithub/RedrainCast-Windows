@@ -183,11 +183,11 @@ public sealed class QueueTelemetryTests
         using var queue = new ReceiveQueue();
         var sink = new MediaTelemetrySink();
         queue.AttachTelemetry(sink);
-        for (var index = 0; index < 256; index++) queue.Add(Audio(0, 1));
+        for (var index = 0; index < 512; index++) queue.Add(Audio(0, 1));
         Assert.Throws<ProtocolException>(() => queue.Add(Audio(0, 1)));
         var rejected = sink.Mutations.Last();
         Assert.Equal(ReceiverTelemetryQueueLimit.Entries, rejected.Rejection);
-        Assert.Equal((256, 256L, 256, 257L), (rejected.WaitingPackets, rejected.OwnedBytes,
+        Assert.Equal((512, 512L, 512, 513L), (rejected.WaitingPackets, rejected.OwnedBytes,
             rejected.MaximumPackets, rejected.AttemptedBytes));
     }
 }

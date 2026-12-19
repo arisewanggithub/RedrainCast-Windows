@@ -215,6 +215,40 @@ public sealed class QueueAndTrackTests
     }
 
     [Theory]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    public void TwoSecondSpanAcceptsExactBoundaryAndRejectsOneMicrosecondMore(uint track)
+    {
+        using var queue = new ReceiveQueue(videoQueueLimitMs: 2000, audioQueueLimitMs: 2000);
+        queue.Add(Media(2_000_000, track));
+        queue.Add(Media(0, track));
+        Assert.Equal("CONGESTION", Assert.Throws<ProtocolException>(() => queue.Add(Media(2_000_001, track))).Code);
+    }
+
+    [Theory]
+    [InlineData(1u, 64)]
+    [InlineData(2u, 1)]
+    public void ProductionTrackByteCapsApplyBeforeTheTwoSecondSpan(uint track, int mebibytes)
+    {
+        using var queue = new ReceiveQueue(ReceiveQueue.MaximumIndependentBytes, ReceiveQueue.AudioTrackBytes, true,
+            videoQueueLimitMs: 2000, audioQueueLimitMs: 2000);
+        var packet = Media(0, track, size: 1024 * 1024);
+        for (var index = 0; index < mebibytes; index++) queue.Add(packet with { });
+        Assert.Equal("CONGESTION", Assert.Throws<ProtocolException>(() => queue.Add(Media(0, track, size: 1))).Code);
+    }
+
+    [Theory]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    public void ProductionTrackPacketCapsApplyBeforeTheTwoSecondSpan(uint track)
+    {
+        using var queue = new ReceiveQueue(ReceiveQueue.MaximumIndependentBytes, ReceiveQueue.AudioTrackBytes, true,
+            videoQueueLimitMs: 2000, audioQueueLimitMs: 2000);
+        for (var index = 0; index < 512; index++) queue.Add(Media(0, track, size: 1));
+        Assert.Equal("CONGESTION", Assert.Throws<ProtocolException>(() => queue.Add(Media(0, track, size: 1))).Code);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void ConfigurationsAreBoundedAndDoNotContributePtsSpan(bool independent)

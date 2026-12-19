@@ -221,7 +221,7 @@ Les aperçus en direct restent locaux et ne fonctionnent que lorsque ce sélecte
   <data name="AudioQueueLimit" xml:space="preserve"><value>Limite de la file audio</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} durée en millisecondes, formatée selon la langue de l’interface.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>Choisissez vidéo uniquement, audio uniquement, ou vidéo et audio.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>Choisissez 250, 500, 750 ou 1000 ms pour chaque piste activée.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Choisissez 250, 500, 750, 1000 ou 2000 ms pour chaque piste activée.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>Dans les paramètres, choisissez vidéo uniquement, audio uniquement, ou vidéo et audio. Le mode audio uniquement ne nécessite ni écran ni fenêtre et reste sur l’accueil pendant la lecture. Le plein écran concerne la vidéo. Le partage audio transmet la sortie du PC et coupe la lecture locale.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>Avancé : rapports de session</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>Effacer tous les rapports</value></data>

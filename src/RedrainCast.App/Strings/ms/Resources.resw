@@ -221,7 +221,7 @@ Pratonton langsung adalah setempat dan hanya berjalan semasa pemilih ini dibuka.
   <data name="AudioQueueLimit" xml:space="preserve"><value>Had baris gilir audio</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} tempoh milisaat dalam format bahasa antara muka.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>Pilih video sahaja, audio sahaja atau video dan audio.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>Pilih 250, 500, 750 atau 1000 ms untuk setiap trek yang didayakan.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Pilih 250, 500, 750, 1000 atau 2000 ms untuk setiap trek yang didayakan.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>Dalam Tetapan, pilih video sahaja, audio sahaja atau video dan audio. Audio sahaja tidak memerlukan paparan atau tetingkap dan kekal di skrin utama semasa main balik. Kawalan skrin penuh digunakan untuk video. Perkongsian audio menghantar output audio PC dan membisukan main balik setempat.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>Lanjutan: laporan sesi</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>Kosongkan semua laporan</value></data>

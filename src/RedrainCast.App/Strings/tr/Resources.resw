@@ -221,7 +221,7 @@ Canlı önizlemeler yereldir ve yalnızca bu seçici açıkken çalışır.</val
   <data name="AudioQueueLimit" xml:space="preserve"><value>Ses kuyruğu sınırı</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} arayüz dilinde biçimlendirilmiş milisaniye süresi.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>Yalnızca video, yalnızca ses veya video ve ses seçin.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>Etkin her parça için 250, 500, 750 veya 1000 ms seçin.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Etkin her parça için 250, 500, 750, 1000 veya 2000 ms seçin.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>Ayarlarda yalnızca video, yalnızca ses veya video ve ses seçin. Yalnızca ses ekran veya pencere gerektirmez ve çalarken ana ekranda kalır. Tam ekran kontrolleri video içindir. Ses paylaşımı bilgisayarın ses çıkışını gönderir ve yerel çalmayı susturur.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>Gelişmiş: oturum raporları</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>Tüm raporları temizle</value></data>

@@ -59,6 +59,9 @@ public sealed class TrackContractTests
     [InlineData("250e0")]
     [InlineData("\"250\"")]
     [InlineData("251")]
+    [InlineData("1999")]
+    [InlineData("2001")]
+    [InlineData("2000.0")]
     [InlineData("null")]
     public void QueueSelectionsRejectMalformedExactIntegers(string value) =>
         Assert.Throws<FormatException>(() => ReceiverOptionProtocol.Parse(
@@ -75,6 +78,20 @@ public sealed class TrackContractTests
         Assert.Throws<FormatException>(() => ReceiverOptionProtocol.RequireTracks(selected, true, true));
         Assert.Throws<FormatException>(() => ReceiverOptionProtocol.Parse(
             Json("""{"receiverOptions":{"version":1,"audioQueueLimitMs":250}}"""), ReceiverOptionCapabilities.None));
+    }
+
+    [Fact]
+    public void TwoSecondQueueValuesRoundTripAndRequireExactAcknowledgement()
+    {
+        var selected = new ReceiverOptions(false, 2000, 2000);
+        var root = Request(true, true, selected, clock: true);
+        var parsed = CastRequest.Parse(root, ReceiverOptionCapabilities.Implemented, audioOnly: true, independentVideoClock: true);
+        Assert.Equal(selected, parsed.EffectiveOptions);
+        ReceiverOptionProtocol.RequireAcknowledgement(
+            Json("""{"receiverOptions":{"version":1,"videoQueueLimitMs":2000,"audioQueueLimitMs":2000}}"""), selected);
+        Assert.Throws<FormatException>(() => ReceiverOptionProtocol.RequireAcknowledgement(
+            Json("""{"receiverOptions":{"version":1,"videoQueueLimitMs":1000,"audioQueueLimitMs":2000}}"""), selected));
+        Assert.Throws<FormatException>(() => ReceiverOptionProtocol.Parse(root, ReceiverOptionCapabilities.None));
     }
 
     [Theory]
@@ -147,7 +164,7 @@ public sealed class TrackContractTests
         await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0, hello), limit.Token);
         var ack = await Wire.ReadAsync(stream, limit.Token);
         Assert.True(TrackNegotiation.Capability(ack.Object(), "audioOnlyVersion"));
-        var options = new ReceiverOptions(false, null, 250);
+        var options = new ReceiverOptions(false, null, 2000);
         await Wire.WriteAsync(stream, Packet.Control(PacketType.SessionRequest, 1, Request(false, true, options)), limit.Token);
         var accepted = await Wire.ReadAsync(stream, limit.Token);
         Assert.Equal(PacketType.SessionAccept, accepted.Type);

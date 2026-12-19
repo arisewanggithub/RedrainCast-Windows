@@ -221,7 +221,7 @@ Las vistas previas en directo son locales y solo funcionan mientras este selecto
   <data name="AudioQueueLimit" xml:space="preserve"><value>Límite de cola de audio</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} duración en milisegundos con el formato de la interfaz.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>Elija solo vídeo, solo audio o vídeo y audio.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>Elija 250, 500, 750 o 1000 ms para cada pista activada.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Elija 250, 500, 750, 1000 o 2000 ms para cada pista activada.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>En Ajustes, elija solo vídeo, solo audio o vídeo y audio. Solo audio no requiere pantalla ni ventana y permanece en el inicio durante la reproducción. Los controles de pantalla completa se aplican al vídeo. Compartir audio transmite la salida del PC y silencia la reproducción local.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>Avanzado: informes de sesión</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>Borrar todos los informes</value></data>

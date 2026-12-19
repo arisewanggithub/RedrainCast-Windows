@@ -203,12 +203,15 @@ source packets starting before the sender's release floor are discarded whole,
 not partially forwarded.
 
 Each enabled track requires negotiated
-`receiverOptions` v1 queue limits (250, 500, 750 or 1000 ms). The receiver echoes
+`receiverOptions` v1 queue limits (250, 500, 750, 1000 or 2000 ms). The receiver echoes
 the exact selections in `SESSION_ACCEPT` before media attachment. Disabled-track
 selections, missing support and malformed values fail explicitly.
 Limits bound waiting encoded packet-start PTS spans independently, including
 reordered timestamps; packets already in codec work do not count toward that
-span. Separate byte/packet safety budgets still include retained input.
+span. Separate byte/packet safety budgets still include retained input: video is
+limited to 512 packets and 64 MiB, audio to 512 packets and 1 MiB. These limits
+can be reached before the selected duration. Peers that do not support the new
+2000 ms value reject that selection; existing selections remain compatible.
 
 Audio-only requires `audioOnlyVersion:1` acknowledgement and accepts track 2
 without video capture or configuration. Only enabled media lanes attach.

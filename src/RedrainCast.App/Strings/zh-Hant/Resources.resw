@@ -221,7 +221,7 @@
   <data name="AudioQueueLimit" xml:space="preserve"><value>音訊佇列時間上限</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} 毫秒</value><comment>{0} 使用介面語言格式的佇列時間（毫秒）。</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>請選擇僅視訊、僅音訊或視訊和音訊。</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>請為每個啟用的軌道選擇 250、500、750 或 1000 毫秒。</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>請為每個啟用的軌道選擇 250、500、750、1000 或 2000 毫秒。</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>在設定中選擇僅視訊、僅音訊或視訊和音訊。僅音訊無需選擇顯示器或視窗，播放時保留在主畫面。全螢幕控制僅適用於視訊。音訊共用傳送電腦輸出音訊並將本機播放靜音。</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>進階：工作階段報告</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>清除所有報告</value></data>

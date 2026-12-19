@@ -221,7 +221,7 @@ Bản xem trước trực tiếp chỉ chạy tại máy và chỉ khi trình ch
   <data name="AudioQueueLimit" xml:space="preserve"><value>Giới hạn hàng đợi âm thanh</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} thời lượng mili giây theo định dạng ngôn ngữ giao diện.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>Chọn chỉ video, chỉ âm thanh hoặc video và âm thanh.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>Chọn 250, 500, 750 hoặc 1000 ms cho mỗi kênh được bật.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Chọn 250, 500, 750, 1000 hoặc 2000 ms cho mỗi kênh được bật.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>Trong Cài đặt, chọn chỉ video, chỉ âm thanh hoặc video và âm thanh. Chỉ âm thanh không cần màn hình hoặc cửa sổ và giữ trang chủ khi phát. Điều khiển toàn màn hình áp dụng cho video. Chia sẻ âm thanh gửi đầu ra âm thanh PC và tắt tiếng phát cục bộ.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>Nâng cao: báo cáo phiên</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>Xóa tất cả báo cáo</value></data>

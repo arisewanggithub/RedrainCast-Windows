@@ -221,7 +221,7 @@ Livevoorbeelden blijven lokaal en zijn alleen actief zolang dit keuzevenster ope
   <data name="AudioQueueLimit" xml:space="preserve"><value>Limiet audiowachtrij</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} duur in milliseconden in de taalnotatie van de interface.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>Kies alleen video, alleen audio of video en audio.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>Kies 250, 500, 750 of 1000 ms voor elk ingeschakeld spoor.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Kies 250, 500, 750, 1000 of 2000 ms voor elk ingeschakeld spoor.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>Kies in Instellingen alleen video, alleen audio of video en audio. Alleen audio vereist geen scherm of venster en blijft tijdens afspelen op de startpagina. Volledig-schermbediening geldt voor video. Audio delen verstuurt pc-audiouitvoer en dempt lokale weergave.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>Geavanceerd: sessierapporten</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>Alle rapporten wissen</value></data>

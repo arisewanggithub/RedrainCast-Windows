@@ -352,11 +352,11 @@ public sealed class IndependentQueueAndClockTests
     }
 
     [Fact]
-    public void NegotiatedTrackPartitionsMatchAndroidEightMiBAndHalfMiBAudio()
+    public void NegotiatedTrackPartitionsEnforceIndependentBudgets()
     {
         using var queue = new ReceiveQueue(ReceiveQueue.MaximumIndependentBytes, ReceiveQueue.AudioTrackBytes, true);
-        queue.Add(QueueAndTrackTests.Media(0, 1, size: 8 * 1024 * 1024));
-        queue.Add(QueueAndTrackTests.Media(0, 2, size: 512 * 1024));
+        queue.Add(QueueAndTrackTests.Media(0, 1, size: ReceiveQueue.MaximumBytes));
+        queue.Add(QueueAndTrackTests.Media(0, 2, size: ReceiveQueue.AudioTrackBytes));
         Assert.Throws<ProtocolException>(() => queue.Add(QueueAndTrackTests.Media(0, 1)));
         Assert.Throws<ProtocolException>(() => queue.Add(QueueAndTrackTests.Media(0, 2)));
     }

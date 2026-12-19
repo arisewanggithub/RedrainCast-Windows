@@ -221,7 +221,7 @@ Live-Vorschauen bleiben lokal und laufen nur, solange diese Auswahl geöffnet is
   <data name="AudioQueueLimit" xml:space="preserve"><value>Audio-Warteschlangenlimit</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} ms</value><comment>{0} Dauer in Millisekunden im Format der UI-Sprache.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>Wählen Sie nur Video, nur Audio oder Video und Audio.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>Wählen Sie für jede aktivierte Spur 250, 500, 750 oder 1000 ms.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Wählen Sie für jede aktivierte Spur 250, 500, 750, 1000 oder 2000 ms.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>Wählen Sie in den Einstellungen nur Video, nur Audio oder Video und Audio. Nur Audio benötigt keinen Bildschirm oder kein Fenster und bleibt bei der Wiedergabe auf der Startseite. Vollbild gilt für Video. Audiofreigabe überträgt die PC-Audioausgabe und schaltet die lokale Wiedergabe stumm.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>Erweitert: Sitzungsberichte</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>Alle Berichte löschen</value></data>

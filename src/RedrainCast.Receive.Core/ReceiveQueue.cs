@@ -4,11 +4,11 @@ namespace RedrainCast.Receive.Core;
 
 public sealed class ReceiveQueue : IDisposable, IReceiverTelemetryPlayback
 {
-    public const int MaximumBytes = 8 * 1024 * 1024;
-    public const int AudioTrackBytes = 512 * 1024;
+    public const int MaximumBytes = 64 * 1024 * 1024;
+    public const int AudioTrackBytes = 1024 * 1024;
     public const int MaximumIndependentBytes = MaximumBytes + AudioTrackBytes;
     public const int MaximumEntries = 512;
-    public const int MaximumAudioEntries = 256;
+    public const int MaximumAudioEntries = 512;
     public const long MaximumSpanUs = 500_000;
     private sealed record Entry(Packet Packet, long AdmittedAt, long Sequence);
     private static readonly IComparer<Entry> PtsOrder = Comparer<Entry>.Create((left, right) =>
@@ -202,7 +202,7 @@ public sealed class ReceiveQueue : IDisposable, IReceiverTelemetryPlayback
             throw new ArgumentException("Independent budgets require an audio partition.", nameof(audioReserveBytes));
         this.independentTrackBudgets = independentTrackBudgets;
         if (!ReceiverOptionProtocol.IsQueueLimit(videoQueueLimitMs) || !ReceiverOptionProtocol.IsQueueLimit(audioQueueLimitMs))
-            throw new ArgumentOutOfRangeException(nameof(videoQueueLimitMs), "Queue limits must be 250, 500, 750 or 1000 ms.");
+            throw new ArgumentOutOfRangeException(nameof(videoQueueLimitMs), "Queue limits must be 250, 500, 750, 1000 or 2000 ms.");
         maximumSpanUs = [videoQueueLimitMs * 1000L, audioQueueLimitMs * 1000L];
     }
 

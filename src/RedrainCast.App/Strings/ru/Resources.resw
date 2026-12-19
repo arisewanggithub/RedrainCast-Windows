@@ -221,7 +221,7 @@
   <data name="AudioQueueLimit" xml:space="preserve"><value>Лимит очереди звука</value></data>
   <data name="QueueLimitValue" xml:space="preserve"><value>{0} мс</value><comment>{0} длительность в миллисекундах в формате языка интерфейса.</comment></data>
   <data name="ChooseCastingMode" xml:space="preserve"><value>Выберите только видео, только звук или видео и звук.</value></data>
-  <data name="QueueLimitValidation" xml:space="preserve"><value>Выберите 250, 500, 750 или 1000 мс для каждой включённой дорожки.</value></data>
+  <data name="QueueLimitValidation" xml:space="preserve"><value>Выберите 250, 500, 750, 1000 или 2000 мс для каждой включённой дорожки.</value></data>
   <data name="MediaModeHelp" xml:space="preserve"><value>В настройках выберите только видео, только звук или видео и звук. Для режима только звука не нужны экран или окно; при воспроизведении остаётся главная страница. Полноэкранное управление относится к видео. Передача звука использует аудиовыход ПК и отключает локальное воспроизведение.</value></data>
   <data name="TelemetryReports" xml:space="preserve"><value>Дополнительно: отчёты о сеансах</value></data>
   <data name="TelemetryClear" xml:space="preserve"><value>Удалить все отчёты</value></data>

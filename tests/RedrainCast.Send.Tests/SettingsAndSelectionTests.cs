@@ -328,8 +328,28 @@ public sealed class SettingsAndSelectionTests
             Assert.Equal(1, clock.GetProperty("version").GetInt32());
             Assert.Equal("independent", clock.GetProperty("mode").GetString());
         }
+
         Assert.True(CaptureSettings.ReadSaved("{}").EnableVideo);
         Assert.False(CaptureSettings.ReadSaved("{}").EnableAudio);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void TwoSecondSelectionsPersistAndUseExistingWireFields(bool video, bool audio)
+    {
+        Assert.Equal(new[] { 250, 500, 750, 1000, 2000 }, CaptureSettings.QueueLimitPresets);
+        var settings = new CaptureSettings(EnableVideo: video, EnableAudio: audio,
+            VideoQueueLimitMs: 2000, AudioQueueLimitMs: 2000);
+        var saved = CaptureSettings.ReadSaved(JsonSerializer.Serialize(settings, CaptureSettingsJsonContext.Default.CaptureSettings));
+        Assert.Equal(settings, saved);
+        var options = JsonSerializer.SerializeToElement(saved.Request("hardware")).GetProperty("receiverOptions");
+        Assert.Equal(1, options.GetProperty("version").GetInt32());
+        Assert.Equal(video, options.TryGetProperty("videoQueueLimitMs", out var videoLimit));
+        Assert.Equal(audio, options.TryGetProperty("audioQueueLimitMs", out var audioLimit));
+        if (video) Assert.Equal(2000, videoLimit.GetInt32());
+        if (audio) Assert.Equal(2000, audioLimit.GetInt32());
     }
 
     [Fact]
