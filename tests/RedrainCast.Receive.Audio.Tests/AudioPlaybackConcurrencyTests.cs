@@ -10,6 +10,39 @@ namespace RedrainCast.Receive.Audio.Tests;
 public sealed class AudioPlaybackConcurrencyTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PcmClippingAdaptsOnlyAfterSuccessfulNativeRefill(bool accepted)
+    {
+        long now = 0;
+        await using var playback = new AudioPlayback("raw");
+        AudioRegulator.BufferClock = () => Interlocked.Read(ref now);
+        try { await playback.ConfigureAsync(Configuration(), default); }
+        finally { AudioRegulator.BufferClock = null; }
+        var output = WasapiOutput.Instances[^1];
+        var buffer = AudioRegulator.Instances[^1].Buffer;
+        await playback.PresentAsync(Pcm(), default);
+        Assert.Equal(480, await Written(output));
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        Interlocked.Exchange(ref now, 10);
+        await playback.PresentAsync(Pcm(50_000, 6000), default);
+        Assert.Equal(2400, buffer.Target);
+        Assert.True(buffer.Snapshot.Dropped > 0);
+        if (!accepted) output.WriteResult = 0;
+        output.Consume();
+        Assert.Equal(accepted ? 480 : 0, await Written(output));
+        if (accepted)
+            await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        else
+        {
+            await Assert.ThrowsAsync<IOException>(() => Worker(playback).WaitAsync(Deadline));
+            await playback.RetireRecoveryAsync();
+        }
+        Assert.Equal(accepted ? 4800 : 2400, buffer.Target);
+        Assert.Equal(0, buffer.Snapshot.Silence);
+    }
+
+    [Theory]
     [InlineData(0L)]
     [InlineData(10_000_000L)]
     public async Task RecoveryOutputNeitherTrimsToNorWaitsForVideoClock(long videoPts)

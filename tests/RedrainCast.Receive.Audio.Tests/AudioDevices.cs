@@ -35,7 +35,8 @@ public sealed class AudioRegulator : IDisposable
 {
     public static readonly List<AudioRegulator> Instances = [];
     public static Action? Creating;
-    public AudioBuffer Buffer { get; } = new();
+    public static Func<long>? BufferClock;
+    public AudioBuffer Buffer { get; } = new(BufferClock);
     public Action? ReadingDiagnostics;
     public int DiagnosticsAfterDispose;
     public string Diagnostics

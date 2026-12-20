@@ -30,9 +30,20 @@ public sealed class AudioBuffer
     private bool playing, draining;
     private long silence, dropped;
     private int targetFrames = TargetFrames;
-    private long stableFrames;
+    private readonly Func<long> now;
+    private long? inputAt, refillAt, progressAt, pressureAt, stableAt;
+    private long playedFrames;
+    private bool clipped;
     private bool preservingSource;
-    public void PreserveStartupSource(bool preserve) { lock (gate) preservingSource = preserve; }
+    public AudioBuffer(Func<long>? now = null) => this.now = now ?? (() => Environment.TickCount64);
+    public void PreserveStartupSource(bool preserve)
+    {
+        lock (gate)
+        {
+            preservingSource = preserve;
+            ResetPressure();
+        }
+    }
     public int Frames { get { lock (gate) return frames; } }
     public bool Draining { get { lock (gate) return draining; } }
     public int Target { get { lock (gate) return targetFrames; } }
@@ -55,16 +66,78 @@ public sealed class AudioBuffer
             JsonObject.Require(!draining, "Audio arrived during generation drain.", "AUDIO_FAILED");
             chunks.Enqueue(new(data, ptsUs, sourceFrames, sourceEndPtsUs));
             frames += data.Length / 4;
+            inputAt = now();
             var excess = frames - (preservingSource ? MaximumBufferedFrames :
                 playing ? targetFrames * 11 / 10 + AudioFormat.Rate * 60 / 1000 :
                 targetFrames + AudioFormat.Rate / 100);
             if (excess > 0)
             {
                 JsonObject.Require(!preservingSource, "Startup source FIFO exceeded its bounded capacity.", "CONGESTION");
+                if (playing) clipped = true;
                 Discard(excess);
             }
             JsonObject.Require(chunks.Count <= ReceiveQueue.MaximumEntries,
                 "Decoded audio segment count exceeds its bound.", "CONGESTION");
+        }
+    }
+
+    private static int Ceiling(int target) => target * 11 / 10 + AudioFormat.Rate * 60 / 1000;
+
+    private void ResetPressure()
+    {
+        refillAt = progressAt = pressureAt = stableAt = null;
+        clipped = false;
+    }
+
+    public void ObserveOutput(long devicePlayedFrames)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(devicePlayedFrames);
+        lock (gate)
+        {
+            var at = now();
+            var continuous = refillAt is { } previous && at >= previous && at - previous <= 100;
+            if (continuous && devicePlayedFrames > playedFrames) progressAt = at;
+            if (!continuous || devicePlayedFrames < playedFrames) progressAt = null;
+            playedFrames = devicePlayedFrames;
+            refillAt = at;
+            var qualified = playing && !draining && !preservingSource && continuous &&
+                inputAt is { } input && at >= input && at - input <= 250 &&
+                progressAt is { } progress && at >= progress && at - progress <= 250;
+            if (!qualified)
+            {
+                pressureAt = stableAt = null;
+                clipped = false;
+                return;
+            }
+
+            // Producer-side trimming is retained; only an accepted, progressing refill
+            // may use that clipping as pressure for future PCM.
+            var pressure = clipped || frames + AudioFormat.Rate * 25 / 1000 > Ceiling(targetFrames);
+            if (pressure)
+            {
+                stableAt = null;
+                pressureAt ??= at;
+                if (clipped || at - pressureAt.Value >= 40)
+                {
+                    do { targetFrames = Math.Min(MaximumTargetFrames, targetFrames * 2); }
+                    while (targetFrames < MaximumTargetFrames &&
+                        frames + AudioFormat.Rate * 25 / 1000 > Ceiling(targetFrames));
+                    pressureAt = null;
+                }
+            }
+            else
+            {
+                pressureAt = null;
+                stableAt ??= at;
+                var candidate = Math.Max(TargetFrames, targetFrames - AudioFormat.Rate * 25 / 1000);
+                if (at - stableAt.Value >= 30_000 &&
+                    frames + AudioFormat.Rate * 30 / 1000 <= Ceiling(candidate))
+                {
+                    targetFrames = candidate;
+                    stableAt = at;
+                }
+            }
+            clipped = false;
         }
     }
 
@@ -134,18 +207,7 @@ public sealed class AudioBuffer
                     var step = AudioFormat.Rate / 100;
                     var growth = ((missing + step - 1) / step) * step;
                     targetFrames = Math.Min(MaximumTargetFrames, targetFrames + growth);
-                    stableFrames = 0;
-                }
-                else
-                {
-                    stableFrames += count;
-                    if (stableFrames >= AudioFormat.Rate * 10L)
-                    {
-                        targetFrames = Math.Max(TargetFrames, targetFrames - AudioFormat.Rate / 100);
-                        stableFrames = 0;
-                        var excess = frames - (targetFrames * 11 / 10 + AudioFormat.Rate * 60 / 1000);
-                        if (excess > 0 && !preservingSource) Discard(excess);
-                    }
+                    pressureAt = stableAt = null;
                 }
             }
             return new(data, spans.ToArray());
