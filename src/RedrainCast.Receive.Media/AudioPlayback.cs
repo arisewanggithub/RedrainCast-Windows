@@ -466,7 +466,9 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                 if (suspended || IsSessionStopped) return;
                 MediaTiming.Record(MediaStage.OutputWake, session, 2, generation,
                     traceSourcePts, a: traceContentFrames, b: traceContentFrames);
-                var played = position.Current(output.PlayedFrames());
+                var devicePlayed = output.PlayedFrames();
+                var deviceObservedAt = Environment.TickCount64;
+                var played = position.Current(devicePlayed);
                 var playedObservedNs = NowNs();
                 ReceiverTelemetryCheckpoint? mapping = null;
                 lock (startGate)
@@ -605,6 +607,9 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                                             block.Spans.Length == 0 ? -1 : block.Spans[0].FirstPtsUs, played.PtsUs ?? -1,
                                             long.MinValue, -1, -1, -1, -1, -1, recoveryCutoff, recoveryCutoff < 0 ? 0 : 1);
                                 }
+                                if (!IsSessionStopped && !suspended && !token.IsCancellationRequested &&
+                                    Environment.TickCount64 - deviceObservedAt <= 100)
+                                    buffer.ObserveOutput(devicePlayed);
                                 if (!IsSessionStopped && !suspended && !token.IsCancellationRequested &&
                                     ReferenceEquals(this.output, output) && block.Spans.Length > 0)
                                 {

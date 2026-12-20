@@ -69,13 +69,32 @@ disposal is idempotent and configuration after disposal is rejected.
 
 WASAPI refill/start remain on the existing dedicated audio worker; position reads
 continue using the existing synchronized device clock calculation. Event-driven
-device waits, coalesced startup signals, FIFO limits, target adaptation, nominal
+device waits, coalesced startup signals, FIFO limits, nominal
 48 kHz rate, FFmpeg resampler source-interval accounting, and late/monotonic clock
 semantics are unchanged. Session stop atomically fences new native-write admission;
 an already admitted write remains owned by the worker and is joined before native
 resources are disposed. Recovery suspension and reconfiguration retain their
 existing write/start synchronization. No try-lock refill skipping, fallback
 renderer or extra PCM queue is introduced.
+
+The decoded-PCM target starts at 50 ms and remains capped at 150 ms. Actual
+FIFO underruns retain their existing bounded target growth, including during
+active preserved recovery. After a successful
+WASAPI refill, retained FIFO pressure can also grow the target: less than 25 ms
+of headroom for 40 ms doubles it, and producer-side clipping grows it immediately.
+Only continuous refills (at most 100 ms apart), a fresh device-position sample
+(at most 100 ms old), native progress within 250 ms and converted PCM within
+250 ms qualify. Startup, preserved recovery and drain do not qualify. The
+producer still trims to the existing target-dependent FIFO ceiling before
+refill; unlike Android's staged conversion path, no extra pending PCM is kept.
+Pressure therefore improves future retention, not already discarded content.
+After 30 seconds of qualified, pressure-free refills, the target decreases by
+25 ms only when the candidate ceiling leaves at least 30 ms of headroom.
+Clipping, underruns and unqualified observations break that cooldown; a mature
+cooldown waits for candidate headroom rather than discarding PCM to shrink.
+The refill worker continues publishing the existing cached buffer/target values.
+Windows has no corresponding jitter statistic, so Android's jitter estimator
+and 30-second jitter maximum are not added to the overlay or telemetry contract.
 
 Compressed audio configurations use `audioRecovery:"deferred-v1"`. After READY,
 the ordered control commit identifies the first selected access unit and whether
