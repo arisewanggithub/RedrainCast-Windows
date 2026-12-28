@@ -69,7 +69,7 @@ disposal is idempotent and configuration after disposal is rejected.
 
 WASAPI refill/start remain on the existing dedicated audio worker; position reads
 continue using the existing synchronized device clock calculation. Event-driven
-device waits, coalesced startup signals, FIFO limits, nominal
+device waits, coalesced startup signals, WASAPI output capacity, nominal
 48 kHz rate, FFmpeg resampler source-interval accounting, and late/monotonic clock
 semantics are unchanged. Session stop atomically fences new native-write admission;
 an already admitted write remains owned by the worker and is joined before native
@@ -77,7 +77,7 @@ resources are disposed. Recovery suspension and reconfiguration retain their
 existing write/start synchronization. No try-lock refill skipping, fallback
 renderer or extra PCM queue is introduced.
 
-The decoded-PCM target starts at 50 ms and remains capped at 150 ms. Actual
+The decoded-PCM target starts at 50 ms and is capped at 500 ms. Actual
 FIFO underruns retain their existing bounded target growth, including during
 active preserved recovery. After a successful
 WASAPI refill, retained FIFO pressure can also grow the target: less than 25 ms
@@ -85,11 +85,19 @@ of headroom for 40 ms doubles it, and producer-side clipping grows it immediatel
 Only continuous refills (at most 100 ms apart), a fresh device-position sample
 (at most 100 ms old), native progress within 250 ms and converted PCM within
 250 ms qualify. Startup, preserved recovery and drain do not qualify. The
-producer still trims to the existing target-dependent FIFO ceiling before
-refill; unlike Android's staged conversion path, no extra pending PCM is kept.
+producer still trims to 110% of the target plus 60 ms before refill (610 ms
+at the cap, also the absolute bound for preserved recovery). Unlike Android's
+staged conversion path, no extra pending PCM is kept; the converted-block
+bound is independent of the FIFO target and is unchanged. Each retained PCM
+segment contributes at least one frame, so the frame ceiling also bounds the
+decoded segment count without using the encoded receive queue's entry limit.
+Preserved recovery rejects a push that would exceed the ceiling without changing
+the FIFO.
 Pressure therefore improves future retention, not already discarded content.
-After 30 seconds of qualified, pressure-free refills, the target decreases by
-25 ms only when the candidate ceiling leaves at least 30 ms of headroom.
+After 30 seconds of qualified, pressure-free refills, above 150 ms the target
+tries cuts of 100, 75, 50, then 25 ms without crossing 150 ms. At or below
+150 ms it decreases by 25 ms, down to 50 ms. A cut is applied only when its
+candidate ceiling leaves at least 30 ms of headroom.
 Clipping, underruns and unqualified observations break that cooldown; a mature
 cooldown waits for candidate headroom rather than discarding PCM to shrink.
 The refill worker continues publishing the existing cached buffer/target values.
