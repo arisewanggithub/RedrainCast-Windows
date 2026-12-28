@@ -114,7 +114,7 @@ public sealed class AudioBufferTests
             }
         }
         Assert.True(buffer.Snapshot.Silence > 0);
-        Assert.True(buffer.Snapshot.Dropped > 0);
+        Assert.Equal(0, buffer.Snapshot.Dropped);
         Assert.True(presentation.Current(position).ContentFrames > 0);
         Assert.Equal(0, buffer.Frames);
     }
@@ -235,7 +235,7 @@ public sealed class AudioBufferTests
         Assert.All(recovered.Data, value => Assert.Equal(2, value));
         Assert.Equal(1_010_000, Assert.Single(recovered.Spans).FirstPtsUs);
         Assert.Equal(3360, buffer.Target);
-        for (var index = 0; index < 10; index++) _ = buffer.Pull(960);
+        for (var index = 0; index < 25; index++) _ = buffer.Pull(960);
         Assert.Equal(AudioBuffer.MaximumTargetFrames, buffer.Target);
         Assert.Equal(0, buffer.Snapshot.Dropped);
     }
@@ -262,38 +262,134 @@ public sealed class AudioBufferTests
         var buffer = new AudioBuffer();
         buffer.Start();
         for (var count = 0; count < 50; count++) _ = buffer.Pull(960);
-        Assert.Equal(7200, buffer.Target);
+        Assert.Equal(24000, buffer.Target);
         buffer.Push(Data(12000), 0, 12000);
-        Assert.Equal(10800, buffer.Frames);
-        Assert.Equal(1200, buffer.Snapshot.Dropped);
+        buffer.Push(Data(12000), 250_000, 12000);
+        buffer.Push(Data(5280), 500_000, 5280);
+        Assert.Equal(29280, buffer.Frames);
+        Assert.Equal(0, buffer.Snapshot.Dropped);
+        buffer.Push(Data(1), 610_000, 1);
+        Assert.Equal(29280, buffer.Frames);
+        Assert.Equal(1, buffer.Snapshot.Dropped);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DecodedFifoRetainsShortPcmSegmentsBeyondEncodedQueueEntryLimit(bool preservingSource)
+    {
+        const int packetFrames = 48;
+        var buffer = new AudioBuffer();
+        buffer.Start();
+        _ = buffer.Pull(12000);
+        _ = buffer.Pull(12000);
+        buffer.PreserveStartupSource(preservingSource);
+        using var queue = new ReceiveQueue();
+        var timeline = new AudioConversionTimeline();
+
+        for (var index = 0; index < 610; index++)
+        {
+            var packet = new Packet(PacketType.AudioPacket, 1, 2, 1, index * 1000L, 0,
+                Data(packetFrames, (byte)(index % 2 + 1)));
+            queue.Add(packet);
+            var input = await queue.TakeAsync(2, default);
+            timeline.Append(input.PtsUs, packetFrames);
+            timeline.Submit(buffer, input.Payload, 0);
+            queue.Complete(input);
+        }
+
+        Assert.Equal(29280, buffer.Frames);
+        Assert.Equal(0, buffer.Snapshot.Dropped);
+        buffer.BeginDrain();
+        for (var index = 0; index < 610; index++)
+        {
+            var block = buffer.Pull(packetFrames);
+            Assert.Equal(new AudioSpan(0, packetFrames, index * 1000L, (index + 1) * 1000L),
+                Assert.Single(block.Spans));
+            Assert.Equal(Data(packetFrames, (byte)(index % 2 + 1)), block.Data);
+        }
+        Assert.Equal(0, buffer.Frames);
     }
 
     [Fact]
-    public void AdaptiveTargetShrinksOnlyAfterThirtySecondsOfQualifiedRefills()
+    public void PreservedRecoveryAcceptsExactFifoBoundAndRejectsOneExtraFrameWithoutMutatingFifo()
+    {
+        var buffer = new AudioBuffer();
+        buffer.PreserveStartupSource(true);
+        buffer.Start();
+        buffer.Push(Data(12000), 0, 12000);
+        buffer.Push(Data(12000), 250_000, 12000);
+        buffer.Push(Data(5280), 500_000, 5280);
+        var full = buffer.Snapshot;
+        Assert.Equal(29280, full.Frames);
+        Assert.Equal(0, full.Dropped);
+
+        var error = Assert.Throws<ProtocolException>(() => buffer.Push(Data(1), 610_000, 1));
+        Assert.Equal("CONGESTION", error.Code);
+        Assert.Equal(full, buffer.Snapshot);
+    }
+
+    [Fact]
+    public void AdaptiveTargetClampsAt150ThenShrinksIn25MillisecondStepsAfterEachCooldown()
+    {
+        long now = 0, played = 0;
+        var buffer = new AudioBuffer(() => now);
+        buffer.Start();
+        _ = buffer.Pull(7680);
+        Assert.Equal(10080, buffer.Target);
+        buffer.ObserveOutput(played);
+        var batch = Data(4800);
+        void Refill()
+        {
+            now += 100;
+            buffer.Push(batch, now * 1000, 4800);
+            _ = buffer.Pull(4800);
+            buffer.ObserveOutput(played += 4800);
+        }
+        for (var index = 0; index < 300; index++) Refill();
+        Assert.Equal(10080, buffer.Target);
+        Refill();
+        Assert.Equal(7200, buffer.Target);
+        for (var index = 0; index < 299; index++) Refill();
+        Assert.Equal(7200, buffer.Target);
+        Refill();
+        Assert.Equal(6000, buffer.Target);
+        for (var index = 0; index < 1200; index++) Refill();
+        Assert.Equal(2400, buffer.Target);
+    }
+
+    [Theory]
+    [InlineData(22560, 19200)] // Exactly 30 ms of headroom after a 100 ms cut.
+    [InlineData(22561, 20400)]
+    [InlineData(23881, 21600)]
+    [InlineData(25201, 22800)]
+    [InlineData(26521, 24000)] // Even the smallest cut lacks headroom.
+    public void HighTargetUsesLargestDecreaseWithRequiredHeadroom(int residual, int expectedTarget)
     {
         long now = 0, played = 0;
         var buffer = new AudioBuffer(() => now);
         buffer.Start();
         _ = buffer.Pull(12000);
-        Assert.Equal(7200, buffer.Target);
+        _ = buffer.Pull(12000);
+        buffer.Push(Data(12000), 0, 12000);
+        buffer.Push(Data(10000), 250_000, 10000);
+        buffer.Push(Data(residual - 22000), 500_000, residual - 22000);
         buffer.ObserveOutput(played);
-        void Refill()
+        var batch = Data(480);
+        for (var index = 0; index < 301; index++)
         {
             now += 100;
-            buffer.Push(Data(4800), now * 1000, 4800);
-            _ = buffer.Pull(4800);
-            buffer.ObserveOutput(played += 4800);
+            buffer.Push(batch, now * 1000, 480);
+            _ = buffer.Pull(480);
+            buffer.ObserveOutput(played += 480);
         }
-        for (var index = 0; index < 300; index++) Refill();
-        Assert.Equal(7200, buffer.Target);
-        Refill();
-        Assert.Equal(6000, buffer.Target);
-        for (var index = 0; index < 900; index++) Refill();
-        Assert.Equal(2400, buffer.Target);
+        Assert.Equal(expectedTarget, buffer.Target);
+        Assert.Equal(residual, buffer.Frames);
+        Assert.Equal(0, buffer.Snapshot.Dropped);
     }
 
     [Fact]
-    public void ResidualPressureRequiresFortyMillisecondsAndGrowsWithinExistingBounds()
+    public void ResidualPressureRequiresFortyMillisecondsAndClippingCanGrowTo500Milliseconds()
     {
         long now = 0, played = 0;
         var buffer = new AudioBuffer(() => now);
@@ -322,7 +418,16 @@ public sealed class AudioBufferTests
         _ = buffer.Pull(480);
         now += 10;
         buffer.ObserveOutput(played += 480);
-        Assert.Equal(7200, buffer.Target);
+        Assert.Equal(9600, buffer.Target);
+        foreach (var target in new[] { 19200, 24000, 24000 })
+        {
+            buffer.Push(Data(12000), now * 1000, 12000);
+            buffer.Push(Data(12000), now * 1000, 12000);
+            _ = buffer.Pull(480);
+            now += 10;
+            buffer.ObserveOutput(played += 480);
+            Assert.Equal(target, buffer.Target);
+        }
         Assert.InRange(buffer.Frames, 0, AudioBuffer.MaximumBufferedFrames);
     }
 
@@ -358,19 +463,29 @@ public sealed class AudioBufferTests
         now = 10;
         buffer.ObserveOutput(played += 480);
         Assert.Equal(4800, buffer.Target);
-        _ = buffer.Pull(buffer.Frames);
-        for (var index = 0; index < 2999; index++)
+        played += buffer.Pull(buffer.Frames).Frames;
+        var batch = Data(480);
+        void Refill()
         {
             now += 10;
-            buffer.Push(Data(480), now * 1000, 480);
+            buffer.Push(batch, now * 1000, 480);
             _ = buffer.Pull(480);
             buffer.ObserveOutput(played += 480);
         }
+        for (var index = 0; index < 2999; index++) Refill();
         Assert.Equal(4800, buffer.Target);
         now += 10;
         buffer.Push(Data(9000), now * 1000, 9000);
         _ = buffer.Pull(480);
         buffer.ObserveOutput(played += 480);
+        Assert.Equal(9600, buffer.Target);
+
+        played += buffer.Pull(buffer.Frames).Frames;
+        Refill(); // 30,020 ms: the original shrink deadline.
+        Assert.Equal(9600, buffer.Target);
+        for (var index = 0; index < 2999; index++) Refill();
+        Assert.Equal(9600, buffer.Target);
+        Refill();
         Assert.Equal(7200, buffer.Target);
     }
 
@@ -401,7 +516,7 @@ public sealed class AudioBufferTests
         long now = 0, played = 0;
         var buffer = new AudioBuffer(() => now);
         buffer.Start();
-        _ = buffer.Pull(12000);
+        _ = buffer.Pull(4800);
         buffer.ObserveOutput(0);
         buffer.Push(Data(8680), 0, 8680);
         _ = buffer.Pull(480);
@@ -415,11 +530,11 @@ public sealed class AudioBufferTests
             buffer.ObserveOutput(played += 480);
         }
         Assert.Equal(7200, buffer.Target);
-        _ = buffer.Pull(960);
+        _ = buffer.Pull(160);
         now += 10;
-        buffer.ObserveOutput(played += 960);
+        buffer.ObserveOutput(played += 160);
         Assert.Equal(6000, buffer.Target);
-        Assert.Equal(7240, buffer.Frames);
+        Assert.Equal(8040, buffer.Frames);
         Assert.Equal(0, buffer.Snapshot.Dropped);
     }
 
@@ -456,10 +571,12 @@ public sealed class AudioBufferTests
         var control = new AudioRateControl();
         AudioCompensation? result = null;
         for (var index = 0; index < 50; index++)
-            result = control.Observe(7200, 960, 960, 0, 0, 7200);
+            result = control.Observe(24000, 960, 960, 0, 0, 24000);
         Assert.NotNull(result);
         Assert.InRange(result.Samples, 1, 3840);
         Assert.Equal(192000, result.Distance);
-        Assert.Throws<ProtocolException>(() => control.Observe(7200, 960, 960, 0, 0, 7201));
+        _ = control.Observe(29280, 960, 960, 0, 0, 24000);
+        Assert.Throws<ProtocolException>(() => control.Observe(29281, 960, 960, 0, 0, 24000));
+        Assert.Throws<ProtocolException>(() => control.Observe(24000, 960, 960, 0, 0, 24001));
     }
 }

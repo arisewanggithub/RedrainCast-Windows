@@ -11,9 +11,12 @@ public sealed class AudioBuffer
     public const int TargetFrames = AudioFormat.Rate / 20;
     public const int InitialMaximumFrames = TargetFrames + AudioFormat.Rate / 100;
     public const int PlayingMaximumFrames = TargetFrames * 11 / 10 + AudioFormat.Rate * 60 / 1000;
-    public const int MaximumTargetFrames = AudioFormat.Rate * 150 / 1000;
+    public const int MaximumTargetFrames = AudioFormat.Rate / 2;
     public const int MaximumBufferedFrames = MaximumTargetFrames * 11 / 10 + AudioFormat.Rate * 60 / 1000;
     public const int MaximumConvertedFrames = AudioFormat.MaximumFrames + AudioFormat.Rate / 100;
+    private const int FastShrinkFloorFrames = AudioFormat.Rate * 150 / 1000;
+    private const int FastShrinkFrames = AudioFormat.Rate / 10;
+    private const int ShrinkStepFrames = AudioFormat.Rate * 25 / 1000;
     private sealed class Chunk(byte[] data, long pts, int sourceFrames, long? sourceEndPtsUs)
     {
         public readonly byte[] Data = data;
@@ -25,6 +28,7 @@ public sealed class AudioBuffer
     }
 
     private readonly object gate = new();
+    // Every retained chunk contributes at least one frame, so the FIFO frame ceiling also bounds count.
     private readonly Queue<Chunk> chunks = new();
     private int frames;
     private bool playing, draining;
@@ -64,20 +68,20 @@ public sealed class AudioBuffer
         lock (gate)
         {
             JsonObject.Require(!draining, "Audio arrived during generation drain.", "AUDIO_FAILED");
-            chunks.Enqueue(new(data, ptsUs, sourceFrames, sourceEndPtsUs));
-            frames += data.Length / 4;
-            inputAt = now();
-            var excess = frames - (preservingSource ? MaximumBufferedFrames :
-                playing ? targetFrames * 11 / 10 + AudioFormat.Rate * 60 / 1000 :
+            var nextFrames = frames + data.Length / 4;
+            var excess = nextFrames - (preservingSource ? MaximumBufferedFrames :
+                playing ? Ceiling(targetFrames) :
                 targetFrames + AudioFormat.Rate / 100);
+            JsonObject.Require(!preservingSource || excess <= 0,
+                "Startup source FIFO exceeded its bounded capacity.", "CONGESTION");
+            chunks.Enqueue(new(data, ptsUs, sourceFrames, sourceEndPtsUs));
+            frames = nextFrames;
+            inputAt = now();
             if (excess > 0)
             {
-                JsonObject.Require(!preservingSource, "Startup source FIFO exceeded its bounded capacity.", "CONGESTION");
                 if (playing) clipped = true;
                 Discard(excess);
             }
-            JsonObject.Require(chunks.Count <= ReceiveQueue.MaximumEntries,
-                "Decoded audio segment count exceeds its bound.", "CONGESTION");
         }
     }
 
@@ -129,12 +133,20 @@ public sealed class AudioBuffer
             {
                 pressureAt = null;
                 stableAt ??= at;
-                var candidate = Math.Max(TargetFrames, targetFrames - AudioFormat.Rate * 25 / 1000);
-                if (at - stableAt.Value >= 30_000 &&
-                    frames + AudioFormat.Rate * 30 / 1000 <= Ceiling(candidate))
+                if (targetFrames > TargetFrames && at - stableAt.Value >= 30_000)
                 {
-                    targetFrames = candidate;
-                    stableAt = at;
+                    var fast = targetFrames > FastShrinkFloorFrames;
+                    var floor = fast ? FastShrinkFloorFrames : TargetFrames;
+                    var requiredFrames = frames + AudioFormat.Rate * 30 / 1000;
+                    for (var step = fast ? FastShrinkFrames : ShrinkStepFrames; step >= ShrinkStepFrames;
+                         step -= ShrinkStepFrames)
+                    {
+                        var candidate = Math.Max(floor, targetFrames - step);
+                        if (requiredFrames > Ceiling(candidate)) continue;
+                        targetFrames = candidate;
+                        stableAt = at;
+                        break;
+                    }
                 }
             }
             clipped = false;
