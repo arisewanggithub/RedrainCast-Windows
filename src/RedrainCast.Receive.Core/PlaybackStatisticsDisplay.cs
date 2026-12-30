@@ -55,7 +55,7 @@ public static class PlaybackStatisticsDisplay
     ];
     public static readonly StatisticsField[] AudioFields =
     [
-        new("audioCodec", "Audio format"), new("audioBitrate", "Audio bitrate", "Mbps"),
+        new("audioCodec", "Audio format"), new("audioBitrate", "Audio bitrate", "kbps"),
         new("pcmBufferTarget", "PCM buffer / target", "ms"), new("devicePadding", "Device padding", "ms"),
         new("insertedSilence", "Inserted silence", "ms"), new("discardedPcm", "Discarded PCM", "ms"),
         new("avSkew", "A/V skew", "ms"), new("peakObservedSkew", "Peak observed skew", "ms")
@@ -162,7 +162,7 @@ public static class PlaybackStatisticsDisplay
                          _ => T("VideoClockIndependent", "Independent")
                      }])),
                 new("audioSync", "AUDIO & SYNC", Cells(AudioFields,
-                    [audioCodec, request.AudioCodec is null ? unavailable : WithUnit(rates.AudioMbps, "Mbps"),
+                    [audioCodec, request.AudioCodec is null ? unavailable : WithUnit(rates.AudioMbps * 1000, "kbps"),
                      audio is null ? unavailable : $"{N(audio.BufferedFrames / 48.0)} / {N(audio.TargetFrames / 48.0)} {Unit("ms")}",
                      WithUnit(audio?.DevicePaddingFrames / 48.0, "ms"),
                      AudioTotal(audio?.SilenceFrames, rates.SilenceMs), AudioTotal(audio?.DiscardedFrames, rates.DiscardedMs),

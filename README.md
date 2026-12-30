@@ -662,7 +662,7 @@ are `—`. No receiver-option or media wire format changes are involved.
 | Received / Decoded / Presented FPS | Actual one-second deltas; first or reset sample is N/A. Windows Presented counts successful swap-chain submissions excluding redraws; Android counts frame-rendered callbacks, not scheduled releases. Neither proves physical scanout. |
 | Codec / Encoded size / Capture limit / Receiver canvas / Rotation | Actual encoded raster; requested FPS maximum, not observed rate; canvas in physical pixels, not DIP; applied rotation and requested orientation. |
 | Stream range / Profile / depth / Output | Incoming validated HDR10 or SDR, plus actual decoded transfer (e.g. `HDR10 · PQ`); decoder profile and surface bit depth (e.g. `Main 10 · 10-bit`). Output is separately `HDR output`, `SDR (tone-mapped)`, `SDR output`, or N/A before successful presentation. Windows caches the last successful submission/redraw policy and refreshes it after monitor changes, without extra 1-Hz device queries. FP16 scRGB HDR output does not claim the display's physical HDR wire protocol. SDR streams remain SDR on HDR displays; absent metadata remains unknown. |
-| Video bitrate / Audio bitrate / Configured bitrate / Network loss | Received payload Mbps versus configured video target; network loss remains N/A rather than treating renderer skips as lost packets. |
+| Video bitrate / Audio bitrate / Configured bitrate / Network loss | Received video payload and configured video target in Mbps; received audio payload in kbps. Network loss remains N/A rather than treating renderer skips as lost packets. |
 | Audio format / PCM buffer / target / Device padding | PCM/Opus/AAC/Off; buffer/target and cached padding in ms, without new UI-thread device queries. |
 | Inserted silence / Discarded PCM | Total ms plus `(+recent)` one-second delta; these are PCM counters, not acoustic silence or encoded packet loss. |
 | A/V skew / Peak observed skew | Video source PTS minus played-source audio PTS; positive means video ahead, not end-to-end latency. Peak is the absolute maximum of valid 1-Hz overlay samples; reset on session/generation/playback epoch, counter regression or hide/Stop. Native high-frequency diagnostic peaks remain unchanged. |
@@ -989,7 +989,7 @@ samples; the overlay never calls COM, DXGI or the playback-position method.
   session, playback epoch, generation, counter regression or unavailable epoch.
   Native redraws are not new presented pictures. Canvas pixels use composition
   scale; DIP dimensions and stream rotation/orientation are labeled separately.
-* **Throughput:** payload-byte deltas × 8 / elapsed time in decimal Mbps,
+* **Throughput:** payload-byte deltas × 8 / elapsed time, displayed in decimal Mbps for video and kbps for audio,
   excluding TCP/framing overhead; not network capacity or a throughput promise.
 * **Video:** decoded/presented/renderer-skipped epoch totals; recent skipped
   percentage = skipped / (presented + skipped). Empty denominators are N/A.

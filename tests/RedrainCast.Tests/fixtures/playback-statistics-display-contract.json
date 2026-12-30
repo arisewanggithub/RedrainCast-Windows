@@ -33,7 +33,7 @@
       "title": "AUDIO & SYNC",
       "fields": [
         { "id": "audioCodec", "label": "Audio format" },
-        { "id": "audioBitrate", "label": "Audio bitrate", "unit": "Mbps", "meaning": "Received audio payload over the sample interval." },
+        { "id": "audioBitrate", "label": "Audio bitrate", "unit": "kbps", "meaning": "Received audio payload over the sample interval." },
         { "id": "pcmBufferTarget", "label": "PCM buffer / target", "unit": "ms" },
         { "id": "devicePadding", "label": "Device padding", "unit": "ms", "meaning": "Cached native device padding; no added UI-thread query." },
         { "id": "insertedSilence", "label": "Inserted silence", "unit": "ms", "meaning": "Total plus recent sample delta, not acoustic-silence measurement." },

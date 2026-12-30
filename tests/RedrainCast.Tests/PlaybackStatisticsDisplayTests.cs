@@ -182,6 +182,25 @@ public sealed class PlaybackStatisticsDisplayTests
     }
 
     [Theory]
+    [InlineData(false, "opus", 0.128, "128,0 kbps", "8,0 Mbps")]
+    [InlineData(true, "opus", 0.128, "128 kbps", "8 Mbps")]
+    [InlineData(true, "opus", 0.0008, "0,8 kbps", "8 Mbps")]
+    [InlineData(false, "opus", 0.0, "0,0 kbps", "8,0 Mbps")]
+    [InlineData(true, "opus", 0.0, "0 kbps", "8 Mbps")]
+    [InlineData(false, "opus", null, "N/A", "8,0 Mbps")]
+    [InlineData(true, null, 0.128, "N/A", "8 Mbps")]
+    public void AudioBitrateDisplaysDecimalKilobitsWhileVideoRemainsMegabits(bool compact, string? audioCodec,
+        double? audioMbps, string expectedAudio, string expectedConfiguredVideo)
+    {
+        var request = new CastRequest("h264", audioCodec, 60, "auto", ConfiguredVideoBitrate: 8_000_000);
+        var display = PlaybackStatisticsDisplay.Create(request, Playback(), Receive(), Rates() with { AudioMbps = audioMbps },
+            100, 100, null, compact, culture: CultureInfo.GetCultureInfo("fr-FR"));
+        Assert.Equal(expectedAudio, Cell(display, "audioBitrate").Value);
+        Assert.Equal("1,2 Mbps", Cell(display, "videoBitrate").Value);
+        Assert.Equal(expectedConfiguredVideo, Cell(display, "configuredVideoBitrate").Value);
+    }
+
+    [Theory]
     [InlineData(102L, "<0,1 (3,0) / 64,0")]
     [InlineData(103L, "0,1 (3,0) / 64,0")]
     [InlineData(2048L, "2,0 (3,0) / 64,0")]
