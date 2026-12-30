@@ -11,7 +11,7 @@ namespace RedrainCast.Send.Tests;
 
 public sealed class HdrNegotiationTests
 {
-    private sealed class Source : IHdrVideoSource, IRecoverableVideoSource
+    private sealed class Source : IHdrVideoSource, IRecoverableVideoSource, IWindowsSenderTimingSource
     {
         public string EncoderName => "HDR fixture";
         public int Width => 16;
@@ -26,7 +26,12 @@ public sealed class HdrNegotiationTests
         public bool SupportsStreamRecovery { get; init; } = true;
         public ValueTask RequestKeyFrameAsync(CancellationToken token) => ValueTask.CompletedTask;
         public HdrVideoFormat ColorFormat { get; private set; } = HdrVideoFormat.Sdr;
-        public bool Configured, Prepared, Started, Disposed;
+        public bool Configured, Prepared, Started, Disposed, TimingEnabled;
+        public void EnableWindowsEstimatedTiming()
+        {
+            Assert.False(Prepared);
+            TimingEnabled = true;
+        }
         public ValueTask ConfigureHdrAsync(bool enabled, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
@@ -69,6 +74,266 @@ public sealed class HdrNegotiationTests
         ("versions", JsonData.Value(new[] { 4 })), ("name", "Fixture peer"),
         ("streamRecovery", true), ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 2), ("videoClockVersion", 1),
         ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
+
+    private sealed class UnstartedSelectedAudio : IAudioSource, IWindowsSenderTimingSource
+    {
+        public bool TimingEnabled, Disposed;
+        public JsonNode Configuration => throw new InvalidOperationException("Preparation must not start audio capture.");
+        public void EnableWindowsEstimatedTiming() => TimingEnabled = true;
+        public void BeginTransmission() => throw new InvalidOperationException("Preparation must not mute audio.");
+        public IAsyncEnumerable<AudioPacket> ReadPacketsAsync(CancellationToken token) =>
+            throw new InvalidOperationException("Preparation must not start audio capture.");
+        public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
+    }
+
+    [Theory]
+    [InlineData("av1", false, true, true, VideoClockProtocol.WindowsAv1Sdr, false, true)]
+    [InlineData("av1", false, false, false, null, false, false)]
+    [InlineData("av1", false, false, false, VideoClockProtocol.WindowsHevcHdr10, false, false)]
+    [InlineData("h265", true, true, false, VideoClockProtocol.WindowsHevcHdr10, true, true)]
+    [InlineData("h265", true, false, true, VideoClockProtocol.WindowsHevcHdr10, true, true)]
+    [InlineData("h265", true, true, true, null, true, false)]
+    [InlineData("h265", true, true, true, VideoClockProtocol.WindowsAv1Sdr, true, false)]
+    [InlineData("h265", true, false, false, null, false, true)]
+    [InlineData("h265", false, true, true, null, false, true)]
+    [InlineData("h264", false, true, true, null, false, true)]
+    public async Task SelectedAutoChoosesColorOnceAndRequiresExactCombinationBeforePreparation(
+        string codec, bool nativeEligible, bool nativeReceiver, bool receiverMapping, string? acknowledged,
+        bool expectedHdr, bool mayPrepare)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var notices = new List<string>();
+        var source = new Source
+        {
+            NativeHdrEligible = nativeEligible,
+            Preparation = _ =>
+            {
+                Assert.Contains(notices, notice => notice.StartsWith("Selected sync AUTO:", StringComparison.Ordinal));
+                return Task.CompletedTask;
+            }
+        };
+        var audio = new UnstartedSelectedAudio();
+        var run = new SenderSession().RunAsync(new(IPAddress.Loopback,
+            ((IPEndPoint)listener.LocalEndpoint).Port, "Selected combination fixture", false,
+            Capabilities: new(true, true, true)),
+            new(MaxFps: 60, VideoCodec: codec, EnableAudio: true, AudioCodec: "raw", SyncVideoToAudio: true),
+            source, notices.Add, limit.Token, audio);
+        using var peer = await listener.AcceptTcpClientAsync(limit.Token);
+        var stream = peer.GetStream();
+        var offer = await Wire.ReadAsync(stream, limit.Token);
+        Assert.All(VideoClockProtocol.WindowsCombinations.Names, feature =>
+            Assert.True(OptionalFeatureProtocol.Capabilities(offer.Json()).Supports(feature)));
+        Assert.False(source.Configured);
+        Assert.False(source.Prepared);
+        var response = Hello();
+        response["windowsEstimatedAudioLedPresentationVersion"] = 1;
+        response["receiveCapabilities"] = new HdrReceiverCapabilities(true, nativeReceiver, receiverMapping).WireValue;
+        if (acknowledged is not null)
+            response["optionalFeatures"] = new OptionalFeatureCapabilities(acknowledged).WireValue;
+        await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0, response), limit.Token);
+        if (mayPrepare)
+        {
+            var request = await Wire.ReadAsync(stream, limit.Token);
+            Assert.Equal(MessageType.SessionRequest, request.Type);
+            Assert.Equal(expectedHdr, HdrVideoProtocol.Format(request.Json()).Hdr10);
+            Assert.Equal(codec, request.Json().GetProperty("video").GetProperty("codec").GetString());
+            Assert.True(VideoClockProtocol.IsWindowsSelection(request.Json()));
+            await Wire.WriteAsync(stream, Message.Control(MessageType.Reject, request.Session,
+                JsonData.Object(("code", "BUSY"), ("message", "Fixture complete"))), limit.Token);
+        }
+        var failure = await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(limit.Token));
+        Assert.Equal(!mayPrepare, VideoSyncNegotiationException.Contains(failure));
+        Assert.Equal(mayPrepare ? 1 : 0, source.ConfigureCalls);
+        Assert.Equal(mayPrepare ? 1 : 0, source.PrepareCalls);
+        Assert.Equal(mayPrepare, source.TimingEnabled);
+        Assert.False(source.Started);
+        Assert.True(source.Disposed);
+        Assert.True(audio.Disposed);
+        Assert.False(listener.Pending());
+    }
+
+    [Theory]
+    [InlineData("av1", false, false, true)]
+    [InlineData("h265", true, false, true)]
+    [InlineData("h265", true, true, false)]
+    public async Task MissingSessionCombinationOrColorAcceptanceStopsBeforeCaptureStart(
+        string codec, bool hdr, bool combinationAck, bool colorAck)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var source = new Source { NativeHdrEligible = hdr };
+        var audio = new UnstartedSelectedAudio();
+        var run = new SenderSession().RunAsync(new(IPAddress.Loopback,
+            ((IPEndPoint)listener.LocalEndpoint).Port, "Acceptance fixture", false),
+            new(MaxFps: 60, VideoCodec: codec, EnableAudio: true, AudioCodec: "raw", SyncVideoToAudio: true),
+            source, _ => { }, limit.Token, audio);
+        using var peer = await listener.AcceptTcpClientAsync(limit.Token);
+        var stream = peer.GetStream();
+        var response = Hello();
+        response["windowsEstimatedAudioLedPresentationVersion"] = 1;
+        response["receiveCapabilities"] = new HdrReceiverCapabilities(true, true).WireValue;
+        response["optionalFeatures"] = VideoClockProtocol.WindowsCombinations.WireValue;
+        await ReplyHello(stream, response, limit.Token);
+        var request = await Wire.ReadAsync(stream, limit.Token);
+        Assert.Equal(MessageType.SessionRequest, request.Type);
+        var acceptance = JsonData.Object(("tracks", JsonData.Value(new[] { 1, 2 })),
+            ("mediaToken", new string('A', 64)),
+            ("receiverOptions", ReceiverOptionProtocol.WireValue(new(false, 250, 250))));
+        if (combinationAck) acceptance["optionalFeatures"] = VideoClockProtocol.WindowsCombinations.WireValue;
+        if (colorAck) HdrVideoProtocol.AddFormat(acceptance, source.ColorFormat);
+        await Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, request.Session, acceptance), limit.Token);
+        var error = await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(limit.Token));
+        Assert.Contains(combinationAck ? "color format" : "exact", error.Message);
+        Assert.Equal(1, source.ConfigureCalls);
+        Assert.Equal(1, source.PrepareCalls);
+        Assert.False(source.Started);
+        Assert.True(source.Disposed);
+        Assert.True(audio.Disposed);
+        Assert.False(listener.Pending());
+    }
+
+    [Fact]
+    public async Task SelectedLegacyHdrHelloChoosesSenderToneMappingWithoutReconnecting()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var source = new Source();
+        var audio = new UnstartedSelectedAudio();
+        var run = new SenderSession().RunAsync(new(IPAddress.Loopback,
+            ((IPEndPoint)listener.LocalEndpoint).Port, "Baseline Windows timing fixture", false,
+            Capabilities: new(true, true, true)),
+            new(MaxFps: 60, VideoCodec: "h265", EnableAudio: true, AudioCodec: "raw", SyncVideoToAudio: true),
+            source, _ => { }, limit.Token, audio);
+        using var peer = await listener.AcceptTcpClientAsync(limit.Token);
+        var stream = peer.GetStream();
+        var response = Hello();
+        response["windowsEstimatedAudioLedPresentationVersion"] = 1;
+        await ReplyHello(stream, response, limit.Token);
+        var request = await Wire.ReadAsync(stream, limit.Token);
+        Assert.Equal(MessageType.SessionRequest, request.Type);
+        Assert.False(HdrVideoProtocol.Format(request.Json()).Hdr10);
+        Assert.Equal(1, source.ConfigureCalls);
+        Assert.Equal(1, source.PrepareCalls);
+        await Wire.WriteAsync(stream, Message.Control(MessageType.Reject, request.Session,
+            JsonData.Object(("code", "BUSY"), ("message", "Fixture complete"))), limit.Token);
+        await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(limit.Token));
+        Assert.False(source.Started);
+        Assert.False(listener.Pending());
+    }
+
+    [Fact]
+    public async Task SelectedNativePreparationFailureNeverRetriesAsSdr()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var source = new Source
+        {
+            Preparation = _ => Task.FromException(new VideoSyncEncoderException("Synthetic Main10 preparation failure."))
+        };
+        var audio = new UnstartedSelectedAudio();
+        var run = new SenderSession().RunAsync(new(IPAddress.Loopback,
+            ((IPEndPoint)listener.LocalEndpoint).Port, "No fallback fixture", false),
+            new(MaxFps: 60, VideoCodec: "h265", EnableAudio: true, AudioCodec: "raw", SyncVideoToAudio: true),
+            source, _ => { }, limit.Token, audio);
+        using var peer = await listener.AcceptTcpClientAsync(limit.Token);
+        var response = Hello();
+        response["windowsEstimatedAudioLedPresentationVersion"] = 1;
+        response["receiveCapabilities"] = new HdrReceiverCapabilities(true, true).WireValue;
+        response["optionalFeatures"] = VideoClockProtocol.WindowsCombinations.WireValue;
+        await ReplyHello(peer.GetStream(), response, limit.Token);
+        var error = await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(limit.Token));
+        Assert.True(VideoSyncEncoderException.Contains(error));
+        Assert.True(source.ColorFormat.Hdr10);
+        Assert.Equal(1, source.ConfigureCalls);
+        Assert.Equal(1, source.PrepareCalls);
+        Assert.False(source.Started);
+        Assert.False(listener.Pending());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SelectedDirectSdrColdPreparationUsesOnlyAcknowledgedExtendedSetup(bool extendedAck)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var stop = new CancellationTokenSource();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var elapsed = new Stopwatch();
+        var preparationCompleted = 0;
+        var source = new Source
+        {
+            NativeHdrEligible = false,
+            Preparation = async token =>
+            {
+                elapsed.Start();
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(12), token);
+                    Interlocked.Exchange(ref preparationCompleted, 1);
+                }
+                finally { elapsed.Stop(); }
+            }
+        };
+        var audio = new UnstartedSelectedAudio();
+        var run = new SenderSession().RunAsync(new(IPAddress.Loopback,
+            ((IPEndPoint)listener.LocalEndpoint).Port, "Synthetic preparation fixture", false),
+            new(MaxFps: 60, EnableAudio: true, AudioCodec: "raw", SyncVideoToAudio: true),
+            source, _ => { }, stop.Token, audio);
+        using var peer = await listener.AcceptTcpClientAsync(limit.Token);
+        var stream = peer.GetStream();
+        try
+        {
+            var offer = await Wire.ReadAsync(stream, limit.Token);
+            Assert.Equal(1, offer.Json().GetProperty("hdrVideoVersion").GetInt32());
+            Assert.True(VideoClockProtocol.WindowsEstimatedCapability(offer.Json()));
+            Assert.False(source.Prepared);
+            Assert.False(source.TimingEnabled);
+            Assert.False(audio.TimingEnabled);
+            var response = Hello();
+            response["windowsEstimatedAudioLedPresentationVersion"] = 1;
+            if (extendedAck) response["receiveCapabilities"] = HdrReceiverCapabilities.None.WireValue;
+            await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0, response), limit.Token);
+            await source.PreparationStarted.Task.WaitAsync(limit.Token);
+            Assert.True(source.TimingEnabled);
+            Assert.True(audio.TimingEnabled);
+            if (extendedAck)
+            {
+                var request = await Wire.ReadAsync(stream, limit.Token);
+                Assert.Equal(MessageType.SessionRequest, request.Type);
+                Assert.True(elapsed.Elapsed > TimeSpan.FromSeconds(10));
+                Assert.Equal(1, Volatile.Read(ref preparationCompleted));
+                Assert.Equal(VideoClockProtocol.WindowsEstimatedProfile,
+                    request.Json().GetProperty("videoClock").GetProperty("sourceTiming").GetString());
+                await Wire.WriteAsync(stream, Message.Control(MessageType.Reject, request.Session,
+                    JsonData.Object(("code", "BUSY"), ("message", "Fixture preparation complete"))), limit.Token);
+                var failure = await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(limit.Token));
+                Assert.Contains("Fixture preparation complete", failure.Message);
+            }
+            else
+            {
+                var failure = await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(limit.Token));
+                Assert.Contains("10 seconds", failure.ToString());
+                Assert.Equal(0, Volatile.Read(ref preparationCompleted));
+                await Assert.ThrowsAsync<EndOfStreamException>(() => Wire.ReadAsync(stream, limit.Token).AsTask());
+            }
+            Assert.False(source.Started);
+            Assert.True(source.PreparationRetired.Task.IsCompletedSuccessfully);
+            Assert.True(source.Disposed);
+            Assert.True(audio.Disposed);
+            Assert.False(listener.Pending());
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await run.WaitAsync(limit.Token); } catch (IOException) { }
+        }
+    }
 
     private static async Task ReplyHello(NetworkStream stream, JsonObject response, CancellationToken token)
     {

@@ -9,6 +9,8 @@
     <Compile Include="..\..\src\RedrainCast.Send.Media\AudioCaptureThread.cs" Link="AudioCaptureThread.cs" />
     <Compile Include="..\..\src\RedrainCast.Send.Media\AudioInterop.cs" Link="AudioInterop.cs" />
     <Compile Include="..\..\src\RedrainCast.Send.Media\FFmpegAudioEncoder.cs" Link="FFmpegAudioEncoder.cs" />
+    <Compile Include="..\..\src\RedrainCast.Send.Media\ProcessVideoSource.cs" Link="ProcessVideoSource.cs" />
+    <Compile Include="..\..\src\RedrainCast.Send.Media\OwnedProcessJob.cs" Link="OwnedProcessJob.cs" />
     <Compile Include="..\..\src\RedrainCast.Receive.Media\AudioDecoder.cs" Link="ReceiverAudioDecoder.cs" />
     <Compile Include="..\..\src\RedrainCast.Receive.Media\NativeRuntime.cs" Link="ReceiverNativeRuntime.cs" />
     <Compile Include="..\..\src\Shared\MediaThreadScheduling.cs" Link="MediaThreadScheduling.cs" />
@@ -24,8 +26,11 @@
     <None Include="..\..\src\RedrainCast.Send.Media\WindowsVideoSource.cs" Link="fixtures\WindowsVideoSource.cs.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\RedrainCast.Send.Media\CaptureFrameSession.cs" Link="fixtures\CaptureFrameSession.cs.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\RedrainCast.Send.Media\HardwareEncoder.cs" Link="fixtures\HardwareEncoder.cs.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\RedrainCast.Send.Media\GpuSurfacePool.cs" Link="fixtures\GpuSurfacePool.cs.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\RedrainCast.Send.Media\MediaDiagnostics.cs" Link="fixtures\MediaDiagnostics.cs.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\RedrainCast.Send.Media\ProcessVideoSource.cs" Link="fixtures\ProcessVideoSource.cs.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\RedrainCast.Send.Media\WorkerVideoSource.cs" Link="fixtures\WorkerVideoSource.cs.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\RedrainCast.Send.Media\CaptureWorker.cs" Link="fixtures\CaptureWorker.cs.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="fixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\native\$(ReceiverRuntimeIdentifier)\avcodec-61.dll;..\..\native\$(ReceiverRuntimeIdentifier)\avutil-59.dll;..\..\native\$(ReceiverRuntimeIdentifier)\swresample-5.dll"
              Link="native\$(ReceiverRuntimeIdentifier)\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

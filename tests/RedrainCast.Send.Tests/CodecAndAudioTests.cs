@@ -2,7 +2,9 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Text.Json;
 using RedrainCast.Send.Core;
+using RedrainCast.Protocol;
 using Xunit;
+using Av1Stream = RedrainCast.Receive.Core.Av1Stream;
 
 namespace RedrainCast.Send.Tests;
 
@@ -69,6 +71,171 @@ public sealed class CodecAndAudioTests
         bits.Add(3, 4); bits.Add(3, 4); bits.Add(15, 4); bits.Add(15, 4);
         var payload = bits.Bytes();
         return [0x0a, (byte)payload.Length, .. payload];
+    }
+
+    private static byte[] Av1SyncConfiguration(uint profile = 0, bool depth = false, bool mono = false,
+        uint primaries = 1, uint transfer = 1, uint matrix = 1, uint chromaPosition = 0)
+    {
+        var bits = new Bits();
+        bits.Add(profile, 3); bits.Add(0, 1); bits.Add(0, 1);
+        bits.Add(0, 1); bits.Add(0, 1); bits.Add(0, 5); bits.Add(0, 12); bits.Add(0, 5);
+        bits.Add(3, 4); bits.Add(3, 4); bits.Add(15, 4); bits.Add(15, 4);
+        bits.Add(0, 1); bits.Add(0, 3); bits.Add(0, 4); bits.Add(0, 1); bits.Add(0, 1); bits.Add(0, 1);
+        bits.Add(0, 3); bits.Add(depth ? 1u : 0u, 1); bits.Add(mono ? 1u : 0u, 1);
+        bits.Add(1, 1); bits.Add(primaries, 8); bits.Add(transfer, 8); bits.Add(matrix, 8);
+        bits.Add(0, 1); bits.Add(chromaPosition, 2); bits.Add(0, 1); bits.Add(0, 1);
+        bits.Add(1, 1);
+        var payload = bits.Bytes();
+        return [0x0a, (byte)payload.Length, .. payload];
+    }
+
+    [Theory]
+    [InlineData(0, false, false, 1, 1, 1, 0, true)]
+    [InlineData(1, false, false, 1, 1, 1, 0, false)]
+    [InlineData(0, true, false, 1, 1, 1, 0, false)]
+    [InlineData(0, false, true, 1, 1, 1, 0, false)]
+    [InlineData(0, false, false, 1, 13, 0, 0, false)]
+    [InlineData(0, false, false, 9, 16, 9, 0, false)]
+    [InlineData(0, false, false, 9, 18, 9, 0, false)]
+    [InlineData(0, false, false, 1, 1, 1, 3, false)]
+    public void SelectedAv1ConfigurationUsesTheActualReceiverContract(uint profile, bool depth, bool mono,
+        uint primaries, uint transfer, uint matrix, uint chromaPosition, bool valid)
+    {
+        var config = Av1SyncConfiguration(profile, depth, mono, primaries, transfer, matrix, chromaPosition);
+        if (valid)
+        {
+            Av1Bitstream.ValidateConfiguration(config, 16, 16);
+            Av1Stream.ValidateConfiguration(config, 16, 16);
+            Assert.Equal(config, Av1Bitstream.Configuration([0x81, 0, 0x0c, 0, .. config]));
+        }
+        else
+        {
+            Assert.Throws<Av1BitstreamException>(() => Av1Bitstream.ValidateConfiguration(config, 16, 16));
+            Assert.Throws<RedrainCast.Receive.Core.ProtocolException>(() => Av1Stream.ValidateConfiguration(config, 16, 16));
+        }
+    }
+
+    [Fact]
+    public void SelectedAv1DoesNotNormalizeAwayDuplicateOrMalformedConfiguration()
+    {
+        var config = Av1SyncConfiguration();
+        Assert.Throws<Av1BitstreamException>(() => Av1Bitstream.Configuration([.. config, .. config]));
+        Assert.Throws<Av1BitstreamException>(() => Av1Bitstream.Configuration([0x81, 0, 0x4c, 0, .. config]));
+        Assert.Throws<Av1BitstreamException>(() => Av1Bitstream.ValidateConfiguration(config[..^1], 16, 16));
+        Assert.Throws<Av1BitstreamException>(() => Av1Bitstream.ValidateConfiguration(config, 32, 16));
+        var old = Av1Configuration(false);
+        Av1.ValidateConfiguration(old, 16, 16);
+        Assert.Throws<Av1BitstreamException>(() => Av1Bitstream.ValidateConfiguration(old, 16, 16));
+    }
+
+    [Theory]
+    [InlineData("32021001", true, true)]
+    [InlineData("32023001", true, false)]
+    [InlineData("1A0110220101", true, true)]
+    [InlineData("320110", false, false)]
+    [InlineData("1A0110", false, false)]
+    [InlineData("1A01102200", false, false)]
+    [InlineData("2201011A0110", false, false)]
+    [InlineData("32021001220101", false, false)]
+    [InlineData("320210013A0110", false, false)]
+    [InlineData("320210011200", false, false)]
+    [InlineData("3202100132021001", false, false)]
+    [InlineData("32028001", false, false)]
+    [InlineData("32020001", false, false)]
+    [InlineData("320210", false, false)]
+    [InlineData("3608021001", false, false)]
+    [InlineData("4A0110", false, false)]
+    public void SelectedAv1RejectsHeaderOnlyPartialLayeredHiddenAndMixedPictures(string hex, bool valid, bool key)
+    {
+        var data = Convert.FromHexString(hex);
+        var config = Av1SyncConfiguration();
+        if (valid)
+        {
+            Assert.Equal(key, Av1Bitstream.ValidateFrame(data, config, selected: true));
+            Assert.Equal(key, Av1Stream.ValidateFrame(data, config));
+            Assert.Equal(key, Av1.IsKeyFrame(data, config));
+        }
+        else Assert.Throws<Av1BitstreamException>(() => Av1Bitstream.ValidateFrame(data, config, selected: true));
+    }
+
+    [Fact]
+    public void SelectedAv1ChecksEverySequenceHeaderWithoutChangingIndependentAdmission()
+    {
+        var config = Av1SyncConfiguration();
+        byte[] key = [0x32, 2, 0x10, 1];
+        Assert.True(Av1Bitstream.ValidateFrame([.. config, .. key], config, selected: true));
+        byte[] duplicate = [.. config, .. config, .. key];
+        Assert.Throws<Av1BitstreamException>(() => Av1Bitstream.ValidateFrame(duplicate, config, selected: true));
+        VideoBitstream.ValidateFrame("av1", duplicate, config);
+        byte[] changed = [.. Av1SyncConfiguration(transfer: 6), .. key];
+        Assert.Throws<Av1BitstreamException>(() => Av1Bitstream.ValidateFrame(changed, config, selected: true));
+    }
+
+    [Fact]
+    public void SelectedAv1RequiresAnInitialKeyAfterExactNativeTimestampQualificationButAllowsLaterInterFrames()
+    {
+        var identity = EncoderCompatibility.BeginWindowsTimingVerification("av1", false, "Test MFT", 0x10de, 0, null);
+        identity.Submitted(123_456_789);
+        identity.ObserveOutput(123_456_789);
+        identity.Complete(123_456_789);
+        var configuration = Av1SyncConfiguration();
+        byte[] key = [0x32, 2, 0x10, 1];
+        byte[] inter = [0x32, 2, 0x30, 1];
+        var error = Assert.Throws<VideoSyncEncoderException>(() =>
+            VideoBitstream.ValidateSelectedAv1Output(inter, configuration, 16, 16, initial: true));
+        Assert.True(VideoSyncEncoderException.Contains(new IOException("Worker wrapper", error)));
+        VideoBitstream.ValidateSelectedAv1Output(key, configuration, 16, 16, initial: true);
+        VideoBitstream.ValidateSelectedAv1Output(inter, configuration, 16, 16, initial: false);
+        VideoBitstream.ValidateFrame("av1", inter, configuration);
+    }
+
+    private static byte[] PaddedAv1Configuration(int payloadBytes)
+    {
+        var configuration = Av1SyncConfiguration();
+        var payload = new byte[payloadBytes];
+        configuration.AsSpan(2).CopyTo(payload);
+        var header = new List<byte> { 0x0a };
+        var remaining = payloadBytes;
+        do
+        {
+            var part = remaining & 127;
+            remaining >>= 7;
+            header.Add((byte)(part | (remaining == 0 ? 0 : 128)));
+        } while (remaining != 0);
+        return [.. header, .. payload];
+    }
+
+    [Theory]
+    [InlineData(4 * 1024 - 3, true)]
+    [InlineData(4 * 1024 - 2, false)]
+    [InlineData(50 * 1024 - 4, false)]
+    [InlineData(65_537 - 4, false)]
+    public async Task SelectedAv1CsdBudgetCoversBothWorkerPipeAndFullBase64ControlEnvelope(int payloadBytes, bool accepted)
+    {
+        var configuration = PaddedAv1Configuration(payloadBytes);
+        byte[] key = [0x32, 2, 0x10, 1];
+        Av1Stream.ValidateConfiguration(configuration, 16, 16);
+        var envelope = JsonData.Object(("codec", "av1"), ("width", 3840), ("height", 3840),
+            ("csd", JsonData.Value(new[] { Convert.ToBase64String(configuration) })), ("incarnation", int.MaxValue));
+        var payload = JsonData.Bytes(envelope);
+        if (!accepted)
+        {
+            Assert.Throws<VideoSyncEncoderException>(() =>
+                VideoBitstream.ValidateSelectedAv1Output(key, configuration, 16, 16, initial: true));
+            if (configuration.Length == 50 * 1024)
+            {
+                Assert.True(configuration.Length < 65536);
+                Assert.True(payload.Length > 65536);
+            }
+            return;
+        }
+        Assert.Equal(4 * 1024, configuration.Length);
+        VideoBitstream.ValidateSelectedAv1Output(key, configuration, 16, 16, initial: true);
+        Assert.InRange(payload.Length, 1, 65536);
+        using var pipe = new MemoryStream();
+        await new PacketPipeWriter(pipe, 16, 16).WriteAsync(new(key, 123, configuration), CancellationToken.None);
+        using var control = new MemoryStream();
+        await Wire.WriteAsync(control, new(MessageType.StreamConfig, 1, 1, 1, -1, 0, payload), CancellationToken.None);
     }
 
     [Theory]

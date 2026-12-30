@@ -3,6 +3,10 @@
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="..\RedrainCast.Protocol\RedrainCast.Protocol.csproj"/></ItemGroup>
-  <ItemGroup><InternalsVisibleTo Include="RedrainCast.Receive.Tests" /></ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="RedrainCast.Receive.Tests" />
+    <InternalsVisibleTo Include="RedrainCast.Receive.Audio.Tests" />
+    <InternalsVisibleTo Include="RedrainCast.Receive.Video.Tests" />
+  </ItemGroup>
   <ItemGroup><Compile Include="..\Shared\MediaLaneThread.cs" Link="MediaLaneThread.cs" /></ItemGroup>
 </Project>

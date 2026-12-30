@@ -133,14 +133,15 @@
   <data name="StatisticsVideo" xml:space="preserve"><value>ВИДЕОПОТОК</value></data>
   <data name="StatisticsAudioSync" xml:space="preserve"><value>ЗВУК И СИНХРОНИЗАЦИЯ</value></data>
   <data name="StatisticsColumnChannel" xml:space="preserve"><value>Канал</value></data>
-  <data name="StatisticsColumnQueued" xml:space="preserve"><value>В очереди</value></data>
-  <data name="StatisticsColumnSpan" xml:space="preserve"><value>Интервал</value></data>
+  <data name="StatisticsColumnPackets" xml:space="preserve"><value>Пакеты</value></data>
+  <data name="StatisticsColumnSpan" xml:space="preserve"><value>Интервал мс</value></data>
+  <data name="StatisticsColumnSize" xml:space="preserve"><value>Размер KiB</value></data>
   <data name="StatisticsColumnLastActivity" xml:space="preserve"><value>Посл. активн.</value></data>
   <data name="StatisticsColumnRTT" xml:space="preserve"><value>RTT</value><comment>Round-trip time.</comment></data>
   <data name="StatisticsClockNote" xml:space="preserve"><value>Положительная рассинхронизация = видео опережает звук · Наблюдаемый пик определяется по замерам с частотой 1 Гц.</value></data>
   <data name="StatisticsCompactClockNote" xml:space="preserve"><value>Исх. PTS: + = видео опережает звук; пик замеров 1 Гц; не сквозная задержка</value><comment>PTS = presentation timestamp. Keep timing semantics and + sign.</comment></data>
   <data name="StatisticsLatencyNote" xml:space="preserve"><value>Исходные временные метки · не сквозная задержка</value></data>
-  <data name="StatisticsQueueNote" xml:space="preserve"><value>Очереди закодированных данных: ожидающие пакеты · итоги: эпоха/поколение</value></data>
+  <data name="StatisticsQueueNote" xml:space="preserve"><value>Очереди закодированных данных: ожидающие пакеты; текущее (пик) / предел · итоги: эпоха/поколение</value></data>
   <data name="Statistics_receivedFps" xml:space="preserve"><value>Получено, кадр/с</value></data>
   <data name="Statistics_decodedFps" xml:space="preserve"><value>Декод., кадр/с</value></data>
   <data name="Statistics_presentedFps" xml:space="preserve"><value>Выведено, кадр/с</value></data>
@@ -242,4 +243,13 @@
   <data name="AudioCodec" xml:space="preserve"><value>Аудиокодек</value></data>
   <data name="AudioBitrate" xml:space="preserve"><value>Битрейт кодированного аудио (16-512 kbps)</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Выберите AAC или Opus и введите битрейт аудио от 16 до 512 kbps (до трёх знаков после запятой).</value></data>
+  <data name="SyncVideoToAudio" xml:space="preserve"><value>Синхронизировать видео со звуком</value></data>
+  <data name="SyncVideoToAudioHint" xml:space="preserve"><value>По умолчанию выключено. Применяется к следующей трансляции экрана со звуком; отдельные дорожки остаются независимыми.</value></data>
+  <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Профиль времени источника Windows ещё не согласован. Отключите синхронизацию видео со звуком, чтобы отправлять экран и звук независимо, или отправляйте только одну дорожку.</value></data>
+  <data name="Statistics_videoClock" xml:space="preserve"><value>Видеочасы</value></data>
+  <data name="VideoClockFollowingAudio" xml:space="preserve"><value>Следует за звуком</value></data>
+  <data name="VideoClockWaitingForAudio" xml:space="preserve"><value>Ожидание звука</value></data>
+  <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>Данные времени недоступны</value></data>
+  <data name="VideoClockAudioLost" xml:space="preserve"><value>Звук потерян</value></data>
+  <data name="VideoClockIndependent" xml:space="preserve"><value>Независимые</value></data>
 </root>

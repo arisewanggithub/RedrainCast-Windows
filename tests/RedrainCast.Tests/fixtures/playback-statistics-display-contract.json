@@ -1,5 +1,5 @@
 {
-  "displayContractVersion": 2,
+  "displayContractVersion": 3,
   "wireContractChanged": false,
   "title": "Playback statistics",
   "kpis": [
@@ -24,7 +24,8 @@
         { "id": "rotation", "label": "Rotation", "meaning": "Applied degrees and requested orientation." },
         { "id": "videoBitrate", "label": "Video bitrate", "unit": "Mbps", "meaning": "Received video payload over the sample interval." },
         { "id": "configuredVideoBitrate", "label": "Configured bitrate", "unit": "Mbps", "meaning": "Configured video target, not measured throughput." },
-        { "id": "networkLoss", "label": "Network loss", "meaning": "N/A unless actually measured; TCP/render skips do not measure it." }
+        { "id": "networkLoss", "label": "Network loss", "meaning": "N/A unless actually measured; TCP/render skips do not measure it." },
+        { "id": "videoClock", "label": "Video clock", "meaning": "Independent unless explicitly selected. Following audio requires fresh played-source timing; otherwise selected ordinary video waits without independent fallback." }
       ]
     },
     {
@@ -44,16 +45,16 @@
   ],
   "connections": {
     "title": "CONNECTIONS & QUEUES",
-    "columns": ["Channel", "Queued", "Span", "Last activity", "RTT"],
+    "columns": ["Channel", "Packets", "Span ms", "Size KiB", "Last activity", "RTT"],
     "rows": ["Video", "Audio", "Control"],
     "mediaQueueScope": "Encoded waiting packets only, excluding dequeued/in-flight codec work. Does not alter media admission limits or inclusive diagnostic counters.",
-    "mediaQueued": "Packet count and payload bytes.",
+    "mediaQueued": "Separate waiting packet count and payload size in KiB; current (session peak) / admission cap. Shared byte budgets have no displayed per-lane cap.",
     "mediaSpan": "PTS range of the encoded waiting packets, in ms.",
     "mediaLastActivity": "Monotonic age since the last valid media packet received; not queue oldest-admission age.",
     "controlLastActivity": "Monotonic age since last valid control message.",
     "controlRtt": "Only a matching reply to a locally generated nonce with a locally recorded send timestamp.",
-    "notApplicable": "Control Queued/Span and media RTT display an em dash.",
-    "footnote": "Encoded queues: waiting packets"
+    "notApplicable": "Control Packets/Span/Size and media RTT display an em dash.",
+    "footnote": "Encoded queues: waiting packets; current (peak) / cap"
   },
   "footer": ["State", "Generation", "Playback epoch", "Occluded"],
   "notes": [

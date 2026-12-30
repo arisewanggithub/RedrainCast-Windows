@@ -1,7 +1,27 @@
+using RedrainCast.Protocol;
+
 namespace RedrainCast.Send.Core;
 
 public static class VideoBitstream
 {
+    // At most 5,464 base64 characters, or 32,784 bytes even if every character is JSON-escaped.
+    // This leaves over 31 KiB for the fixed SDR envelope and also fits the 64 KiB binary pipe.
+    public const int MaximumSelectedAv1ConfigurationBytes = 4 * 1024;
+
+    public static void ValidateSelectedAv1Output(byte[] data, byte[] configuration, int width, int height, bool initial)
+    {
+        if (configuration.Length > MaximumSelectedAv1ConfigurationBytes)
+            throw new VideoSyncEncoderException("Selected AV1 configuration exceeds the 4 KiB transport-safe CSD budget.");
+        try
+        {
+            Av1Bitstream.ValidateConfiguration(configuration, width, height);
+            var key = Av1Bitstream.ValidateFrame(data, configuration, selected: true);
+            if (initial && !key)
+                throw new VideoSyncEncoderException("Selected AV1 initial output must be an actual keyframe before configuration or pictures are released.");
+        }
+        catch (Av1BitstreamException error) { throw new VideoSyncEncoderException(error.Message, error); }
+    }
+
     public static bool HasConfiguration(string codec, byte[] bytes) => codec switch
     {
         "h264" => AnnexB.Units(bytes).Any(unit => (unit[0] & 31) is 7 or 8),

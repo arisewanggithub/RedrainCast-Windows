@@ -8,6 +8,7 @@ public sealed record AudioPacket(byte[] Data, long PtsUs)
     public ulong? PcmFramePosition { get; init; }
     public bool PcmDiscontinuityChecked { get; init; }
     public bool? EncoderEpochFirstAccessUnit { get; init; }
+    public CodedAudioTiming? CodedTiming { get; init; }
     internal CaptureAudioEvidence? CaptureEvidence { get; init; }
 }
 

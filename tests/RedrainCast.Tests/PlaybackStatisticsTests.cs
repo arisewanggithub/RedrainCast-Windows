@@ -190,7 +190,8 @@ public sealed class PlaybackStatisticsTests
         Assert.Contains("Discarded PCM: 20.0 (+N/A) ms", text);
         Assert.Contains("Network loss: N/A", text);
         Assert.Contains("not end-to-end latency", text);
-        Assert.Contains("Control: — / — / N/A / N/A", text);
+        Assert.Contains("Channel | Packets | Span ms | Size KiB | Last activity | RTT", text);
+        Assert.Contains("Control | — | — | — | N/A | N/A", text);
     }
 
     [Fact]

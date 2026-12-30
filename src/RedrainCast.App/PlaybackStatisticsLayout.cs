@@ -32,6 +32,8 @@ public sealed partial class MainWindow
     private static readonly Brush StatisticsSecondary = new SolidColorBrush(Color.FromArgb(255, 184, 203, 229));
     private static readonly Brush StatisticsBlue = new SolidColorBrush(Color.FromArgb(255, 112, 199, 255));
     private static readonly Brush StatisticsAmber = new SolidColorBrush(Color.FromArgb(255, 255, 190, 69));
+    private static readonly string[] StatisticsConnectionColumnKeys = ["StatisticsColumnChannel",
+        "StatisticsColumnPackets", "StatisticsColumnSpan", "StatisticsColumnSize", "StatisticsColumnLastActivity", "StatisticsColumnRTT"];
 
     private TextBlock StatisticsText(string text, string? id = null, bool heading = false, string? key = null)
     {
@@ -145,24 +147,33 @@ public sealed partial class MainWindow
         PlaybackStatsPanel.Children.Add(statisticsLatencyNote);
         StatisticsRule();
         PlaybackStatsPanel.Children.Add(StatisticsText(PlaybackStatisticsDisplay.ConnectionsTitle, heading: true, key: "StatisticsConnections"));
-        var table = StatisticsGrid(new(0.8, GridUnitType.Star), new(1.8, GridUnitType.Star),
-            new(1, GridUnitType.Star), new(1.2, GridUnitType.Star), new(0.8, GridUnitType.Star));
+        var table = StatisticsGrid(star, new(1.5, GridUnitType.Star), new(1.9, GridUnitType.Star),
+            new(2.2, GridUnitType.Star), new(1.35, GridUnitType.Star), star);
         for (var column = 0; column < PlaybackStatisticsDisplay.ConnectionColumns.Length; column++)
         {
             var header = StatisticsText(PlaybackStatisticsDisplay.ConnectionColumns[column],
-                key: new[] { "StatisticsColumnChannel", "StatisticsColumnQueued", "StatisticsColumnSpan", "StatisticsColumnLastActivity", "StatisticsColumnRTT" }[column]);
+                key: StatisticsConnectionColumnKeys[column]);
             header.TextAlignment = column == 0 ? TextAlignment.Left : TextAlignment.Right;
+            header.TextWrapping = TextWrapping.Wrap;
             StatisticsPlace(table, header, 0, column);
         }
         for (var row = 0; row < display.Connections.Count; row++)
         {
-            StatisticsPlace(table, StatisticsText(display.Connections[row].Channel,
-                key: new[] { "ChannelVideo", "ChannelAudio", "ChannelControl" }[row]), row + 1, 0);
-            for (var column = 1; column < 5; column++)
-                StatisticsPlace(table, StatisticsText("", $"connection.{row}.{column}"), row + 1, column);
+            var channel = StatisticsText(display.Connections[row].Channel,
+                key: new[] { "ChannelVideo", "ChannelAudio", "ChannelControl" }[row]);
+            channel.TextWrapping = TextWrapping.Wrap;
+            StatisticsPlace(table, channel, row + 1, 0);
+            for (var column = 1; column < StatisticsConnectionColumnKeys.Length; column++)
+            {
+                var value = StatisticsText("", $"connection.{row}.{column}");
+                value.TextWrapping = TextWrapping.Wrap;
+                StatisticsPlace(table, value, row + 1, column);
+            }
         }
         PlaybackStatsPanel.Children.Add(table);
-        PlaybackStatsPanel.Children.Add(StatisticsText("", key: "StatisticsQueueNote"));
+        var queueNote = StatisticsText("", key: "StatisticsQueueNote");
+        queueNote.TextWrapping = TextWrapping.Wrap;
+        PlaybackStatsPanel.Children.Add(queueNote);
         StatisticsRule();
         var footer = StatisticsGrid(GridLength.Auto, star, star, star);
         statisticsFooter = footer;
@@ -204,8 +215,9 @@ public sealed partial class MainWindow
         for (var row = 0; row < display.Connections.Count; row++)
         {
             var c = display.Connections[row];
-            var values = new[] { c.Queued, c.Span, c.LastActivity, c.Rtt };
-            for (var column = 1; column < 5; column++) statisticsValues[$"connection.{row}.{column}"].Text = values[column - 1];
+            var values = new[] { c.Packets, c.Span, c.Size, c.LastActivity, c.Rtt };
+            for (var column = 0; column < values.Length; column++)
+                statisticsValues[$"connection.{row}.{column + 1}"].Text = values[column];
         }
         FitStatisticsPanel();
         PlaybackStatsOverlay.Visibility = Visibility.Visible;

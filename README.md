@@ -103,8 +103,15 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
   retained. A Windows receiver provides a Stop button on its audio-only status card.
   The receiver uses a native, translucent, click-through statistics panel, separate
   from the home-page scroll area: four rate KPIs, right-aligned video/audio values,
-  a five-column connections table, and a session footer. Text is 16 DIP normally
-  and at least 14 DIP in compact windows; very large numbers use scientific
+  a six-column connections table, and a session footer. Packet count, span in ms,
+  and payload size in KiB describe waiting encoded packets only. Span is the range
+  of packet-start PTS values, not buffered duration. Each shows current (peak) / cap;
+  peaks are exact for the receive queue's session lifetime, including between overlay
+  samples and across lane recovery. Caps are admission ceilings, not remaining
+  capacity: entry and independent byte ceilings can also be occupied by in-flight
+  or retained work. Shared byte budgets are not per-lane caps and show N/A.
+  Last activity and control RTT keep their existing meanings. Text is 16 DIP normally
+  and at least 14 DIP in compact windows; very large metrics can use scientific
   notation (earlier in compact mode), not smaller text. Exact totals remain in
   the typed snapshot. It refreshes once per second from cached snapshots.
   Zero FPS on static content is not by itself a health warning. Skipped · recent
@@ -137,12 +144,316 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
 The development protocol is SCPY v4 only. Discovery advertises version 4,
 HELLO offers exactly `[4]`, and control and media packets use v4 framing.
 Older v3 builds are rejected; there is no version negotiation or fallback.
-Dual-track sessions require negotiated stream-recovery v2 and independent
-video-clock v1. Enabled tracks require negotiated receiver queue limits.
+Dual-track sessions require negotiated stream-recovery v2 and video-clock v1.
+Independent presentation remains the default. Enabled tracks require negotiated receiver queue limits.
 Single-track sessions do not select the dual-track video-clock mode.
 Protocol selection is not a testing switch: ordinary casts also use v4.
 Deliberate lane replacement and fault-injection tests remain explicit test
 operations, not automatic test activation in the app.
+
+### Optional video following audio
+
+The sender's **Video → Sync video to audio** checkbox defaults off and is saved
+for the next screen-and-audio cast. Single-track casts stay independent.
+Windows sender selection uses the separate exact capability
+`windowsEstimatedAudioLedPresentationVersion:1` and
+`sourceTiming:"windows-wgc-process-loopback-estimated-pcm-v1"`. This is additive
+to V4, recovery v2, audio recovery COMMIT revision 2 and video clock v1;
+an Android estimated-v2 ACK is not a substitute. Missing base features or
+Windows support fails before capture/media setup, without downgrade, a hidden
+override, or independent fallback. Current Android peers do not support this
+new Windows profile. Missing selected-profile prerequisites use the localized
+Sync video to audio unavailable action, not address/network troubleshooting;
+malformed protocol replies and actual network failures retain their classification.
+Known acknowledgement fields are shape-validated before selected compatibility,
+so a missing Windows ACK cannot hide a malformed capability.
+Selected direct preparation honors a validated existing extended-setup ACK
+with the established 45-second setup/30-second preparation limits. Without that
+ACK the remaining HELLO budget applies; Nearby setup budgets are unchanged.
+
+Windows selected sync accepts the existing WGC paths below without a timing
+vendor, device or Media Foundation CLSID allowlist:
+
+| Actual WGC source | Encoded output | Additional live combination agreement |
+| --- | --- | --- |
+| SDR | H.264 / HEVC SDR | Existing Windows timing v1 only |
+| SDR | AV1 Profile 0, 8-bit 4:2:0 SDR | `videoClock.windows.av1.sdr.v1` |
+| HDR display | HEVC Main10 HDR10 | `videoClock.windows.hevc.hdr10.v1` and existing usable HDR-v1 negotiation |
+| HDR display/window | H.264 / HEVC sender-tone-mapped SDR | Existing Windows timing v1 only (identical SDR wire output) |
+
+The two additive exact, case-sensitive versioned feature IDs use the existing
+bounded `optionalFeatures` HELLO intersection and SESSION_ACCEPT envelope.
+Base Windows timing plus HDR-v1 does **not** imply either combination.
+The sender requires the selected combination in both its live offer and the
+receiver's live HELLO ACK **before** capture preparation, START or SESSION_REQUEST,
+then requires it again in SESSION_ACCEPT before capture starts. Receiver request
+admission and actual factory/playback support enforce the same intersection.
+Discovery is never agreement. Old Windows timing-v1 peers remain usable for
+H.264/HEVC SDR output, including sender tone mapping; Android behavior and the
+Windows v1 timing layout are unchanged.
+
+AUTO chooses native versus SDR output once from that live HELLO and the existing
+initial native-HDR eligibility (whole HDR display, HEVC/P010 hardware candidate).
+A receiver with usable HDR-to-SDR mapping can receive native HDR10 even without an
+HDR display. If HDR is truly unusable or native sending was not initially eligible,
+the sender reports intended sender tone mapping before its single configuration/
+preparation; this is initial AUTO policy, not failure fallback. If otherwise
+selected native HDR lacks its exact combination ACK, or native acceptance,
+preparation or runtime fails, sharing stops without switching codec/color.
+Selected source-mode/texture transitions that invalidate AV1 SDR or native HDR
+also fail explicitly. Qualcomm AV1 (both vendor IDs), all HDR-source AV1,
+AV1 HDR and non-WGC timing sources remain excluded.
+
+Enumeration,
+hardware registration and the existing asynchronous D3D11/format/low-latency
+checks still apply, but do not establish timing eligibility. Every selected
+encoder must preserve exact native 100-ns submitted/output timestamp identity
+for every picture before exposing encoded video or its initial configuration.
+Missing CLSID metadata is diagnostic, not a substitute timing test or rejection.
+Selected AV1 additionally uses the receiver's shared sequence/configuration and
+displayed-frame/OBU validation at the actual encoder output boundary, before
+releasing configuration or media. It rejects unsupported depth, profile, color,
+spatial layers, duplicate headers, missing/empty tile framing, truncated OBUs,
+hidden/show-existing frames and mixed or misordered pictures; independent sender
+admission remains unchanged. The initial selected AV1 output must be an actual
+keyframe. Its canonical CSD is limited to 4 KiB before release: at most 5,464
+base64 characters (32,784 bytes even with worst-case JSON escaping), leaving over
+31 KiB for the fixed SDR configuration envelope within the 65,536-byte control
+limit, and also fitting the worker pipe's binary CSD limit.
+These failures retain the typed selected encoder cause. This is framing and
+configuration validation, not full tile entropy validation; decoder-level
+bitstream validation still applies.
+An incompatible encoder fails explicitly at runtime without independent fallback
+or timestamp repair. In selected dual-track sync, this is a session-terminal
+`CAPTURE_FAILED` even when audio is healthy; both tracks stop. Such failures retain
+their typed encoder cause and use the normal localized action/details
+plumbing, not the generic network-troubleshooting message.
+Isolated capture workers identify these faults with an exact bounded internal
+failure reason; source closure, private-memory limits and unrelated worker failures
+do not become encoder/timestamp incompatibilities merely because sync is selected.
+The typed reason is emitted before video retirement, and primary/cleanup failures
+are aggregated. A separately retained reason survives watchdog cancellation and
+is reconciled after a bounded diagnostic drain, retaining watchdog detail.
+Reasons latch before diagnostic observers run; observer and shutdown errors are
+aggregated with the primary failure rather than replacing its typed cause.
+Final worker-state reconciliation also runs after successful forced retirement,
+so a received late reason cannot be lost merely because shutdown returned success.
+Shutdown itself owns this bounded final drain and reconciliation, including
+pre-START disposal without a frame iterator; a failed Stop diagnostic cannot
+prevent reason parsing, and a successful Stop without a reason remains successful.
+Only the admitted one-shot read owner can retire its capture worker.
+After the first diagnostic-observer fault, the parent keeps draining and parsing
+stderr while retaining that fault; WGC channel, reporter and final-diagnostic
+failures are combined without replacing the original capture failure.
+The WGC worker also owns its capture failure independently of channel reads:
+reporter cancellation cannot hide a later capture error, and joining/disposing
+the worker retains shared causes once without changing normal user Stop.
+WASAPI Process_Loopback output capture retains RAW/Opus/AAC mapping. The WGC
+AV1 SDR, native HEVC HDR10 and sender-tone-mapped SDR combinations follow the
+matrix and exact live agreement above; AV1 HDR, HDR-source AV1 and
+non-WGC/synthetic profile sources remain unsupported for selected sync.
+Selected GPU converter creation/conversion capability or format failures retain
+the terminal typed encoder cause, including initial P010 render/view rejection
+or an SDR tone-mapping source transition. No recolor or retry is attempted.
+Queue, watchdog, ordinary source closure and independent failures are not
+reclassified. Lazy selected native P010 surface allocation treats only explicit
+invalid-descriptor (`E_INVALIDARG`) or unsupported (`DXGI_ERROR_UNSUPPORTED`)
+results as typed format failures. Pool exhaustion, recycling, out-of-memory and
+device-removal/reset failures keep their original handling.
+Generic eligibility does not mean every encoder
+will pass, or attest capture continuity. RAW retains each
+captured packet's QPC anchor; captured SILENT frames remain source PCM.
+Forward anchors do not attest continuity or permit extrapolation through
+unmapped spans. Coded audio uses the first captured QPC origin plus delivered
+PCM count, not subsequent QPC correction or a hidden-loss/long-run drift claim.
+
+Selected Windows coded CONFIG requires a canonical positive decimal
+`estimatedSourcePcmOriginUs`, known AAC priming in `1..8192`, or canonical
+OpusHead v1/family 0 with matching actual pre-skip in `0..9600`, delay and
+80-ms preroll. All coded CONFIGs use `audioRecovery:"deferred-v1"`.
+Invalid/missing mapping, including an origin/priming combination mapping AU0
+below zero, fails before READY; Android-v2 omission/unknown-delay
+behavior is not inherited. Initial CONFIG waits for validated O/P/first AU
+within the existing lane deadline. Source mapping is immutable on transport
+replacement; audio capture/encoder/source restarts require a new cast. Video
+recovery may advance its generation on the same lane without restarting audio;
+unchanged video CONFIG replay still requires a newer lane incarnation.
+
+For both Windows AAC and Opus, wire PTS is
+`O + floor((N-P)*1000000/48000)` with checked signed-floor arithmetic.
+The receiver validates the exact sample lattice and AU alignment, encoder AU0
+for initial bootstrap, and cumulative ordinals from actual decoded frame counts
+thereafter. Native decoded PTS/count must match before samples gain timing
+authority; cadence alone cannot validate a constant timestamp shift.
+An internally consistent whole-AU shift at a midstream start is indistinguishable
+from selecting a different legitimate start; these checks do not attest capture.
+Recovery freshness instead compares the checked unshifted capture end
+`O + floor((N+F)*1000000/48000)` against the wall-QPC cutoff, where N is the
+valid encoder-start AU ordinal and F its verified frame count.
+Replacement warmup requires genuine contiguous frame coverage (AAC one
+1024-frame AU; Opus 3840 frames), not rounded timestamps or fabricated padding.
+COMMIT identifies the exact selected first AU's shifted wire PTS.
+Cancellation/expiry wins before incomplete bootstrap or COMMIT admission.
+
+The Windows receiver supports the existing Android sender's
+`estimatedAudioLedPresentationVersion:2`, in addition to `videoClockVersion:1`.
+It accepts the exact selection
+`videoClock:{"version":1,"mode":"audio-led","sourceTiming":"android-projection-estimated-pcm"}`
+for playback/output capture using RAW, Opus or AAC. The interoperability reference
+is Android release commit `780da99867763988089b376a594a2b63b554e84d`
+([Android protocol contract](https://github.com/arisewanggithub/RedrainCast-Android/blob/780da99867763988089b376a594a2b63b554e84d/protocol/README.md)).
+This is estimated timing, not capture attestation. Windows neither offers the
+strict qualified profiles nor accepts `sourceClockQualified`.
+
+For Android-v2, RAW uses its first-PCM-frame packet PTS. Coded configurations may supply
+`estimatedSourcePcmOriginUs`; Opus uses its actual OpusHead pre-skip, while AAC
+uses `sourcePrimingFrames` only when explicitly supplied (otherwise its priming
+remains unknown). Native decoder PTS, decoded frame count and lane continuity
+must match the submitted access units. Missing or lost mapping disables sync
+authority without silently changing the selected video mode. Samples before a
+declared origin are removed, including on replacement lanes; recovery warmup
+and lifecycle proof remain separate. Android Opus without a declared origin
+still applies OpusHead pre-skip on initial bootstrap only, never on midstream
+replacement, and does not gain played-source timing authority.
+
+Only post-decode ordinary pictures wait for usable played-source audio. The
+receiver maps fresh WASAPI hardware positions to successfully submitted source
+PCM spans, without audio locks or native/access queries from video. Native
+observations expire after 100 ms; consumption estimates, interpolation and
+inserted silence cannot refresh them. A qualified native position in confirmed
+unmapped submitted output clears only the current epoch's published clock;
+later mapped native progress can republish in that same epoch. Unknown/stale,
+regressed, or beyond-submission observations do not assert a confirmed gap.
+Native positions are not clamped to client consumption before source mapping;
+legacy `PlayedFrames` consumption bounds remain unchanged.
+Captured silent PCM remains mapped source.
+Repeated native positions at an exact source-span end retain that boundary's
+mapping without refreshing its observation time; advancing into an unmapped
+gap revokes the clock. There is no independent-clock or 50-ms-skew fallback in
+this manual profile. Startup and protected recovery
+pictures may bypass audio to establish existing proof; audio startup and track
+recovery remain independent. Video holds one picture plus the bounded mailbox
+successor, and catch-up only replaces a due picture with another due picture.
+Occlusion retains a held protected picture and may coalesce only due ordinary
+successors using fresh mapped audio. Future/protected successors and stale or
+unmapped clocks cannot enable this coalescing. Protected occlusion is not an
+audio wait; the existing bounded pressure/recovery rules still apply.
+Audio-wait pressure requires a held picture that is currently not due under the
+selected clock, not a prior display-status transition. A due ordinary picture
+blocked by occlusion is not an audio wait even before the first Following audio.
+Queue budgets and the existing 500-ms admission wait do not increase; expiry
+while video is held for audio stops the cast with a visible error instead of
+cycling recovery pictures. Only the current packet owner can claim that fatal
+failure: retirement-first cannot stop a replacement, while failure-claim-first
+retains the terminal outcome.
+Final ordinary-frame admission atomically orders current video ownership,
+the current audio epoch/publication and retirement at an owner CAS before native
+Draw/Blt, after readiness and existing GPU-context acquisition. Due/freshness
+checks precede the CAS and the same immutable bracket is sampled afterward,
+rejecting expiry or loss of coverage across the transaction without rereading
+ownership. This cannot bound arbitrary preemption after the last time sample.
+Video-owner retirement fences admission
+synchronously before native cleanup: retirement-first rejects ordinary and
+protected pictures; admission-first may finish only that admitted picture.
+Retries do not retain authorization. Protected pictures still require current
+video/session ownership.
+
+The receiver's playback-statistics **Video clock** row distinguishes
+**Following audio**, **Waiting for audio**, **Timing unavailable**,
+**Audio lost**, and **Independent**. Missing or lost timing pauses ordinary video. Following audio
+means successful ordinary-picture presentation used the current video's admitted
+owner and current mapped audio epoch, not mere capability negotiation or an old
+audio epoch's presentation. Once established, Following audio persists while the
+next ordinary picture is held ahead of fresh mapped audio for that same owner and
+epoch; the picture is still held until due. Protected pictures do not establish
+this state.
+Current-owner terminal peer audio failure also reports Audio lost when the
+native output worker remains healthy; recoverable audio retirement remains
+Waiting for audio. Terminal loss cannot be cleared by a stale configuration.
+Device-to-device Android interoperability and
+Windows-to-Windows manual sync are not established by protocol/unit tests.
+
+For an explicitly isolated, metadata-only incoming-cast observation, run
+`RedrainCast.App.exe --receive-clock-test <new-report-directory> <bind-address> <port> <seconds>`.
+The port is explicit (1..65535); the test duration is 30..300 seconds.
+The listener does not advertise or change shared LAN/device settings and stops
+at the test deadline. The new directory's `receive-clock.jsonl` starts with a
+`listening` marker and ends with a pass/fail summary. Use a private local report
+directory and exactly one accepted cast per run (multiple accepted casts fail
+the summary instead of combining unrelated proof). The report omits endpoints,
+device names, session IDs, media payload,
+and source PTS. It records the accepted exact profile, selected clock version
+and negotiated capability revisions, lane incarnations, and the same clock-state
+enum used by the visible statistics row (initial state plus 100-ms samples;
+shorter transitions can be missed). `PublishedVideoComplete` comes from existing
+current-owner successful COMPLETE write settlement, not presentation counters,
+scanout, or proof of peer receipt. Queue drops make the evidence incomplete.
+Both selected Android-v2 and Windows-v1 runs require latched `AudioLedPresentation`
+evidence as well as protected COMPLETE; protected proof alone cannot pass a
+selected audio-led run. The latch comes only after a successful ordinary
+presentation using its actual admitted audio epoch/video owner, checked together
+as current after presentation. Held, failed, protected and redraw paths cannot
+establish it, nor can a retired owner. This is historical presentation evidence,
+not a change to the visible clock state or proof of scanout. `followingObserved`
+still describes sampled status; `followingPresentationObserved` is the authoritative
+pass criterion, including a success followed by waiting between timer ticks.
+Independent runs retain their proof-only clock requirement.
+This operation injects **no live impairment**: muting is not clock loss, and
+stopping real audio is not a reversible clock-authority test. Focused
+`ReceiverClockTestDiagnosticsTests` inject retired/new audio-clock epochs with
+continued video offers; `RecoveryPlaybackV4LaneTests.ClockTest*` separately
+exercise authoritative proof and audio transport replacement. These deterministic
+tests are not live OnePlus loss/resume or native playback measurements. Existing
+500-ms admission and ten-second recovery deadlines are unchanged.
+
+The same opt-in command's schema 2 also records cumulative `ClockEvidence` at
+most once per second, on clock-state changes, and at final drain. Native
+timestamp qualification/position-gap reasons, audio source-span regions and
+publication reasons/counters distinguish unavailable native observations from
+fresh positions with no new source content. Video decision reasons distinguish
+no publication, retired/future/stale observations, missing brackets, a fresh
+clock with video merely ahead, and protected bypass. `due` is the actual decision;
+its adjacent reason and audio/video snapshots are not an atomic cross-thread
+transaction (epoch retirement or another native poll may race observation).
+The native clock and its qualification evidence share one immutable per-poll
+cache publication, including unqualified polls whose clock is null.
+`nativeSampleMatches` checks that paired snapshot; a mismatch or absent evidence
+leaves qualification/age fields unknown rather than attributing another poll.
+Relative ages/lead are clipped to +/-60 seconds; frame deltas and loop gaps
+are metadata only, never absolute PTS/device positions. Snapshot local elapsed
+times reveal evidence age, not peer time or causality. Counters are cumulative
+observations/decisions, not distinct glitch counts. A zero-dropped report still
+does not prove unsampled states never occurred. `WaitingForAudio` alone does
+not prove native clock loss: the current video owner and audio epoch may not yet
+have a successful ordinary-picture presentation. An ordinary picture ahead of
+fresh mapped audio does not clear established Following for that same owner and
+epoch. These diagnostics do not change status, native qualification, or
+admission behavior.
+
+For both explicitly selected profiles, the receiver evaluates one monotonic
+target at receiver QPC time minus 36 ms. It interpolates only between two
+already-published positions on the native QPC timeline. The delay covers the
+modeled 31 ms interval plus 3 ms arrival jitter with 2 ms of margin. It is an
+uncalibrated validation candidate, not an established product default. Ordinary pictures wait
+without a bracket, including during startup and after a reset or coverage
+underrun; raw position is not a fallback. Protected proof still bypasses audio.
+Output padding and source discontinuities break the bracket even if a poll
+jumps over them. Adjacent PCM spans allow a one-us integer-rounding difference.
+Inaccurate, unqualified, or out-of-order progress invalidates the bracket;
+repeated positions never refresh it. Scheduling, catch-up, and final admission
+use the same bounded history of up to 64 clock anchors; there are no additional
+frame slots, polls, or wire changes. At capacity, new observations can update
+the raw upper bound but cannot replace retained brackets until space opens.
+Within a continuous run with bracket coverage, a new publication does not
+restart or rewind the cursor, even if the producer was delayed before publishing.
+Following audio requires a successful ordinary picture in the current confirmed run.
+
+The sampled schema 2 snapshots do not quantify advancing publication cadence.
+Receiver tests compare stepped versus interpolated admission on synthetic regular,
+fast and irregular, slow, and overloaded schedules. They count covered decision
+ticks, holds without brackets and holds for a picture ahead of the cursor,
+catch-up skips, frame age, and upstream pressure. These traces are not hardware
+measurements; two-PC/device validation is separate.
 
 ### SCPY v4 track lifecycle
 
@@ -172,8 +483,16 @@ budget. Publication is atomic before track-gate settlement: a timely application
 writer completion remains valid if settlement is delayed, but a publication at
 or after the deadline, or from a retired lane/generation/epoch, cannot clear it.
 This is an application publication boundary, not a kernel transport timestamp.
+Before a current-owner audio-wait queue failure is claimed, timely protected
+COMPLETE publication settles first. Otherwise an expired original video recovery
+budget takes precedence as fatal `TIMEOUT`, without a new budget or a second
+queue failure.
 Initial video setup and READY-without-proof timeouts retain lane retry behavior;
 they do not establish the post-ACTIVE terminal recovery budget.
+Video READY expiry uses this same classification before writer admission and
+after a successful control-frame write, regardless of clock profile. Stale
+settlement cannot expire a replacement; actual writer failures are not local
+READY expiry.
 Video completion requires protected-key decode and native presentation. RAW
 audio COMPLETE retains legacy lifecycle progress. Compressed audio COMPLETE
 indicates a current-owner decoded-content write, not native presentation or
@@ -189,6 +508,17 @@ encoded packet. Audio received before the commit is held until it is admitted.
 `bootstrap` is `initial` only when that packet is the encoder epoch's first
 access unit; otherwise it is `midstream`. Initial Opus preSkip is applied once,
 not repeated for a midstream decoder. Normal codec warmup remains bounded.
+Once video is ready, selected coded-audio bootstrap expiry remains audio-only
+without extending its deadline. Matching current-owner COMMIT expiry also uses
+audio's existing TIMEOUT path, including a pre-write timeout coinciding with
+audio EOF; unrelated control-writer or protocol failures remain session failures.
+Audio READY expiry is also handled locally, both before writer admission and
+after a successful write; successful writing does not extend its deadline.
+Stale READY settlement or a COMMIT waiting on publication cannot admit or expire
+a replacement. Actual control-write failures remain session failures.
+Direct and deferred audio READY use the same current issued-CONFIG expiry
+handling; settling a successful replacement CONFIG after its deadline cannot
+release a late COMMIT or turn that local expiry into a writer failure.
 Audio COMPLETE echoes the commit marker and nonce after current-owner decoded
 PCM is written to native output; the sender also requires a successful
 current-attempt media write. This is lifecycle progress, not sample-origin,
@@ -922,7 +1252,9 @@ The renderer captures that request before presenting or redrawing and acknowledg
 only the exact request successfully submitted; busy, occluded, failed, or superseded
 attempts cannot consume newer updates. On a static desktop, the retained last decoded
 frame is redrawn with the latest HDR/SDR mode, validated monitor peak, and viewport
-without requiring another network frame or repeated metadata query. Display queries
+without requiring another network frame or repeated metadata query. A held
+not-yet-due picture does not block this retained redraw; redraw does not admit the
+held picture or replay protected recovery proof. Display queries
 retain cached renderer verification, output statistics describe the last successful
 presentation, and UI updates never wait for the native decode/render gate. The
 encoded HDR source and Windows HDR settings are unchanged.
@@ -1015,6 +1347,10 @@ Periodic color-change validation still precedes pool recreation and encoder reus
 This closes a policy bypass, not the unproven HDR/AV1 watchdog failure.
 Stopping media does not cancel an in-progress control frame: a queued Pong must
 finish intact before the Stop acknowledgement uses that same control connection.
+Selected audio bootstrap admission also recognizes a normal stop before media
+tokens are canceled. Only its explicit stop-admission cancellation is expected;
+unrelated cancellation, timeout, I/O and protocol failures keep their existing
+handling.
 
 The entire home page scrolls at short window heights, including long error
 details, both responsive cards and the version/help footer. Headers and footers
@@ -1481,6 +1817,32 @@ codecs. Timestamp bookkeeping is bounded at 256 entries and validated before
 submission; exceeding that bookkeeping bound is an explicit fault, not a new
 MF credit limit, throttle or FPS cap. Tracked surface callbacks, not timestamp
 accounting, continue to own surface recycling.
+
+Every selected encoder uses a bounded set of unique submitted native timestamps.
+Generic matching consumes only that exact timestamp, never guesses earlier
+inputs were dropped, and does not infer
+source time from output order, frame rate or sample duration. Missing, changed,
+duplicate, ambiguous or unknown timestamps, unmatched-input overflow, empty
+outputs and nonmonotonic release fail explicitly without timing substitution.
+The existing narrowly classified Qualcomm FIFO/drop repair is retained: only
+its validated classifier may explicitly retire known skipped/empty inputs from
+the exact ledger. Non-sync accounting is unchanged; generic/reordered paths
+never inherit this repair.
+The verifier remains attached to the encoder across key requests, WGC
+reconfiguration and transport/source-generation recovery; only a new encoder
+gets a fresh ledger. Fixed-format configuration changes still fail. Tracked
+surface callbacks remain the release owner. This is submitted-frame identity,
+not proof that every compositor/capture frame was delivered.
+
+The headless `--encoder-timing-probe <new-report-file>` diagnostic uses only
+synthetic GPU textures: H.264/HEVC SDR, independent and selected encoder checks,
+30-FPS and uncapped variable-QPC input, fresh encoder epochs and requested
+keyframes. It never creates a window, WGC session, audio source or cast, and
+never qualifies live WGC/system-loopback capture or native receiver playback.
+Each available codec is attempted separately and failures are recorded without
+claiming another codec/device passed. Available-hardware results do not qualify
+all hardware, sustained load or live capture. Live private-window validation
+requires separate operator consent.
 
 The legacy MPEG profile attribute is left unspecified for AV1; its actual
 bitstream must still satisfy the supported AV1 Main/low-latency constraints.

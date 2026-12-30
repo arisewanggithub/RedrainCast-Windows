@@ -17,6 +17,35 @@ public static class MediaDiagnostics
 {
     private static string FrameRateDescription(int fps) => fps == 0 ? "Uncapped" : $"{fps} FPS";
 
+    public static async Task<bool> RunEncoderTimingProbeAsync(string reportFile)
+    {
+        await using var report = new FileStream(reportFile, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+        var epochs = new List<string>();
+        var failures = new List<string>();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        foreach (var codec in new[] { "h264", "h265" })
+        {
+            try
+            {
+                foreach (var selected in new[] { false, true })
+                    foreach (var fps in new[] { 30, 0 })
+                    {
+                        limit.Token.ThrowIfCancellationRequested();
+                        epochs.Add(await SelfTestAsync(limit.Token, fps: fps, codec: codec, frameCount: 96,
+                            captureTiming: true, verifyExactTiming: true, windowsSelectedTiming: selected));
+                    }
+            }
+            catch (Exception error) { failures.Add($"{codec}: {error}"); }
+        }
+        var bytes = JsonData.Bytes(JsonData.Object(
+            ("passed", failures.Count == 0), ("failures", JsonData.Value(failures)),
+            ("codecs", JsonData.Value(new[] { "h264", "h265" })),
+            ("syntheticOnly", true), ("desktopCaptured", false), ("audioCaptured", false),
+            ("wireProfileEmitted", false), ("epochs", JsonData.Value(epochs))));
+        await report.WriteAsync(bytes);
+        return failures.Count == 0;
+    }
+
     public sealed record HdrColorProbeReport(EncodedVideo Frame, HdrVideoFormat Color,
         int Width, int Height, int MaximumCodeError, string Encoder);
 
@@ -411,13 +440,15 @@ public static class MediaDiagnostics
     public static async Task<string> SelfTestAsync(CancellationToken cancellationToken, int fps = 60, string codec = "h264",
         int frameCount = 30, int width = 640, int height = 360, int bitrate = 8_000_000, bool captureTiming = false,
         bool staticContent = false, bool duplicateTimestamps = false, bool highEntropy = false,
-        Action<EncodedVideo>? observeOutput = null, int? sourceFramesPerSecond = null, bool verifyExactTiming = false)
+        Action<EncodedVideo>? observeOutput = null, int? sourceFramesPerSecond = null, bool verifyExactTiming = false,
+        bool windowsSelectedTiming = false)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(frameCount, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(frameCount, 3600);
         if (width is < 64 or > 3840 || height is < 64 or > 3840 || (width & 1) != 0 || (height & 1) != 0)
             throw new ArgumentOutOfRangeException(nameof(width), "Probe dimensions must be even values from 64 to 3840.");
-        var settings = new CaptureSettings(MaxSize: Math.Max(width, height), MaxFps: fps, VideoBitrate: bitrate, VideoCodec: codec);
+        var settings = new CaptureSettings(MaxSize: Math.Max(width, height), MaxFps: fps, VideoBitrate: bitrate, VideoCodec: codec,
+            EnableAudio: windowsSelectedTiming, SyncVideoToAudio: windowsSelectedTiming);
         settings.Validate();
         var sourceFps = sourceFramesPerSecond ?? (fps == 0 ? 240 : fps);
         if (sourceFps is < 1 or > 1000) throw new ArgumentOutOfRangeException(nameof(sourceFramesPerSecond));
@@ -519,6 +550,8 @@ public static class MediaDiagnostics
         var encodedFps = received / watch.Elapsed.TotalSeconds;
         if (verifyExactTiming && (verifiedTiming != frameCount || pendingTimes.Count != 0 || encoder.DroppedFrames != 0))
             throw new IOException("Hardware did not preserve every synthetic input timestamp.");
+        if (windowsSelectedTiming && encoder.VerifiedIdentityOutputs != received)
+            throw new IOException("The selected runtime timestamp verifier did not verify every synthetic encoded picture.");
         if (verifyExactTiming && fps == 0 && encodedFps <= 60)
             throw new IOException($"Uncapped hardware proof did not exceed the 60 FPS nominal hint: measured={encodedFps:F2} FPS; {encoder.Diagnostics}");
         if (frameCount >= 64 && surfaces.RecycledSamples < received - 32)
@@ -528,14 +561,16 @@ public static class MediaDiagnostics
             throw new IOException("Hardware encoder input did not have an explicit, full GPU-buffer length.");
         return $"{encoder.Name}: GPU BGRA -> NV12 -> hardware {codec} {width}x{height} at {FrameRateDescription(fps)}/{bitrate} bits/s, " +
             $"maxFps={fps}, nominalFps={settings.NominalFramesPerSecond}, syntheticSourceTiming={(captureTiming ? "variable QPC" : $"{sourceFps} FPS")}, " +
-            $"captureTiming={captureTiming}, staticContent={staticContent}, duplicateTimestamps={duplicateTimestamps}, highEntropy={highEntropy}; " +
+            $"captureTiming={captureTiming}, selectedEncoderTiming={windowsSelectedTiming}, staticContent={staticContent}, duplicateTimestamps={duplicateTimestamps}, highEntropy={highEntropy}; " +
             $"sent={sent}, {received} access units, droppedInputs={encoder.DroppedFrames}, emptyOutputSamples={encoder.EmptyOutputSamples}, " +
             $"measuredEncodeFps={encodedFps:F2}, exactTimestampAndDurationSamples={verifiedTiming}, nominalDuration100ns={expectedDuration}, peakPendingTiming={peakPending}/64; " +
             $"keyFrames={keyFrames}, firstOutputTime100ns={firstOutputTime}, lastOutputTime100ns={lastOutputTime}, " +
             $"minimumOutputInterval100ns={(minimumOutputInterval == long.MaxValue ? 0 : minimumOutputInterval)}, maximumOutputInterval100ns={maximumOutputInterval}; " +
             $"real codec configuration/keyframe, monotonic PTS, {watch.Elapsed.TotalMilliseconds:F0} ms; " +
             $"inputBufferLengthBefore={bufferLengths.Before}, inputBufferLength={bufferLengths.Current}, inputBufferMaximum={bufferLengths.Maximum}; " +
-            $"gpuVendor=0x{encoder.VendorId:X4}, requestedCompatibility={(EncoderCompatibility.ForVendor(encoder.VendorId).Count == 0 ? "default" : "CameraRecord/BFrames=0")}; {surfaces.Diagnostics}. " +
+            $"gpuVendor=0x{encoder.VendorId:X4}, deviceId=0x{encoder.DeviceId:X4}, transformClsid={encoder.TransformId?.ToString() ?? "not queried"}, " +
+            $"verifiedSelectedTimestampOutputs={encoder.VerifiedIdentityOutputs}, " +
+            $"requestedCompatibility={(EncoderCompatibility.ForVendor(encoder.VendorId).Count == 0 ? "default" : "CameraRecord/BFrames=0")}; {surfaces.Diagnostics}. " +
             "This synthetic test does not measure live capture FPS.";
     }
 

@@ -29,28 +29,31 @@ public sealed class EncoderSampleAccounting
         previousInput = timestamp;
     }
 
-    public (int Completed, int Dropped) CompleteEmpty(uint vendorId, string codec, OutputInfo output)
+    public (int Completed, int Dropped) CompleteEmpty(uint vendorId, string codec, OutputInfo output,
+        Action<long>? retiredInput = null)
     {
         if (!Supports(vendorId, codec) || output.Length != 0 || output.Capacity <= 0 ||
             output.ResultCode != 0 || output.SampleStatus != 0 || output.TransformStatus != 0 ||
             !output.DriverProvided || !output.WholeSamples || !output.SingleSamplePerBuffer ||
             output.CallerAllocated || output.Timestamp100ns is not >= 0)
             throw new IOException($"Invalid empty hardware output: vendor=0x{vendorId:X4}, codec={codec}, metadata={output}.");
-        return Complete(output.Timestamp100ns.Value, empty: true);
+        return Complete(output.Timestamp100ns.Value, empty: true, retiredInput);
     }
 
-    public (int Completed, int Dropped) Complete(long timestamp, bool empty)
+    public (int Completed, int Dropped) Complete(long timestamp, bool empty, Action<long>? retiredInput = null)
     {
         if (!pending.Contains(timestamp))
             throw new IOException($"Encoder output timestamp {timestamp} does not match a pending input.");
         var completed = 0;
         var dropped = 0;
-        while (pending.Dequeue() != timestamp)
+        while (true)
         {
+            var retired = pending.Dequeue();
+            retiredInput?.Invoke(retired);
             completed++;
+            if (retired == timestamp) break;
             dropped++;
         }
-        completed++;
         if (empty) dropped++;
         return (completed, dropped);
     }

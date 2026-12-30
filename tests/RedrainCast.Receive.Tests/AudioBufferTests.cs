@@ -5,6 +5,82 @@ namespace RedrainCast.Receive.Tests;
 
 public sealed class AudioBufferTests
 {
+    [Fact]
+    public void NativeBoundaryMappingSurvivesAnUnqualifiedBeyondLedgerObservation()
+    {
+        var presentation = new AudioPresentation(nativeTiming: true);
+        presentation.Submit(0, new(Data(480, 0), [new(0, 480, 1_000_000, 1_010_000)]));
+        presentation.NativeCurrent(480, out _, out _);
+        presentation.NativeCurrent(481, out var region, out var mapped);
+        Assert.Equal(NativeAudioMappingRegion.BeyondSubmitted, region);
+        Assert.Null(mapped);
+        presentation.NativeCurrent(480, out _, out mapped);
+        Assert.Equal(1_010_000, mapped);
+        presentation.Submit(480, new(Data(480, 0), []));
+        presentation.NativeCurrent(481, out region, out mapped);
+        Assert.Equal(NativeAudioMappingRegion.AfterLastSource, region);
+        Assert.Null(mapped);
+    }
+
+    [Fact]
+    public void RepeatedNativeSourceEndRetainsBoundaryMappingButNotTheFollowingGap()
+    {
+        var presentation = new AudioPresentation(nativeTiming: true);
+        presentation.Submit(0, new(Data(960, 0), [new(0, 480, 1_000_000, 1_010_000)]));
+        var first = presentation.NativeCurrent(480, out _, out var mapped);
+        Assert.Equal(1_010_000, mapped);
+        var repeated = presentation.NativeCurrent(480, out _, out mapped);
+        Assert.Equal(first, repeated);
+        Assert.Equal(1_010_000, mapped);
+        Assert.Equal(480, repeated.ContentFrames);
+        presentation.NativeCurrent(481, out var region, out mapped);
+        Assert.Null(mapped);
+        Assert.Equal(NativeAudioMappingRegion.AfterLastSource, region);
+        presentation.NativeCurrent(481, out _, out mapped);
+        Assert.Null(mapped);
+    }
+
+    [Fact]
+    public void NativeMappingDoesNotAttachACompletedSpanToLaterUnmappedSilence()
+    {
+        var presentation = new AudioPresentation(nativeTiming: true);
+        presentation.Submit(0, new(Data(960, 0), [new(0, 480, 1_000_000, 1_010_000)]));
+        var jumped = presentation.NativeCurrent(720, out var region, out var mappedPts);
+        Assert.Equal(480, jumped.ContentFrames);
+        Assert.Null(mappedPts);
+        Assert.Equal(NativeAudioMappingRegion.AfterLastSource, region);
+        presentation.Submit(960, new(Data(480, 0), [new(0, 480, 2_000_000, 2_010_000)]));
+        var capturedSilence = presentation.NativeCurrent(1200, out region, out mappedPts);
+        Assert.Equal(2_005_000, mappedPts);
+        Assert.Equal(2_005_000, capturedSilence.PtsUs);
+        Assert.Equal(NativeAudioMappingRegion.InsideSource, region);
+    }
+
+    [Fact]
+    public void NativeMappingAtTheNextPacketAnchorDoesNotInterpolateAcrossItsSourceGap()
+    {
+        var presentation = new AudioPresentation(nativeTiming: true);
+        presentation.Submit(0, new(Data(960, 0),
+            [new(0, 480, 1_000_000, 1_010_000), new(480, 480, 2_000_000, 2_010_000)]));
+        presentation.NativeCurrent(480, out _, out var mappedPts);
+        Assert.Equal(2_000_000, mappedPts);
+    }
+
+    [Fact]
+    public void InterpolatedProgressCannotPruneOrReplaceNativePlayedSourceEvidence()
+    {
+        var buffer = new AudioBuffer();
+        var presentation = new AudioPresentation(nativeTiming: true);
+        buffer.Push(Data(480), 1_000_000, 480);
+        presentation.Submit(0, buffer.Pull(960));
+        Assert.Equal((480L, (long?)1_010_000), presentation.Current(960));
+        Assert.Equal((240L, (long?)1_005_000), presentation.NativeCurrent(240));
+        Assert.Equal((480L, (long?)1_010_000), presentation.NativeCurrent(480));
+        Assert.Null(presentation.NativeCurrent(240).PtsUs);
+        presentation.Submit(960, buffer.Pull(960));
+        Assert.Equal((480L, (long?)1_010_000), presentation.NativeCurrent(1920));
+    }
+
     private static byte[] Data(int frames, byte value = 1) => Enumerable.Repeat(value, frames * 4).ToArray();
 
     [Fact]

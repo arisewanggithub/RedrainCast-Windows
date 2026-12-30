@@ -25,16 +25,19 @@ public sealed class VideoPresentationStatisticsCache
 
 public sealed record TrackStatistics(long Packets, long PayloadBytes, long? LastPacketAgeMs);
 public sealed record EncodedQueueStatistics(int Entries, long Bytes, long PtsSpanUs);
+public readonly record struct WaitingQueueStatistics(int Entries, long Bytes, long PtsSpanUs,
+    int PeakEntries, long PeakBytes, long PeakPtsSpanUs, int EntryLimit, long SpanLimitUs, int? ByteLimit);
 public sealed record ReceiveStatistics(long Session, TrackStatistics Video, TrackStatistics Audio,
     EncodedQueueStatistics VideoQueue, EncodedQueueStatistics AudioQueue, double? ControlRttMs,
     long? ControlAgeMs, ReceiverRecoveryState? Recovery, int QueueByteBudget = ReceiveQueue.MaximumBytes,
-    EncodedQueueStatistics? VideoWaitingQueue = null, EncodedQueueStatistics? AudioWaitingQueue = null);
+    WaitingQueueStatistics? VideoWaitingQueue = null, WaitingQueueStatistics? AudioWaitingQueue = null);
 public sealed record AudioStatistics(int BufferedFrames, int TargetFrames, uint DevicePaddingFrames,
     long DevicePlayedFrames, long SilenceFrames, long DiscardedFrames);
 public sealed record PlaybackStatistics(long Epoch, uint Generation, long Received, long Decoded, long Presented,
     long Skipped, int EncodedWidth, int EncodedHeight, int RotationDegrees, bool Occluded,
     AudioStatistics? Audio, AvTimingSample? Sync, long PeakAbsoluteSkewUs,
-    DecodedVideoStatistics? Video = null, VideoPresentationStatistics? Presentation = null);
+    DecodedVideoStatistics? Video = null, VideoPresentationStatistics? Presentation = null,
+    VideoClockStatus VideoClock = VideoClockStatus.Independent);
 public sealed record PlaybackRates(double? ReceivedFps, double? DecodedFps, double? PresentedFps,
     double? VideoMbps, double? AudioMbps, double? SkippedPercent, double? SilenceMs, double? DiscardedMs);
 
@@ -128,7 +131,8 @@ public static class PlaybackStatisticsText
             .Concat(display.Kpis.Concat(display.Totals).Select(c => $"{c.Field.Label}: {c.Value}"))
             .Concat(display.Groups.SelectMany(g => new[] { g.Title }.Concat(g.Cells.Select(c => $"{c.Field.Label}: {c.Value}"))))
             .Concat(new[] { PlaybackStatisticsDisplay.ConnectionsTitle })
-            .Concat(display.Connections.Select(c => $"{c.Channel}: {c.Queued} / {c.Span} / {c.LastActivity} / {c.Rtt}"))
+            .Append(string.Join(" | ", PlaybackStatisticsDisplay.ConnectionColumns))
+            .Concat(display.Connections.Select(c => string.Join(" | ", c.Channel, c.Packets, c.Span, c.Size, c.LastActivity, c.Rtt)))
             .Concat(PlaybackStatisticsDisplay.Notes).Append(PlaybackStatisticsDisplay.QueueNote)
             .Concat(display.Footer.Select(c => $"{c.Field.Label}: {c.Value}")));
 }

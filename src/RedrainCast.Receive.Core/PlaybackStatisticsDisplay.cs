@@ -6,7 +6,7 @@ public sealed record StatisticsField(string Id, string Label, string? Unit = nul
 public sealed record StatisticsCell(StatisticsField Field, string Value, double? Number = null, bool Highlight = false,
     long? Counter = null);
 public sealed record StatisticsGroup(string Id, string Title, IReadOnlyList<StatisticsCell> Cells);
-public sealed record StatisticsConnection(string Channel, string Queued, string Span, string LastActivity, string Rtt);
+public sealed record StatisticsConnection(string Channel, string Packets, string Span, string Size, string LastActivity, string Rtt);
 public sealed record StatisticsDisplay(IReadOnlyList<StatisticsCell> Kpis, IReadOnlyList<StatisticsCell> Totals,
     IReadOnlyList<StatisticsGroup> Groups, IReadOnlyList<StatisticsConnection> Connections,
     IReadOnlyList<StatisticsCell> Footer);
@@ -31,10 +31,10 @@ public static class PlaybackStatisticsDisplay
 {
     public const string Title = "Playback statistics";
     public const string ConnectionsTitle = "CONNECTIONS & QUEUES";
-    public static readonly string[] ConnectionColumns = ["Channel", "Queued", "Span", "Last activity", "RTT"];
+    public static readonly string[] ConnectionColumns = ["Channel", "Packets", "Span ms", "Size KiB", "Last activity", "RTT"];
     public static readonly string[] Notes = ["Positive skew = video ahead",
         "Source timestamps · not end-to-end latency", "Peak observed skew uses 1-Hz samples."];
-    public const string QueueNote = "Encoded queues: waiting packets";
+    public const string QueueNote = "Encoded queues: waiting packets; current (peak) / cap";
     public static readonly StatisticsField[] KpiFields =
     [
         new("receivedFps", "Received FPS", "FPS"), new("decodedFps", "Decoded FPS", "FPS"),
@@ -50,7 +50,8 @@ public static class PlaybackStatisticsDisplay
         new("videoCodec", "Codec"), .. VideoPresentationFields, new("encodedSize", "Encoded size", "px"),
         new("captureLimit", "Capture limit", "FPS"), new("canvasSize", "Receiver canvas", "px"),
         new("rotation", "Rotation"), new("videoBitrate", "Video bitrate", "Mbps"),
-        new("configuredVideoBitrate", "Configured bitrate", "Mbps"), new("networkLoss", "Network loss")
+        new("configuredVideoBitrate", "Configured bitrate", "Mbps"), new("networkLoss", "Network loss"),
+        new("videoClock", "Video clock")
     ];
     public static readonly StatisticsField[] AudioFields =
     [
@@ -82,7 +83,7 @@ public static class PlaybackStatisticsDisplay
         string Unit(string unit) => unit switch
         {
             "ms" => T("UnitMilliseconds", unit), "Mbps" => T("UnitMegabits", unit),
-            "px" => T("UnitPixels", unit), "FPS" => T("UnitFrames", unit), "B" => T("UnitBytes", unit), _ => unit
+            "px" => T("UnitPixels", unit), "FPS" => T("UnitFrames", unit), _ => unit
         };
         string WithUnit(double? value, string unit) => value is null ? unavailable : $"{N(value)} {Unit(unit)}";
         string Count(long value) => value >= (compact ? 1_000_000 : 1_000_000_000_000) ? N(value) : value.ToString(formatCulture);
@@ -92,9 +93,22 @@ public static class PlaybackStatisticsDisplay
             fields.Select((f, i) => new StatisticsCell(f, values[i])).ToArray();
         string AudioTotal(long? frames, double? delta) => frames is null ? unavailable :
             $"{N(frames / 48.0)} (+{N(delta)}) {Unit("ms")}";
-        StatisticsConnection Media(string channel, EncodedQueueStatistics? queue, long? age) =>
-            new(channel, queue is null ? unavailable : $"{queue.Entries.ToString(formatCulture)} · {queue.Bytes.ToString(formatCulture)} {Unit("B")}",
-                WithUnit(queue?.PtsSpanUs / 1000.0, "ms"), WithUnit(age, "ms"), "—");
+        string QueueSize(long bytes)
+        {
+            var kibibytes = bytes / 1024.0;
+            return kibibytes is > 0 and < 0.1
+                ? $"<{0.1.ToString("0.0", formatCulture)}"
+                : kibibytes.ToString("0.0", formatCulture);
+        }
+        string QueueSpan(long us) => (us / 1000.0).ToString("0.0", formatCulture);
+        static string QueueMetric(string current, string peak, string cap) => $"{current} ({peak}) / {cap}";
+        StatisticsConnection Media(string channel, WaitingQueueStatistics? queue, long? age) =>
+            queue is { } q
+                ? new(channel, QueueMetric(Count(q.Entries), Count(q.PeakEntries), Count(q.EntryLimit)),
+                    QueueMetric(QueueSpan(q.PtsSpanUs), QueueSpan(q.PeakPtsSpanUs), QueueSpan(q.SpanLimitUs)),
+                    QueueMetric(QueueSize(q.Bytes), QueueSize(q.PeakBytes), q.ByteLimit is { } cap ? QueueSize(cap) : unavailable),
+                    WithUnit(age, "ms"), "—")
+                : new(channel, unavailable, unavailable, unavailable, WithUnit(age, "ms"), "—");
         var kpiNumbers = new[] { rates.ReceivedFps, rates.DecodedFps, rates.PresentedFps, rates.SkippedPercent };
         var kpis = KpiFields.Select((f, i) => new StatisticsCell(f,
             N(kpiNumbers[i]) + (i == 3 && kpiNumbers[i] is not null ? formatCulture.NumberFormat.PercentSymbol : ""), kpiNumbers[i],
@@ -138,7 +152,15 @@ public static class PlaybackStatisticsDisplay
                         $"≤{request.FramesPerSecond.ToString(formatCulture)} {Unit("FPS")}",
                      Size(canvasWidth, canvasHeight),
                      $"{p.RotationDegrees.ToString(formatCulture)}° · {orientation}",
-                     WithUnit(rates.VideoMbps, "Mbps"), WithUnit(request.ConfiguredVideoBitrate / 1_000_000.0, "Mbps"), unavailable])),
+                     WithUnit(rates.VideoMbps, "Mbps"), WithUnit(request.ConfiguredVideoBitrate / 1_000_000.0, "Mbps"), unavailable,
+                     p.VideoClock switch
+                     {
+                         VideoClockStatus.FollowingAudio => T("VideoClockFollowingAudio", "Following audio"),
+                         VideoClockStatus.WaitingForAudio => T("VideoClockWaitingForAudio", "Waiting for audio"),
+                         VideoClockStatus.AudioTimingUnavailable => T("VideoClockTimingUnavailable", "Timing unavailable"),
+                         VideoClockStatus.AudioLost => T("VideoClockAudioLost", "Audio lost"),
+                         _ => T("VideoClockIndependent", "Independent")
+                     }])),
                 new("audioSync", "AUDIO & SYNC", Cells(AudioFields,
                     [audioCodec, request.AudioCodec is null ? unavailable : WithUnit(rates.AudioMbps, "Mbps"),
                      audio is null ? unavailable : $"{N(audio.BufferedFrames / 48.0)} / {N(audio.TargetFrames / 48.0)} {Unit("ms")}",
@@ -147,9 +169,9 @@ public static class PlaybackStatisticsDisplay
                      skew is null ? unavailable : $"{Number(skew, compact, signed: true, culture: formatCulture)} {Unit("ms")}",
                      WithUnit(observedPeakMs, "ms")]))
             ],
-            [Media(T("ChannelVideo", "Video"), r.VideoWaitingQueue, r.Video.LastPacketAgeMs),
-             Media(T("ChannelAudio", "Audio"), r.AudioWaitingQueue, r.Audio.LastPacketAgeMs),
-             new(T("ChannelControl", "Control"), "—", "—", WithUnit(r.ControlAgeMs, "ms"), WithUnit(r.ControlRttMs, "ms"))],
+            [Media(T("ChannelVideo", "Video"), request.HasVideo ? r.VideoWaitingQueue : null, r.Video.LastPacketAgeMs),
+             Media(T("ChannelAudio", "Audio"), request.HasAudio ? r.AudioWaitingQueue : null, r.Audio.LastPacketAgeMs),
+             new(T("ChannelControl", "Control"), "—", "—", "—", WithUnit(r.ControlAgeMs, "ms"), WithUnit(r.ControlRttMs, "ms"))],
             Cells(FooterFields, [r.Recovery?.Recovering == true ? T("Recovering", "Recovering") : T("Playing", "Playing"),
                 p.Generation.ToString(formatCulture), p.Epoch.ToString(formatCulture),
                 p.Occluded ? T("Yes", "Yes") : T("No", "No")]));

@@ -35,6 +35,10 @@ public sealed unsafe partial class WasapiOutput : IDisposable
     private long consumedAt, lastConsumed, transitFrames;
     private string clockSource = "warmup";
     private long lastPlayed;
+    private NativeAudioClockSnapshot nativeSnapshot = new(null);
+    public NativeAudioClock? NativeClock => Volatile.Read(ref nativeSnapshot).Clock;
+    internal NativeAudioClockSnapshot NativeSnapshot => Volatile.Read(ref nativeSnapshot);
+    internal bool ClockTestEnabled { get; set; }
     private uint lastPadding;
     private long startedAt, lastWriteAt, maximumWriteGapMs, emptyEpisodes, maximumEmptyMs;
     private long? emptyAt;
@@ -165,11 +169,12 @@ public sealed unsafe partial class WasapiOutput : IDisposable
         }
         return count;
     }
-    private ulong Position(out ulong qpc)
+    private ulong Position(out ulong qpc, out bool accurate)
     {
         ulong position, time;
         var status = ((delegate* unmanaged[Stdcall]<nint, ulong*, ulong*, int>)Method(clock, 4))(clock, &position, &time);
         Marshal.ThrowExceptionForHR(status);
+        accurate = status == 0;
         qpc = time;
         return position;
     }
@@ -178,8 +183,14 @@ public sealed unsafe partial class WasapiOutput : IDisposable
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (!started) return 0;
-            var position = Position(out var timestamp);
+            if (!started)
+            {
+                if (ClockTestEnabled)
+                    Volatile.Write(ref nativeSnapshot, new(NativeClock,
+                        new(null, NativeClockTestIssue.NotStarted, null, 0)));
+                return 0;
+            }
+            var position = Position(out var timestamp, out var accurate);
             if (position < origin || position < lastPosition) throw new IOException("WASAPI audio-clock position moved backwards.");
             if (position != lastPosition) { lastPosition = position; progressAt = Environment.TickCount64; }
             var frames = (long)((position - origin) / frequency * 48000 + (position - origin) % frequency * 48000 / frequency);
@@ -191,22 +202,36 @@ public sealed unsafe partial class WasapiOutput : IDisposable
             if (consumed > lastConsumed) { lastConsumed = consumed; consumedAt = Environment.TickCount64; }
             if (!draining && Environment.TickCount64 - consumedAt >= 1000 && lastPadding > 0)
                 throw new IOException("WASAPI output stopped consuming queued audio.");
-            var qualified = timestamp > 0 && timestamp <= now && now - timestamp <= 1_000_000 &&
-                Environment.TickCount64 - progressAt <= 100;
-            if (qualified)
-            {
-                lastPlayed = AudioPosition.Presented(frames, timestamp, now, consumed, lastPlayed);
-                transitFrames = Math.Max(0, consumed - lastPlayed);
-                clockSource = "hardware-timestamp";
-            }
-            else
-            {
-                lastPlayed = AudioPosition.RetainedTransit(consumed, transitFrames, lastPlayed);
-                clockSource = "consumption-retained-transit";
-            }
-            return lastPlayed;
+            var progressGapMs = Environment.TickCount64 - progressAt;
+            return UpdatePlayedPosition(frames, timestamp, now, consumed, progressGapMs, accurate);
         }
     }
+
+    private long UpdatePlayedPosition(long frames, ulong timestamp, ulong now, long consumed, long progressGapMs, bool accurate)
+    {
+        var qualified = timestamp > 0 && timestamp <= now && now - timestamp <= 1_000_000 &&
+            progressGapMs <= 100;
+        NativeAudioClock? native = qualified && accurate
+            ? new(frames, checked((long)(timestamp / 10))) : null;
+        var evidence = ClockTestEnabled ? new NativeClockTestObservation(native,
+            ReceiverClockTestDiagnostics.NativeIssues(timestamp, now, progressGapMs, accurate),
+            timestamp == 0 ? null : (long)Int128.Clamp(((Int128)now - timestamp) / 10, -60_000_000, 60_000_000),
+            progressGapMs) : null;
+        Volatile.Write(ref nativeSnapshot, new(native, evidence));
+        if (qualified)
+        {
+            lastPlayed = AudioPosition.Presented(frames, timestamp, now, consumed, lastPlayed);
+            transitFrames = Math.Max(0, consumed - lastPlayed);
+            clockSource = "hardware-timestamp";
+        }
+        else
+        {
+            lastPlayed = AudioPosition.RetainedTransit(consumed, transitFrames, lastPlayed);
+            clockSource = "consumption-retained-transit";
+        }
+        return lastPlayed;
+    }
+
     public uint BufferedFrames { get { lock (gate) { ObjectDisposedException.ThrowIf(disposed, this); return Padding(); } } }
 
     public int Write(byte[] data, int offsetFrames, int frames)
@@ -245,7 +270,9 @@ public sealed unsafe partial class WasapiOutput : IDisposable
     {
         lock (gate)
         {
-            origin = Position(out _);
+            origin = Position(out _, out var accurate);
+            // This client starts a fresh IAudioClock stream, whose documented initial offset is zero.
+            if (!accurate) origin = 0;
             lastPosition = origin;
             progressAt = Environment.TickCount64;
             consumedAt = progressAt;

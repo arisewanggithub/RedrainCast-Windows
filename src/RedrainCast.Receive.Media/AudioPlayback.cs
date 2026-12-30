@@ -43,6 +43,33 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
     internal Action<string>? ThreadDiagnostic { get; set; }
     private readonly string codec;
     private readonly PlaybackClock clock;
+    private readonly bool estimatedAudioLed;
+    private readonly bool windowsEstimatedAudioLed;
+    private readonly ReceiverClockTestDiagnostics? clockTestDiagnostics;
+    private readonly Func<long> presentationNowUs;
+    internal AudioVideoAdmission PresentationAdmission { get; } = new();
+    private AudioClockEpoch? audioClockEpoch;
+    private int sourceTimingUsable;
+    private int audioLost;
+    private int terminalAudioLost;
+    private int timingConfigured;
+    public bool TimingUnavailable => Volatile.Read(ref timingConfigured) != 0 && !SourceTimingUsable;
+    public PlayedAudioClock? PlayedSourceClock => PlayedSourceVideoClock?.Raw;
+    internal AudioLedVideoClock? PlayedSourceVideoClock => SourceTimingUsable ? PresentationAdmission.VideoClock : null;
+    public bool SourceTimingUsable => Volatile.Read(ref sourceTimingUsable) != 0 &&
+        Volatile.Read(ref terminalAudioLost) == 0;
+    public bool AudioLost => Volatile.Read(ref audioLost) != 0 || Volatile.Read(ref terminalAudioLost) != 0;
+    public void MarkAudioLost()
+    {
+        Volatile.Write(ref terminalAudioLost, 1);
+        FencePresentationClock();
+    }
+    public void FencePresentationClock()
+    {
+        PresentationAdmission.FenceAudio();
+        clockTestDiagnostics?.ObserveAudio(AudioClockTestReason.RetiredEpoch, NativeAudioMappingRegion.NotObserved,
+            null, null, 0, null, 0, false);
+    }
     private bool recoveryCatchup;
     private long catchupPresentedStart;
     private int encodedQueueDepth;
@@ -138,6 +165,7 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
     }
     public void SuspendForRecovery()
     {
+        FencePresentationClock();
         ReceiverTelemetryCheckpoint? mapping = null;
         lock (startGate)
         {
@@ -151,7 +179,9 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
     }
     public void StopSession()
     {
+        PresentationAdmission.Stop();
         Interlocked.Or(ref outputState, SessionStopRequested);
+        Volatile.Read(ref audioClockEpoch)?.Retire();
     }
 
     public async ValueTask RetireRecoveryAsync()
@@ -164,6 +194,7 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
             lock (startGate)
             {
                 configuring = suspended = true;
+                audioClockEpoch?.Retire();
                 Volatile.Write(ref cachedStatistics, null);
             }
             await RetireAsync(false, CancellationToken.None, recovery: true);
@@ -241,13 +272,23 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
         }
     }
 
-    public AudioPlayback(string codec, PlaybackClock? clock = null)
+    public AudioPlayback(string codec, PlaybackClock? clock = null, bool estimatedAudioLed = false,
+        ReceiverClockTestDiagnostics? clockTestDiagnostics = null, bool windowsEstimatedAudioLed = false)
+        : this(codec, static () => (long)Stopwatch.GetElapsedTime(0).TotalMicroseconds, clock,
+            estimatedAudioLed, clockTestDiagnostics, windowsEstimatedAudioLed) { }
+
+    internal AudioPlayback(string codec, Func<long> presentationNowUs, PlaybackClock? clock = null, bool estimatedAudioLed = false,
+        ReceiverClockTestDiagnostics? clockTestDiagnostics = null, bool windowsEstimatedAudioLed = false)
     {
         this.codec = codec;
+        this.presentationNowUs = presentationNowUs;
+        this.windowsEstimatedAudioLed = windowsEstimatedAudioLed;
         this.clock = clock ?? new PlaybackClock(audioExpected: true);
+        this.estimatedAudioLed = estimatedAudioLed;
+        this.clockTestDiagnostics = clockTestDiagnostics;
         AudioDecoder.ValidateCodec(codec);
         using (WasapiOutput.AudioThread()) { }
-        output = new WasapiOutput();
+        output = new WasapiOutput { ClockTestEnabled = clockTestDiagnostics is not null };
     }
 
     public async ValueTask ConfigureAsync(Packet packet, CancellationToken token, bool midstream = false)
@@ -265,11 +306,14 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
 
     private async ValueTask ConfigureCoreAsync(Packet packet, CancellationToken token, bool midstream)
     {
-        var format = AudioFormat.Parse(packet.Object(), codec);
+        var format = AudioFormat.Parse(packet.Object(), codec, estimatedAudioLed, windowsEstimatedAudioLed);
+        long audioAdmissionRevision;
         lock (gate)
         lock (startGate)
         {
             configuring = true;
+            audioClockEpoch?.Retire();
+            audioAdmissionRevision = PresentationAdmission.AudioRevision;
             Volatile.Write(ref cachedStatistics, null);
         }
         try
@@ -288,12 +332,14 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                 nextRegulator = new AudioRegulator();
                 nextRegulator.Buffer.PreserveStartupSource(midstream);
                 nextOutput = output ?? new WasapiOutput();
+                nextOutput.ClockTestEnabled = clockTestDiagnostics is not null;
                 token.ThrowIfCancellationRequested();
                 var stop = new CancellationTokenSource();
                 var signal = new AutoResetEvent(false);
                 nextStop = stop;
                 nextSignal = signal;
-                var position = new AudioPresentation();
+                var position = new AudioPresentation(nativeTiming: estimatedAudioLed);
+                AudioClockEpoch epoch;
                 var ownedOutput = nextOutput;
                 var ownedRegulator = nextRegulator;
                 lock (gate)
@@ -301,6 +347,8 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                 {
                     token.ThrowIfCancellationRequested();
                     if (IsSessionStopped) throw new OperationCanceledException("Audio session has stopped.", token);
+                    epoch = PresentationAdmission.BeginAudioEpoch(audioAdmissionRevision);
+                    if (!epoch.Active) throw new OperationCanceledException("Audio configuration was retired.", token);
                     decoder = nextDecoder;
                     installedGeneration = packet.Generation;
                     inputAtNs = inputPtsUs = maxArrivalGapNs = maxPtsStepUs = -1; arrivals = 0;
@@ -310,6 +358,10 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                     regulator = nextRegulator;
                     output = nextOutput;
                     presentation = position;
+                    audioClockEpoch = epoch;
+                    Volatile.Write(ref sourceTimingUsable, nextDecoder.SourceTimingUsable ? 1 : 0);
+                    Volatile.Write(ref timingConfigured, 1);
+                    Volatile.Write(ref audioLost, 0);
                     Volatile.Write(ref cachedPosition, null);
                     outputCancellation = stop;
                     dataReady = signal;
@@ -322,7 +374,7 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                     var submitted = firstSourceSubmitted;
                     var workerState = outputWorkerState = new();
                     outputTask = Task.Factory.StartNew(() => RunOutput(ownedOutput, ownedRegulator.Buffer, position, signal, submitted,
-                        packet.Session, packet.Generation, stop.Token, workerState),
+                        packet.Session, packet.Generation, stop.Token, workerState, epoch),
                         CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 }
                 nextDecoder = null;
@@ -406,6 +458,11 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                     var currentDecoder = decoder ?? throw new InvalidOperationException("Audio is not configured.");
                     var currentRegulator = regulator ?? throw new InvalidOperationException("Audio regulation is not initialized.");
                     var decoded = currentDecoder.Decode(packet);
+                    if (estimatedAudioLed && !currentDecoder.SourceTimingUsable)
+                    {
+                        audioClockEpoch?.Retire();
+                        Volatile.Write(ref sourceTimingUsable, 0);
+                    }
                     token.ThrowIfCancellationRequested();
                     if (suspended || IsSessionStopped) return;
                     if (Interlocked.Read(ref recoveryCutoff) is var cutoff && cutoff >= 0)
@@ -445,7 +502,7 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
 
     private void RunOutput(WasapiOutput output, AudioBuffer buffer, AudioPresentation position,
         AutoResetEvent dataReady, TaskCompletionSource submitted, long session, uint generation, CancellationToken token,
-        OutputWorkerState workerState)
+        OutputWorkerState workerState, AudioClockEpoch epoch)
     {
         Exception? workerFailure = null;
         IDisposable? scheduling = null;
@@ -456,21 +513,35 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                 : WasapiOutput.AudioThread();
             var previousLoop = Environment.TickCount64;
             long traceSourcePts = -1, traceContentFrames = 0;
+            long nativeContentFrames = 0;
+            long? previousNativeFrames = null;
             while (true)
             {
                 var loopAt = Environment.TickCount64;
+                var loopGapMs = loopAt - previousLoop;
                 Interlocked.Exchange(ref maximumOutputLoopGapMs,
-                    Math.Max(Interlocked.Read(ref maximumOutputLoopGapMs), loopAt - previousLoop));
+                    Math.Max(Interlocked.Read(ref maximumOutputLoopGapMs), loopGapMs));
                 previousLoop = loopAt;
                 token.ThrowIfCancellationRequested();
                 if (suspended || IsSessionStopped) return;
                 MediaTiming.Record(MediaStage.OutputWake, session, 2, generation,
                     traceSourcePts, a: traceContentFrames, b: traceContentFrames);
                 var devicePlayed = output.PlayedFrames();
+                var nativeSnapshot = output.NativeSnapshot;
+                var native = nativeSnapshot.Clock;
+                var region = NativeAudioMappingRegion.NotObserved;
+                long? nativeMappedPts = null;
+                ConfirmedAudioRegion? continuity = null;
+                var nativePlayed = estimatedAudioLed && native is not null
+                    ? position.NativeCurrent(native.Frames, out region, out nativeMappedPts, out continuity) : default;
+                if (estimatedAudioLed && native is null)
+                    position.NativeCurrent(Math.Max(0, devicePlayed - AudioFormat.Rate / 10));
                 var deviceObservedAt = Environment.TickCount64;
                 var played = position.Current(devicePlayed);
                 var playedObservedNs = NowNs();
                 ReceiverTelemetryCheckpoint? mapping = null;
+                var publication = AudioClockTestReason.NotCurrentOutput;
+                var contentAdvance = native is null ? 0 : nativePlayed.ContentFrames - nativeContentFrames;
                 lock (startGate)
                 {
                     if (!token.IsCancellationRequested && !suspended && !IsSessionStopped &&
@@ -479,6 +550,13 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                         var old = CachedPosition.PtsUs ?? -1;
                         Volatile.Write(ref cachedPosition, new(played.ContentFrames, played.PtsUs,
                             played.ContentFrames > 0 ? FirstRecoverySourcePtsUs : null));
+                        if (estimatedAudioLed && SourceTimingUsable)
+                            publication = PresentationAdmission.ObserveNative(epoch, native, region, nativeMappedPts,
+                                continuity, contentAdvance, presentationNowUs());
+                        else if (clockTestDiagnostics is not null)
+                            publication = !epoch.Active ? AudioClockTestReason.RetiredEpoch :
+                                AudioClockTestReason.TimingUnavailable;
+                        nativeContentFrames = Math.Max(nativeContentFrames, nativePlayed.ContentFrames);
                         if (played.PtsUs is { } presentedPts)
                         {
                             clock.ObserveAudio(presentedPts);
@@ -497,6 +575,14 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                         recoveryCatchup = false;
                         buffer.PreserveStartupSource(false);
                     }
+                }
+                if (clockTestDiagnostics is not null)
+                {
+                    var nowUs = (long)((Int128)Stopwatch.GetTimestamp() * 1_000_000 / Stopwatch.Frequency);
+                    clockTestDiagnostics.ObserveAudio(publication, region, nativeSnapshot, PlayedSourceClock, nowUs,
+                        native is not null && previousNativeFrames is { } before ? native.Frames - before : null,
+                        contentAdvance, epoch.Active, loopGapMs);
+                    previousNativeFrames = native?.Frames;
                 }
                 Observe(mapping);
                 traceSourcePts = played.PtsUs ?? -1;
@@ -665,7 +751,12 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception error) { workerFailure = error; }
+        catch (Exception error)
+        {
+            workerFailure = error;
+            epoch.Retire();
+            Volatile.Write(ref audioLost, 1);
+        }
         finally
         {
             void Cleanup(Action action)

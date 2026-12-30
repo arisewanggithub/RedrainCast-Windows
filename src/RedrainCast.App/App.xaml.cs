@@ -17,7 +17,7 @@ public partial class App : Application
             "--media-self-test", "--occlusion-self-test", "--color-self-test", "--encoder-self-test", "--hdr-self-test",
             "--peer-self-test", "--peer-timeline", "--peer-static-source", "--peer-duration-seconds",
             "--peer-sample-seconds", "--peer-silent-pcm", "--rotation-self-test",
-            "--recovery-self-test", "--high-fps-self-test"];
+            "--recovery-self-test", "--high-fps-self-test", "--receive-clock-test"];
         var unsupported = arguments.Skip(1).FirstOrDefault(argument =>
             argument.StartsWith("--", StringComparison.Ordinal) && !supportedFlags.Contains(argument, StringComparer.Ordinal));
         if (unsupported is not null)
@@ -39,6 +39,18 @@ public partial class App : Application
         var encoderIndex = Array.IndexOf(arguments, "--encoder-self-test");
         var hdrIndex = Array.IndexOf(arguments, "--hdr-self-test");
         var peerIndex = Array.IndexOf(arguments, "--peer-self-test");
+        var receiveClockIndex = Array.IndexOf(arguments, "--receive-clock-test");
+        IPAddress? receiveClockAddress = null;
+        var receiveClockPort = 0;
+        var receiveClockSeconds = 0;
+        if (receiveClockIndex >= 0 &&
+            (receiveClockIndex + 4 >= arguments.Length ||
+             !IPAddress.TryParse(arguments[receiveClockIndex + 2], out receiveClockAddress) ||
+             !int.TryParse(arguments[receiveClockIndex + 3], out receiveClockPort) ||
+             receiveClockPort is < 1 or > 65535 ||
+             !int.TryParse(arguments[receiveClockIndex + 4], out receiveClockSeconds) ||
+             receiveClockSeconds is < 30 or > 300))
+            throw new ArgumentException("--receive-clock-test requires a new report directory, bind address, explicit port, and 30..300 seconds.");
         if (arguments.Contains("--peer-timeline", StringComparer.Ordinal) && peerIndex < 0)
             throw new ArgumentException("--peer-timeline is restricted to the isolated peer self-test.");
         if (arguments.Contains("--peer-static-source", StringComparer.Ordinal) && peerIndex < 0)
@@ -75,7 +87,7 @@ public partial class App : Application
         if (uiTestJournal is not null)
             UnhandledException += (_, failure) => uiTestJournal.Write($"Isolated UI unhandled exception: {failure.Exception}");
         uiTestJournal?.Write($"UI self-test phase: constructing window; version={AppVersion.Current().Label}, pid={Environment.ProcessId}");
-        window = new MainWindow(uiIndex >= 0 || mediaIndex >= 0 || occlusionIndex >= 0 || peerIndex >= 0 || rotationIndex >= 0 || recoveryIndex >= 0 || highFpsIndex >= 0);
+        window = new MainWindow(uiIndex >= 0 || mediaIndex >= 0 || occlusionIndex >= 0 || peerIndex >= 0 || receiveClockIndex >= 0 || rotationIndex >= 0 || recoveryIndex >= 0 || highFpsIndex >= 0);
         if (highFpsIndex >= 0) window.Title = "RedrainCast — isolated synthetic high-FPS receiver test";
         if (layoutIndex >= 0) window.Title = "RedrainCast — isolated synthetic layout test";
         window.Activate();
@@ -118,6 +130,16 @@ public partial class App : Application
             if (rotationIndex + 1 >= arguments.Length) throw new ArgumentException("--rotation-self-test requires a report path.");
             await window.RunRotationSelfTestAsync(arguments[rotationIndex + 1]);
             window.Close();
+        }
+        else if (receiveClockIndex >= 0)
+        {
+            try
+            {
+                await window.RunReceiveClockSelfTestAsync(arguments[receiveClockIndex + 1],
+                    receiveClockAddress ?? throw new InvalidOperationException("Validated bind address is missing."),
+                    receiveClockPort, receiveClockSeconds);
+            }
+            finally { window.Close(); }
         }
         else if (peerIndex >= 0)
         {

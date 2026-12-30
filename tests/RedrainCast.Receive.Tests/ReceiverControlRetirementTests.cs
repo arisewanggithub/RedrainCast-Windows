@@ -274,7 +274,7 @@ public sealed class ReceiverControlRetirementTests
         };
         type.GetField("stream", Private)!.SetValue(connection, stream);
         var started = scenario.StartsWith("started-", StringComparison.Ordinal);
-        var failure = scenario is "external" or "external-retired" or "queued-timeout" or "started-failure" or "started-timeout";
+        var failure = scenario is "external" or "external-retired" or "started-failure" or "started-timeout";
         var context = new QueuedContext();
         var held = false;
         Task? sending = null;
@@ -354,6 +354,151 @@ public sealed class ReceiverControlRetirementTests
             await server.ControlWriteObservationCompletion.WaitAsync(deadline.Token);
         }
         Assert.Equal(failure, server.ControlWriteObservationFailed);
+    }
+
+    [Theory]
+    [InlineData("independent", false, false, "deadline")]
+    [InlineData("independent", false, true, "deadline")]
+    [InlineData("independent", true, false, "deadline")]
+    [InlineData("independent", true, true, "deadline")]
+    [InlineData("android-v2", false, false, "deadline")]
+    [InlineData("android-v2", false, true, "deadline")]
+    [InlineData("android-v2", true, false, "deadline")]
+    [InlineData("android-v2", true, true, "deadline")]
+    [InlineData("windows-v1", false, false, "deadline")]
+    [InlineData("windows-v1", false, true, "deadline")]
+    [InlineData("windows-v1", true, false, "deadline")]
+    [InlineData("windows-v1", true, true, "deadline")]
+    [InlineData("windows-v1", false, false, "stale")]
+    [InlineData("windows-v1", false, true, "stale")]
+    [InlineData("windows-v1", false, false, "external")]
+    [InlineData("windows-v1", false, true, "session")]
+    [InlineData("windows-v1", true, true, "started-failure")]
+    [InlineData("windows-v1", true, true, "started-timeout")]
+    public async Task QueuedVideoReadyCancellationClassifiesOnlyCurrentPreStartLocalExpiry(
+        string profile, bool established, bool telemetry, string scenario)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await using var server = new ReceiverServer("Queued READY", new Factory(), _ => { });
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var peer = new TcpClient();
+        await peer.ConnectAsync((IPEndPoint)listener.LocalEndpoint, deadline.Token);
+        using var transport = await listener.AcceptTcpClientAsync(deadline.Token);
+        var type = typeof(ReceiverServer).GetNestedType("Connection", BindingFlags.NonPublic)!;
+        var connection = Activator.CreateInstance(type, server, transport)!;
+        type.GetField("telemetryNegotiated", Private)!.SetValue(connection, telemetry);
+        var controlWriter = (ReceiverTelemetryWriter)type.GetField("telemetryWriter", Private)!.GetValue(connection)!;
+        using var queue = new ReceiveQueue();
+        long time = 0;
+        await using var recovery = new RecoveryPlayback(new Factory(),
+            new("h264", "raw", 60, "auto", EstimatedAudioLed: profile != "independent",
+                WindowsEstimatedAudioLed: profile == "windows-v1"), new Playback(), queue, 1,
+            (_, _) => Task.CompletedTask, _ => { }, default, () => Interlocked.Read(ref time),
+            validateVideo: (_, _, _, _, _) => { });
+        recovery.BeginSetup();
+        Assert.True(recovery.BeginLane(1, 1));
+        var configuration = QueueAndTrackTests.Configuration(1);
+        Assert.True(recovery.Admit(configuration, 1));
+        await recovery.ConfigureAsync(configuration, deadline.Token);
+        Assert.True(recovery.TryMarkReady(configuration));
+        var ready = recovery.CreateReady(configuration);
+        if (established)
+        {
+            var tracks = (Array)typeof(RecoveryPlayback).GetField("tracks", Private)!.GetValue(recovery)!;
+            var track = tracks.GetValue(0)!;
+            lock (track.GetType().GetField("Gate")!.GetValue(track)!)
+            {
+                track.GetType().GetField("Established")!.SetValue(track, true);
+                ((RecoveryDeadline)track.GetType().GetField("Deadline")!.GetValue(track)!).Begin(0);
+            }
+        }
+        using var localCancellation = new CancellationTokenSource();
+        var started = scenario.StartsWith("started-", StringComparison.Ordinal);
+        using var stream = new PausedStream(transport.Client)
+        {
+            Failure = scenario switch
+            {
+                "started-failure" => new IOException("Actual started READY failure"),
+                "started-timeout" => new OperationCanceledException("Actual started READY timeout"),
+                _ => null
+            }
+        };
+        type.GetField("stream", Private)!.SetValue(connection, stream);
+        var context = new QueuedContext();
+        var held = false;
+        Task? sending = null;
+        Packet? replacement = null;
+        try
+        {
+            if (!started)
+            {
+                await controlWriter.WaitLegacyAsync(deadline.Token);
+                held = true;
+            }
+            var previous = SynchronizationContext.Current;
+            if (scenario == "stale") SynchronizationContext.SetSynchronizationContext(context);
+            try
+            {
+                sending = (Task)type.GetMethod("SendAsync", Private)!
+                    .Invoke(connection, [ready, localCancellation.Token, recovery])!;
+            }
+            finally { SynchronizationContext.SetSynchronizationContext(previous); }
+            if (started) await stream.Entered.Task.WaitAsync(deadline.Token);
+            else Assert.False(sending.IsCompleted);
+            if (scenario == "stale")
+            {
+                Interlocked.Exchange(ref time, 5_000);
+                Assert.True(recovery.BeginLane(1, 2));
+                localCancellation.Cancel();
+                await context.Posted.Task.WaitAsync(deadline.Token);
+                var body = JsonSerializer.SerializeToNode(configuration.Object())!.AsObject();
+                body["incarnation"] = 2;
+                replacement = configuration with { Payload = JsonData.Bytes(body) };
+                Assert.True(recovery.Admit(replacement, 2));
+                await recovery.ConfigureAsync(replacement, deadline.Token);
+                Assert.True(recovery.TryMarkReady(replacement));
+            }
+            if (scenario != "external") Interlocked.Exchange(ref time, 10_000);
+            if (scenario == "session")
+                ((CancellationTokenSource)type.GetField("cancellation", Private)!.GetValue(connection)!).Cancel();
+            localCancellation.Cancel();
+            context.Resume();
+            if (started) stream.Release.TrySetResult();
+            var error = await Record.ExceptionAsync(() => sending.WaitAsync(deadline.Token));
+            if (scenario == "deadline" && established)
+                Assert.True(RecoveryPlayback.IsCanonicalVideoRecoveryTimeout(Assert.IsType<ProtocolException>(error)));
+            else if (scenario == "deadline")
+            {
+                Assert.IsType<ReceiverServer.ControlWriteRetiredException>(error);
+                Assert.False(recovery.IsCurrentConfiguration(configuration));
+                await recovery.TrackRetirementCompletion(1).WaitAsync(deadline.Token);
+                Assert.True(recovery.BeginLane(1, 2));
+            }
+            else if (scenario == "started-timeout")
+                Assert.Equal("TIMEOUT", Assert.IsType<ProtocolException>(error).Code);
+            else if (scenario == "started-failure") Assert.IsType<IOException>(error);
+            else
+            {
+                Assert.IsAssignableFrom<OperationCanceledException>(error);
+                Assert.IsNotType<ReceiverServer.ControlWriteRetiredException>(error);
+                Assert.True(recovery.IsCurrentConfiguration(replacement ?? configuration));
+                Assert.Equal(0, recovery.RetiredLaneIncarnation(1));
+            }
+            Assert.Equal(started, (bool)type.GetField("brokenWriter", Private)!.GetValue(connection)!);
+            Assert.Equal(started, stream.Entered.Task.IsCompleted);
+        }
+        finally
+        {
+            if (held) controlWriter.Release();
+            stream.Release.TrySetResult();
+            context.Resume();
+            if (sending is not null)
+                try { await sending.WaitAsync(deadline.Token); } catch { }
+            type.GetMethod("Abort")!.Invoke(connection, null);
+            type.GetMethod("Dispose")!.Invoke(connection, null);
+            await ((Task)type.GetField("resourceDisposal", Private)!.GetValue(connection)!).WaitAsync(deadline.Token);
+        }
     }
 
     [Theory]

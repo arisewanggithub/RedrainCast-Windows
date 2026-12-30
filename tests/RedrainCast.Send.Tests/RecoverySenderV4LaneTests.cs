@@ -171,6 +171,80 @@ public sealed class RecoverySenderV4LaneTests
     }
 
     [Theory]
+    [InlineData(false, "timestamp")]
+    [InlineData(true, "timestamp")]
+    [InlineData(false, "native-hdr")]
+    [InlineData(true, "tone-map-transition")]
+    public async Task SelectedVideoEncoderFailureStopsHealthyAudioBeforeAndAfterVideoReadiness(bool videoReady, string failureKind)
+    {
+        var statuses = new List<string>();
+        var sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(EnableAudio: true, SyncVideoToAudio: true),
+                new Source(), new AudioSource(), (Action<string>)statuses.Add, 19L, null, null, null]);
+        var video = ConfigureVideoRecovery(sender, videoReady ? "Active" : "WaitReady", 1);
+        Set(video, "InitialReady", videoReady);
+        var audio = Recovery(sender, 2);
+        Set(audio, "InitialReady", true);
+        Set(audio, "Phase", Enum.Parse(Get<Enum>(audio, "Phase").GetType(), "Active"));
+        var cause = failureKind switch
+        {
+            "native-hdr" => Assert.IsType<VideoSyncEncoderException>(VideoSyncEncoderException.ColorConversionFailure(
+                new NotSupportedException("Initial Main10/P010 render target rejected."), selected: true)),
+            "tone-map-transition" => Assert.IsType<VideoSyncEncoderException>(VideoSyncEncoderException.ColorConversionFailure(
+                new ArgumentException("HDR-to-SDR transition source format rejected."), selected: true)),
+            _ => new VideoSyncEncoderException("Unmatched native output timestamp.")
+        };
+        var failure = new IOException("Worker wrapper.", new AggregateException(cause));
+
+        await InvokeTask(sender, "MonitorTrack", Task.FromException(failure), 1u, "CAPTURE_FAILED");
+
+        Assert.True(Get<TaskCompletionSource>(sender, "finished").Task.IsCompletedSuccessfully);
+        Assert.True(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+        Assert.True(Get<bool>(sender, "stopping"));
+        Assert.False(Get<bool>(audio, "Failed"));
+        Assert.DoesNotContain(statuses, status => status.Contains("track is unavailable", StringComparison.Ordinal));
+        await Task.WhenAll(Get<Task>(sender, "videoCleanup"), Get<Task>(sender, "audioCleanup"))
+            .WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(Get<CancellationTokenSource>(sender, "videoLifetime").IsCancellationRequested);
+        Assert.True(Get<CancellationTokenSource>(sender, "audioLifetime").IsCancellationRequested);
+        await InvokeTask(sender, "Monitor", Task.FromException(new IOException("Retirement race.")), "PROTOCOL");
+        var terminal = Get<object>(sender, "terminal");
+        Assert.Same(failure, terminal.GetType().GetProperty("Error")!.GetValue(terminal));
+        Assert.Equal("CAPTURE_FAILED", terminal.GetType().GetProperty("Code")!.GetValue(terminal));
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task OrdinaryVideoLaneFailuresAndIndependentTypedFailuresKeepHealthyAudio(bool selected, bool typed)
+    {
+        var statuses = new List<string>();
+        var sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(EnableAudio: true, SyncVideoToAudio: selected),
+                new Source(), new AudioSource(), (Action<string>)statuses.Add, 19L, null, null, null]);
+        var audio = Recovery(sender, 2);
+        Set(audio, "Phase", Enum.Parse(Get<Enum>(audio, "Phase").GetType(), "Active"));
+        Exception failure = typed ? new VideoSyncEncoderException("Typed failure outside selected sync.") :
+            new IOException("Ordinary video capture failure.");
+        try
+        {
+            await InvokeTask(sender, "MonitorTrack", Task.FromException(failure), 1u, "CAPTURE_FAILED");
+
+            Assert.False(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+            Assert.False(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+            Assert.True(Get<bool>(Recovery(sender, 1), "Failed"));
+            Assert.False(Get<bool>(audio, "Failed"));
+            Assert.Equal("Streaming; a track is unavailable", statuses[^1]);
+        }
+        finally
+        {
+            Invoke(sender, "StopMedia");
+            await Task.WhenAll(Get<Task>(sender, "videoCleanup"), Get<Task>(sender, "audioCleanup"))
+                .WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Theory]
     [InlineData("stream-recovery-request")]
     [InlineData("stream-recovery-key")]
     [InlineData("stream-recovery-complete")]
@@ -1384,6 +1458,64 @@ public sealed class RecoverySenderV4LaneTests
     }
 
     [Theory]
+    [InlineData("current")]
+    [InlineData("stale-incarnation")]
+    [InlineData("stale-generation")]
+    [InlineData("future")]
+    public async Task SelectedDirectReadyExpiryBelongsOnlyToCurrentIssuedConfiguration(string outcome)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var controls = await SocketPair.CreateAsync(limit.Token);
+        var sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(EnableAudio: true, AudioCodec: "opus", SyncVideoToAudio: true),
+                new Source(), new AudioSource(), (Action<string>)(_ => { }), 19L, controls.Local, null, null]);
+        ConfigureVideoRecovery(sender, "Active", 1);
+        var recovery = Recovery(sender, 2);
+        Set(recovery, "Generation", 2u);
+        Set(recovery, "Incarnation", 2);
+        Set(recovery, "Announced", 2u);
+        Set(recovery, "AnnouncedIncarnation", 2);
+        Set(recovery, "Ready", new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        Get<RecoveryDeadline>(recovery, "Deadline").Begin(0);
+        Set(sender, "recoveryNow", (Func<long>)(() => 10_000));
+        var ready = new Message(MessageType.StreamReady, 19, 2, outcome == "stale-generation" ? 1u : 2u, -1, 0,
+            JsonData.Bytes(JsonData.Object(("ok", true),
+                ("incarnation", outcome == "future" ? 3 : outcome == "stale-incarnation" ? 1 : 2),
+                ("readyNonce", new string('a', 32)))));
+        try
+        {
+            if (outcome == "future")
+                Assert.IsType<ProtocolException>(Assert.Throws<TargetInvocationException>(
+                    () => Invoke(sender, "HandleReady", ready, ready.Json())).InnerException);
+            else Invoke(sender, "HandleReady", ready, ready.Json());
+            Assert.Equal(outcome == "current", Get<bool>(recovery, "Failed"));
+            Assert.Equal(0, Get<int>(recovery, "ReadyIncarnation"));
+            Assert.False(Get<TaskCompletionSource>(recovery, "Ready").Task.IsCompleted);
+            Assert.False(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+            Assert.False(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+            if (outcome == "current")
+            {
+                await Get<Task>(sender, "audioFailureNotification").WaitAsync(limit.Token);
+                var error = await Wire.ReadAsync(controls.Remote, limit.Token);
+                Assert.Equal(MessageType.Error, error.Type);
+                Assert.Equal("TIMEOUT", StrictJson.String(error.Json(), "code", 80));
+                Assert.Equal(2, StrictJson.Integer(error.Json(), "incarnation"));
+                Assert.Equal(2, StrictJson.Integer(error.Json(), "generation"));
+                Assert.False(StrictJson.Boolean(error.Json(), "fatal"));
+            }
+        }
+        finally
+        {
+            Invoke(sender, "StopMedia");
+            Get<CancellationTokenSource>(sender, "transport").Cancel();
+            if (Get<Task?>(sender, "audioFailureNotification") is { } notification)
+                await notification.WaitAsync(limit.Token);
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+            await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    [Theory]
     [InlineData("stop")]
     [InlineData("failure")]
     [InlineData("setup-failure")]
@@ -1469,6 +1601,1108 @@ public sealed class RecoverySenderV4LaneTests
         }
     }
 
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(3, false)]
+    [InlineData(3, true)]
+    public async Task RetiredSelectedOpusWarmupPreservesVideoThroughRetryBackoffAndAudioTimeout(
+        int stagedPackets, bool expireAudio)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var controls = await SocketPair.CreateAsync(limit.Token);
+        using var audioSockets = await SocketPair.CreateAsync(limit.Token);
+        using var videoSockets = await SocketPair.CreateAsync(limit.Token);
+        using var audioAttempt = new CancellationTokenSource();
+        using var videoAttempt = new CancellationTokenSource();
+        var source = new Source();
+        var audioFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(EnableAudio: true, AudioCodec: "opus", SyncVideoToAudio: true),
+                source, new AudioSource(), (Action<string>)(text =>
+                {
+                    if (text.StartsWith("Recovery track 2 permanently failed:", StringComparison.Ordinal))
+                        audioFailed.TrySetResult();
+                }), 19L, controls.Local, null, null]);
+        var video = ConfigureVideoRecovery(sender, "WaitSource", 1);
+        Set(video, "ReadyIncarnation", 1);
+        Set(video, "ReadyGeneration", 1u);
+        var recovery = Recovery(sender, 2);
+        Set(recovery, "Incarnation", 2);
+        Set(recovery, "InitialReady", true);
+        Set(recovery, "AnnouncedIncarnation", 2);
+        Set(recovery, "Announced", 1u);
+        Set(recovery, "ReadyIncarnation", 2);
+        Set(recovery, "ReadyGeneration", 1u);
+        Set(recovery, "Phase", Enum.Parse(Get<Enum>(recovery, "Phase").GetType(), "WaitSource"));
+        Set(recovery, "Cutoff", 7_015_000L);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ready.SetResult();
+        Set(recovery, "Ready", ready);
+        Set(sender, "audioReadyNonce", new string('a', 32));
+        Set(sender, "audioFormat", new AudioPacketFormat("opus"));
+        Set(sender, "audioConfiguration", JsonData.Bytes(JsonData.Object(
+            ("codec", "opus"), ("sampleRate", 48000), ("channels", 2),
+            ("csd", JsonData.Value(new[] { "T3B1c0hlYWQBAjgBgLsAAAAAAA==" })),
+            ("codecDelayNs", 6_500_000), ("seekPrerollNs", 80_000_000),
+            ("estimatedSourcePcmOriginUs", "5000007"))));
+        for (var index = 0; index < stagedPackets; index++)
+        {
+            var timing = new CodedAudioTiming(5_000_007, 312, 96_000 + index * 960, 960);
+            EnqueueTracked(sender, new(MessageType.AudioPacket, 19, 2, 1, timing.WirePtsUs, 0,
+                [0xf8, 0xff, 0xfe]) { EncoderEpochFirstAccessUnit = false, CodedTiming = timing });
+        }
+        Task? heartbeat = null, monitored = null, writer = null;
+        try
+        {
+            var attached = InvokeTask(sender, "RunAttachedLaneAsync", 2u, 2,
+                audioSockets.LocalClient, audioSockets.Local, audioAttempt);
+            audioSockets.Remote.Close();
+            await Assert.ThrowsAnyAsync<IOException>(() => attached.WaitAsync(limit.Token));
+            Assert.True(Get<bool>(recovery, "AttemptRetired"));
+            Assert.True(audioAttempt.IsCancellationRequested);
+            Assert.Equal("WaitSource", Get<Enum>(recovery, "Phase").ToString());
+            Assert.Equal(stagedPackets, Get<Queue<Message>>(sender, "audio").Count);
+            if (expireAudio)
+                Get<RecoveryDeadline>(recovery, "Deadline").Begin(Environment.TickCount64 - 10_000);
+            heartbeat = InvokeTask(sender, "HeartbeatAsync");
+            monitored = InvokeTask(sender, "Monitor", heartbeat, "TIMEOUT");
+            var first = await Task.WhenAny(source.KeyRequested.Task, monitored).WaitAsync(limit.Token);
+            Assert.Same(source.KeyRequested.Task, first);
+            if (expireAudio) await audioFailed.Task.WaitAsync(limit.Token);
+            Assert.False(monitored.IsCompleted);
+            Assert.False(heartbeat.IsCompleted);
+            Assert.False(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+            Assert.False(Get<CancellationTokenSource>(sender, "videoLifetime").IsCancellationRequested);
+            Assert.False(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+            Assert.False(Get<bool>(video, "Failed"));
+            Assert.Equal(expireAudio, Get<bool>(recovery, "Failed"));
+            var audioQueue = Get<Queue<Message>>(sender, "audio");
+            lock (Get<object>(recovery, "Gate"))
+            {
+                Assert.DoesNotContain(audioQueue, packet => packet.Type == MessageType.AudioRecoveryCommit);
+                Assert.Equal(expireAudio ? 0 : stagedPackets, audioQueue.Count);
+            }
+            lock (Get<object>(video, "Gate"))
+            {
+                Set(video, "Phase", Enum.Parse(Get<Enum>(video, "Phase").GetType(), "Active"));
+                EnqueueTracked(sender, new(MessageType.VideoFrame, 19, 1, 1, 8_000_000, 1, [1, 2, 3]));
+            }
+            writer = InvokeTask(sender, "WriteLaneAttemptAsync", 1u, 1, videoSockets.Local, videoAttempt.Token);
+            var frame = await Wire.ReadAsync(videoSockets.Remote, limit.Token);
+            Assert.Equal(MessageType.VideoFrame, frame.Type);
+            Assert.Equal(8_000_000, frame.PtsUs);
+        }
+        finally
+        {
+            videoAttempt.Cancel();
+            Invoke(sender, "StopMedia");
+            Get<CancellationTokenSource>(sender, "transport").Cancel();
+            foreach (var task in new[] { writer, monitored ?? heartbeat }.OfType<Task>())
+                try { await task.WaitAsync(limit.Token); } catch (OperationCanceledException) { }
+            if (Get<Task?>(sender, "audioFailureNotification") is { } notification)
+                await notification.WaitAsync(limit.Token);
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+            await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    [Fact]
+    public async Task SelectedWarmupExpiryBetweenHeartbeatCheckAndAdmissionFailsOnlyAudio()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var controls = await SocketPair.CreateAsync(limit.Token);
+        using var videoSockets = await SocketPair.CreateAsync(limit.Token);
+        using var videoAttempt = new CancellationTokenSource();
+        var source = new Source();
+        var audioFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(EnableAudio: true, AudioCodec: "opus", SyncVideoToAudio: true),
+                source, new AudioSource(), (Action<string>)(text =>
+                {
+                    if (text.StartsWith("Recovery track 2 permanently failed:", StringComparison.Ordinal))
+                        audioFailed.TrySetResult();
+                }), 19L, controls.Local, null, null]);
+        var video = ConfigureVideoRecovery(sender, "WaitSource", 1);
+        Set(video, "ReadyIncarnation", 1);
+        Set(video, "ReadyGeneration", 1u);
+        var recovery = Recovery(sender, 2);
+        Set(recovery, "Incarnation", 2);
+        Set(recovery, "ReadyIncarnation", 2);
+        Set(recovery, "ReadyGeneration", 1u);
+        Set(recovery, "Phase", Enum.Parse(Get<Enum>(recovery, "Phase").GetType(), "WaitSource"));
+        Set(recovery, "Cutoff", 7_015_000L);
+        Set(sender, "audioReadyNonce", new string('a', 32));
+        Set(sender, "audioFormat", new AudioPacketFormat("opus"));
+        for (var index = 0; index < 4; index++)
+        {
+            var timing = new CodedAudioTiming(5_000_007, 312, 96_000 + index * 960, 960);
+            EnqueueTracked(sender, new(MessageType.AudioPacket, 19, 2, 1, timing.WirePtsUs, 0,
+                [0xf8, 0xff, 0xfe]) { EncoderEpochFirstAccessUnit = false, CodedTiming = timing });
+        }
+        Get<RecoveryDeadline>(recovery, "Deadline").Begin(0);
+        var clockReads = 0;
+        Set(sender, "recoveryNow", (Func<long>)(() => Interlocked.Increment(ref clockReads) <= 3 ? 9_999 : 10_000));
+        var heartbeat = InvokeTask(sender, "HeartbeatAsync");
+        var monitored = InvokeTask(sender, "Monitor", heartbeat, "TIMEOUT");
+        Task? writer = null;
+        try
+        {
+            var first = await Task.WhenAny(audioFailed.Task, monitored).WaitAsync(limit.Token);
+            Assert.Same(audioFailed.Task, first);
+            await source.KeyRequested.Task.WaitAsync(limit.Token);
+            Assert.True(Volatile.Read(ref clockReads) >= 4);
+            Assert.True(Get<bool>(recovery, "Failed"));
+            Assert.False(Get<bool>(video, "Failed"));
+            Assert.False(heartbeat.IsCompleted);
+            Assert.False(monitored.IsCompleted);
+            Assert.False(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+            Assert.False(Get<CancellationTokenSource>(sender, "videoLifetime").IsCancellationRequested);
+            Assert.False(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+            lock (Get<object>(recovery, "Gate"))
+                Assert.Empty(Get<Queue<Message>>(sender, "audio"));
+            var error = await Wire.ReadAsync(controls.Remote, limit.Token);
+            Assert.Equal(MessageType.Error, error.Type);
+            Assert.Equal("TIMEOUT", StrictJson.String(error.Json(), "code", 80));
+            Assert.Equal(2, StrictJson.Integer(error.Json(), "track"));
+            Assert.False(StrictJson.Boolean(error.Json(), "fatal"));
+            lock (Get<object>(video, "Gate"))
+            {
+                Set(video, "Phase", Enum.Parse(Get<Enum>(video, "Phase").GetType(), "Active"));
+                EnqueueTracked(sender, new(MessageType.VideoFrame, 19, 1, 1, 8_000_000, 1, [1, 2, 3]));
+            }
+            writer = InvokeTask(sender, "WriteLaneAttemptAsync", 1u, 1, videoSockets.Local, videoAttempt.Token);
+            Assert.Equal(MessageType.VideoFrame, (await Wire.ReadAsync(videoSockets.Remote, limit.Token)).Type);
+        }
+        finally
+        {
+            videoAttempt.Cancel();
+            Invoke(sender, "StopMedia");
+            Get<CancellationTokenSource>(sender, "transport").Cancel();
+            foreach (var task in new[] { writer, monitored }.OfType<Task>())
+                try { await task.WaitAsync(limit.Token); } catch (OperationCanceledException) { }
+            if (Get<Task?>(sender, "audioFailureNotification") is { } notification)
+                await notification.WaitAsync(limit.Token);
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+            await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    [Theory]
+    [InlineData("aac", "ready-wait")]
+    [InlineData("opus", "ready-wait")]
+    [InlineData("aac", "attachment-io")]
+    [InlineData("opus", "attachment-io")]
+    [InlineData("aac", "retry")]
+    [InlineData("opus", "retry")]
+    public async Task SelectedCodedBootstrapNearbyExpiryPreservesReadyVideo(string codec, string path)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var controls = await SocketPair.CreateAsync(limit.Token);
+        using var videoSockets = await SocketPair.CreateAsync(limit.Token);
+        using var videoAttempt = new CancellationTokenSource();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var expiredDeadline = Stopwatch.GetTimestamp() - Stopwatch.Frequency;
+        object? sender = null;
+        var retries = 0;
+        sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(EnableAudio: true, AudioCodec: codec, SyncVideoToAudio: true),
+                new Source(), new AudioSource(), (Action<string>)(text =>
+                {
+                    if (!text.Contains("attachment failed; retrying:", StringComparison.Ordinal)) return;
+                    Interlocked.Increment(ref retries);
+                    if (path == "retry") Set(sender!, "setupDeadlineTimestamp", expiredDeadline);
+                }), 19L, controls.Local, null, null]);
+        var video = ConfigureVideoRecovery(sender, "Active", 1);
+        Set(video, "InitialReady", true);
+        Set(video, "ReadyIncarnation", 1);
+        Set(video, "ReadyGeneration", 1u);
+        Set(sender, "setupDeadlineTimestamp", Stopwatch.GetTimestamp() + 30 * Stopwatch.Frequency);
+        var endpoint = new ReceiverEndpoint(IPAddress.Loopback,
+            ((IPEndPoint)listener.LocalEndpoint).Port, "Synthetic bootstrap fixture", false);
+        var lane = InvokeTask(sender, "RunLaneAsync", endpoint, new string('A', 64), 2u);
+        var monitored = InvokeTask(sender, "Monitor", lane, "PROTOCOL");
+        Task? writer = null, reader = null;
+        try
+        {
+            using (var peer = await listener.AcceptTcpClientAsync(limit.Token))
+            {
+                var hello = await Wire.ReadAsync(peer.GetStream(), limit.Token);
+                Assert.Equal(1, StrictJson.Integer(hello.Json(), "incarnation"));
+                Assert.Null(Get<byte[]?>(sender, "audioConfiguration"));
+                if (path == "ready-wait")
+                {
+                    Set(sender, "setupDeadlineTimestamp", expiredDeadline);
+                    Get<TaskCompletionSource>(Recovery(sender, 2), "Ready").TrySetCanceled();
+                    await Wire.WriteAsync(peer.GetStream(), Message.Control(MessageType.Hello, 19,
+                        new { channel = "audio", incarnation = 1 }), limit.Token);
+                    await monitored.WaitAsync(limit.Token);
+                    Assert.True(Get<CancellationToken>(Recovery(sender, 2), "AttemptCancellation").IsCancellationRequested);
+                }
+                else if (path == "attachment-io")
+                    Set(sender, "setupDeadlineTimestamp", expiredDeadline);
+            }
+            await monitored.WaitAsync(limit.Token);
+            var recovery = Recovery(sender, 2);
+            Assert.True(Get<bool>(recovery, "Failed"));
+            Assert.False(Get<bool>(recovery, "InitialReady"));
+            Assert.Equal(1, Get<int>(recovery, "Incarnation"));
+            Assert.Equal(path == "retry" ? 1 : 0, Volatile.Read(ref retries));
+            Assert.Equal(expiredDeadline, Get<long>(sender, "setupDeadlineTimestamp"));
+            Assert.Null(Get<byte[]?>(sender, "audioConfiguration"));
+            Assert.Empty(Get<Queue<Message>>(sender, "audio"));
+            Assert.False(Get<bool>(video, "Failed"));
+            Assert.False(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+            Assert.False(Get<CancellationTokenSource>(sender, "videoLifetime").IsCancellationRequested);
+            Assert.False(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+            Assert.False(listener.Pending());
+            reader = InvokeTask(sender, "ReadControlsCoreAsync", (object?)null);
+            await Wire.WriteAsync(controls.Remote, Message.Control(MessageType.Ping, 19, new { nonce = 42 }), limit.Token);
+            Assert.Equal(MessageType.Pong, (await Wire.ReadAsync(controls.Remote, limit.Token)).Type);
+            EnqueueTracked(sender, new(MessageType.VideoFrame, 19, 1, 1, 8_000_000, 1, [1, 2, 3]));
+            writer = InvokeTask(sender, "WriteLaneAttemptAsync", 1u, 1, videoSockets.Local, videoAttempt.Token);
+            Assert.Equal(MessageType.VideoFrame, (await Wire.ReadAsync(videoSockets.Remote, limit.Token)).Type);
+        }
+        finally
+        {
+            videoAttempt.Cancel();
+            Get<TaskCompletionSource>(sender, "laneRetirementAllowed").TrySetResult();
+            Invoke(sender, "StopMedia");
+            Get<CancellationTokenSource>(sender, "transport").Cancel();
+            foreach (var task in new[] { monitored, reader, writer }.OfType<Task>())
+                try { await task.WaitAsync(limit.Token); } catch (OperationCanceledException) { }
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+            await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    [Fact]
+    public async Task SelectedAudioSetupExpiryCannotRetireNewerIncarnation()
+    {
+        var sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(EnableAudio: true, AudioCodec: "opus", SyncVideoToAudio: true),
+                new Source(), new AudioSource(), (Action<string>)(_ => { }), 19L, null, null, null]);
+        Set(ConfigureVideoRecovery(sender, "Active", 1), "InitialReady", true);
+        var recovery = Recovery(sender, 2);
+        Set(recovery, "Incarnation", 2);
+        Set(recovery, "Phase", Enum.Parse(Get<Enum>(recovery, "Phase").GetType(), "Active"));
+        try
+        {
+            Assert.True((bool)Invoke(sender, "FailSelectedAudioSetup", 2u, 1,
+                new TimeoutException("Retired attempt expired."))!);
+            Assert.False(Get<bool>(recovery, "Failed"));
+            Assert.Equal("Active", Get<Enum>(recovery, "Phase").ToString());
+            Assert.False(Get<CancellationTokenSource>(sender, "audioLifetime").IsCancellationRequested);
+            Assert.False(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+        }
+        finally
+        {
+            Invoke(sender, "StopMedia");
+            await Get<Task>(sender, "videoCleanup").WaitAsync(TimeSpan.FromSeconds(5));
+            await Get<Task>(sender, "audioCleanup").WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Theory]
+    [InlineData("eof")]
+    [InlineData("protocol")]
+    [InlineData("write-timeout")]
+    public async Task SelectedCommitAdmissionExpiryWithAudioEofPreservesOnlyExpectedTrackFailure(string failure)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var controls = await SocketPair.CreateAsync(limit.Token);
+        using var videoSockets = await SocketPair.CreateAsync(limit.Token);
+        using var videoAttempt = new CancellationTokenSource();
+        using var badControl = new FailingControlStream(controls.LocalSocket);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(EnableAudio: true, AudioCodec: "opus", SyncVideoToAudio: true),
+                new Source(), new AudioSource(), (Action<string>)(_ => { }),
+                19L, failure == "write-timeout" ? badControl : controls.Local, null, null]);
+        var video = ConfigureVideoRecovery(sender, "Active", 1);
+        Set(video, "InitialReady", true);
+        Set(video, "ReadyIncarnation", 1);
+        Set(video, "ReadyGeneration", 1u);
+        var controlGate = Get<SemaphoreSlim>(sender, "controlGate");
+        await controlGate.WaitAsync(limit.Token);
+        var held = true;
+        var endpoint = new ReceiverEndpoint(IPAddress.Loopback,
+            ((IPEndPoint)listener.LocalEndpoint).Port, "Synthetic COMMIT fixture", false);
+        var lane = InvokeTask(sender, "RunLaneAsync", endpoint, new string('A', 64), 2u);
+        var monitored = InvokeTask(sender, "Monitor", lane, "PROTOCOL");
+        Task? writer = null, reader = null;
+        try
+        {
+            using var peer = await listener.AcceptTcpClientAsync(limit.Token);
+            await Wire.ReadAsync(peer.GetStream(), limit.Token);
+            var recovery = Recovery(sender, 2);
+            Set(recovery, "InitialReady", true);
+            Set(recovery, "ReadyIncarnation", 1);
+            Set(recovery, "ReadyGeneration", 1u);
+            Set(recovery, "Cutoff", 7_015_000L);
+            Set(recovery, "Phase", Enum.Parse(Get<Enum>(recovery, "Phase").GetType(), "WaitSource"));
+            Get<TaskCompletionSource>(recovery, "Ready").TrySetResult();
+            Set(sender, "audioReadyNonce", new string('a', 32));
+            Set(sender, "audioFormat", new AudioPacketFormat("opus"));
+            Set(sender, "initialAudioCutoffPending", false);
+            for (var index = 0; index < 4; index++)
+            {
+                var timing = new CodedAudioTiming(5_000_007, 312, 96_000 + index * 960, 960);
+                EnqueueTracked(sender, new(MessageType.AudioPacket, 19, 2, 1, timing.WirePtsUs, 0,
+                    [0xf8, 0xff, 0xfe]) { EncoderEpochFirstAccessUnit = false, CodedTiming = timing });
+            }
+            Invoke(sender, "ReleaseAudio");
+            Assert.Single(Get<Queue<Message>>(sender, "audio"),
+                packet => packet.Type == MessageType.AudioRecoveryCommit);
+            Get<RecoveryDeadline>(recovery, "Deadline").Begin(0);
+            var admissionChecks = 0;
+            Set(sender, "recoveryNow", (Func<long>)(() =>
+            {
+                if (Interlocked.Increment(ref admissionChecks) == 1)
+                {
+                    if (failure == "protocol") peer.Client.Send(new byte[] { 1 });
+                    peer.Client.Shutdown(SocketShutdown.Send);
+                }
+                return failure == "write-timeout" ? 9_999 : 10_000;
+            }));
+            await Wire.WriteAsync(peer.GetStream(), Message.Control(MessageType.Hello, 19,
+                new { channel = "audio", incarnation = 1 }), limit.Token);
+            controlGate.Release();
+            held = false;
+            await monitored.WaitAsync(limit.Token);
+            Assert.Equal(1, Volatile.Read(ref admissionChecks));
+            if (failure != "eof")
+            {
+                Assert.True(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+                Assert.True(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+                var terminal = Get<object>(sender, "terminal").GetType().GetProperty("Error")!
+                    .GetValue(Get<object>(sender, "terminal"));
+                var aggregate = Assert.IsType<AggregateException>(terminal);
+                if (failure == "protocol")
+                    Assert.Contains(aggregate.Flatten().InnerExceptions, error => error is ProtocolException);
+                else
+                {
+                    Assert.Contains(aggregate.Flatten().InnerExceptions,
+                        error => error is TimeoutException && error.Message == "Injected control writer timeout.");
+                    Assert.True(Get<bool>(sender, "controlBroken"));
+                }
+                return;
+            }
+            Assert.True(Get<bool>(recovery, "Failed"));
+            Assert.Empty(Get<Queue<Message>>(sender, "audio"));
+            Assert.False(Get<bool>(sender, "controlBroken"));
+            Assert.False(Get<bool>(video, "Failed"));
+            Assert.False(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+            Assert.False(Get<CancellationTokenSource>(sender, "videoLifetime").IsCancellationRequested);
+            Assert.False(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+            await Get<Task>(sender, "audioFailureNotification").WaitAsync(limit.Token);
+            var failureMessage = await Wire.ReadAsync(controls.Remote, limit.Token);
+            Assert.Equal(MessageType.Error, failureMessage.Type);
+            Assert.Equal("TIMEOUT", StrictJson.String(failureMessage.Json(), "code", 80));
+            Assert.Equal(2, StrictJson.Integer(failureMessage.Json(), "track"));
+            Assert.False(StrictJson.Boolean(failureMessage.Json(), "fatal"));
+            reader = InvokeTask(sender, "ReadControlsCoreAsync", (object?)null);
+            await Wire.WriteAsync(controls.Remote, Message.Control(MessageType.Ping, 19, new { nonce = 42 }), limit.Token);
+            Assert.Equal(MessageType.Pong, (await Wire.ReadAsync(controls.Remote, limit.Token)).Type);
+            EnqueueTracked(sender, new(MessageType.VideoFrame, 19, 1, 1, 8_000_000, 1, [1, 2, 3]));
+            writer = InvokeTask(sender, "WriteLaneAttemptAsync", 1u, 1, videoSockets.Local, videoAttempt.Token);
+            Assert.Equal(MessageType.VideoFrame, (await Wire.ReadAsync(videoSockets.Remote, limit.Token)).Type);
+        }
+        finally
+        {
+            if (held) controlGate.Release();
+            videoAttempt.Cancel();
+            Get<TaskCompletionSource>(sender, "laneRetirementAllowed").TrySetResult();
+            Invoke(sender, "StopMedia");
+            Get<CancellationTokenSource>(sender, "transport").Cancel();
+            foreach (var task in new[] { monitored, reader, writer }.OfType<Task>())
+                try { await task.WaitAsync(limit.Token); } catch (OperationCanceledException) { }
+            if (Get<Task?>(sender, "audioFailureNotification") is { } notification)
+                await notification.WaitAsync(limit.Token);
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+            await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    [Theory]
+    [InlineData("aac", "deadline")]
+    [InlineData("opus", "deadline")]
+    [InlineData("aac", "protocol")]
+    [InlineData("opus", "protocol")]
+    [InlineData("aac", "write-timeout")]
+    [InlineData("opus", "write-timeout")]
+    [InlineData("aac", "write-io")]
+    [InlineData("opus", "write-io")]
+    public async Task SelectedFirstAudioAdmissionExpiryAfterTimelyCommitPreservesVideo(string codec, string failure)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var controls = await SocketPair.CreateAsync(limit.Token);
+        using var audioSockets = await SocketPair.CreateAsync(limit.Token);
+        using var videoSockets = await SocketPair.CreateAsync(limit.Token);
+        using var audioAttempt = new CancellationTokenSource();
+        using var videoAttempt = new CancellationTokenSource();
+        using var heldCommit = new DelayedPayloadStream(controls.LocalSocket, failWrite: false);
+        using var badAudio = new FailingAudioStream(audioSockets.LocalSocket, failure == "write-timeout");
+        var sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(EnableAudio: true, AudioCodec: codec, SyncVideoToAudio: true),
+                new Source(), new AudioSource(), (Action<string>)(_ => { }), 19L, heldCommit, null, null]);
+        var video = ConfigureVideoRecovery(sender, "Active", 1);
+        Set(video, "InitialReady", true);
+        Set(video, "ReadyIncarnation", 1);
+        Set(video, "ReadyGeneration", 1u);
+        var incarnation = (int)Invoke(sender, "PrepareLaneAttempt", 2u)!;
+        var recovery = Recovery(sender, 2);
+        Set(recovery, "InitialReady", true);
+        Set(recovery, "ReadyIncarnation", incarnation);
+        Set(recovery, "ReadyGeneration", 1u);
+        Set(recovery, "Cutoff", 7_015_000L);
+        Set(recovery, "Phase", Enum.Parse(Get<Enum>(recovery, "Phase").GetType(), "WaitSource"));
+        Get<TaskCompletionSource>(recovery, "Ready").TrySetResult();
+        Set(sender, "audioReadyNonce", new string('a', 32));
+        Set(sender, "audioFormat", new AudioPacketFormat(codec));
+        Set(sender, "initialAudioCutoffPending", false);
+        for (var index = 0; index < (codec == "opus" ? 4 : 1); index++)
+        {
+            var timing = new CodedAudioTiming(5_000_007, codec == "opus" ? 312 : 2112,
+                (codec == "opus" ? 96_000 : 96_256) + index * (codec == "opus" ? 960 : 1024),
+                codec == "opus" ? 960 : 1024);
+            EnqueueTracked(sender, new(MessageType.AudioPacket, 19, 2, 1, timing.WirePtsUs, 0,
+                codec == "opus" ? [0xf8, 0xff, 0xfe] : [1])
+                { EncoderEpochFirstAccessUnit = false, CodedTiming = timing });
+        }
+        Invoke(sender, "ReleaseAudio");
+        Get<RecoveryDeadline>(recovery, "Deadline").Begin(0);
+        long now = 9_999;
+        var admissionChecks = 0;
+        Set(sender, "recoveryNow", (Func<long>)(() =>
+        {
+            Interlocked.Increment(ref admissionChecks);
+            return Volatile.Read(ref now);
+        }));
+        var attached = InvokeTask(sender, "RunAttachedLaneAsync", 2u, incarnation,
+            audioSockets.LocalClient, failure.StartsWith("write-", StringComparison.Ordinal) ? badAudio : audioSockets.Local,
+            audioAttempt);
+        Task? monitored = failure == "write-io" ? null : InvokeTask(sender, "Monitor", attached, "PROTOCOL");
+        Task? writer = null, reader = null;
+        try
+        {
+            var commit = await Wire.ReadAsync(controls.Remote, limit.Token);
+            Assert.Equal(MessageType.AudioRecoveryCommit, commit.Type);
+            Assert.Equal(incarnation, StrictJson.Integer(commit.Json(), "incarnation"));
+            await heldCommit.PayloadWritten.Task.WaitAsync(limit.Token);
+            Assert.Equal(9_999L, Volatile.Read(ref now));
+            Assert.False(Get<bool>(sender, "audioMediaWritten"));
+            if (!failure.StartsWith("write-", StringComparison.Ordinal)) Volatile.Write(ref now, 10_000);
+            if (failure == "protocol")
+            {
+                var retired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var observed = audioAttempt.Token.Register(() => retired.TrySetResult());
+                await audioSockets.Remote.WriteAsync(new byte[] { 1 }, limit.Token);
+                await retired.Task.WaitAsync(limit.Token);
+            }
+            heldCommit.Release.TrySetResult();
+            if (failure == "write-io")
+            {
+                var io = await Assert.ThrowsAsync<IOException>(() => attached.WaitAsync(limit.Token));
+                Assert.Equal("Injected audio writer failure.", io.Message);
+                Assert.False(Get<bool>(recovery, "Failed"));
+                Assert.True(Get<bool>(sender, "audioWriteFailed"));
+                Assert.False(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+                return;
+            }
+            await monitored!.WaitAsync(limit.Token);
+            Assert.Equal(failure == "protocol" ? 1 : 2, Volatile.Read(ref admissionChecks));
+            if (failure != "deadline")
+            {
+                Assert.True(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+                Assert.True(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+                var terminal = Get<object>(sender, "terminal").GetType().GetProperty("Error")!
+                    .GetValue(Get<object>(sender, "terminal"));
+                var aggregate = Assert.IsType<AggregateException>(terminal);
+                if (failure == "protocol")
+                    Assert.Contains(aggregate.Flatten().InnerExceptions, error => error is ProtocolException);
+                else
+                {
+                    Assert.Contains(aggregate.Flatten().InnerExceptions,
+                        error => error is TimeoutException && error.Message == "Injected audio writer timeout.");
+                    Assert.False(Get<bool>(recovery, "Failed"));
+                    Assert.True(Get<bool>(sender, "audioWriteFailed"));
+                }
+                return;
+            }
+            Assert.True(Get<bool>(recovery, "Failed"));
+            Assert.Empty(Get<Queue<Message>>(sender, "audio"));
+            Assert.False(Get<bool>(sender, "audioMediaWritten"));
+            Assert.False(Get<bool>(sender, "audioWriteFailed"));
+            Assert.Equal(1L, Get<long>(Get<object>(sender, "audioTiming"), "Written"));
+            Assert.False(Get<bool>(sender, "controlBroken"));
+            Assert.False(Get<bool>(video, "Failed"));
+            Assert.False(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+            Assert.False(Get<CancellationTokenSource>(sender, "videoLifetime").IsCancellationRequested);
+            Assert.False(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+            await Assert.ThrowsAsync<EndOfStreamException>(() => Wire.ReadAsync(audioSockets.Remote, limit.Token).AsTask());
+            await Get<Task>(sender, "audioFailureNotification").WaitAsync(limit.Token);
+            var notification = await Wire.ReadAsync(controls.Remote, limit.Token);
+            Assert.Equal(MessageType.Error, notification.Type);
+            Assert.Equal("TIMEOUT", StrictJson.String(notification.Json(), "code", 80));
+            Assert.Equal(2, StrictJson.Integer(notification.Json(), "track"));
+            Assert.False(StrictJson.Boolean(notification.Json(), "fatal"));
+            reader = InvokeTask(sender, "ReadControlsCoreAsync", (object?)null);
+            await Wire.WriteAsync(controls.Remote, Message.Control(MessageType.Ping, 19, new { nonce = 42 }), limit.Token);
+            Assert.Equal(MessageType.Pong, (await Wire.ReadAsync(controls.Remote, limit.Token)).Type);
+            EnqueueTracked(sender, new(MessageType.VideoFrame, 19, 1, 1, 8_000_000, 1, [1, 2, 3]));
+            writer = InvokeTask(sender, "WriteLaneAttemptAsync", 1u, 1, videoSockets.Local, videoAttempt.Token);
+            Assert.Equal(MessageType.VideoFrame, (await Wire.ReadAsync(videoSockets.Remote, limit.Token)).Type);
+        }
+        finally
+        {
+            heldCommit.Release.TrySetResult();
+            videoAttempt.Cancel();
+            Get<TaskCompletionSource>(sender, "laneRetirementAllowed").TrySetResult();
+            Invoke(sender, "StopMedia");
+            Get<CancellationTokenSource>(sender, "transport").Cancel();
+            foreach (var task in new[] { monitored, reader, writer }.OfType<Task>())
+                try { await task.WaitAsync(limit.Token); } catch (OperationCanceledException) { }
+            if (monitored is null)
+                try { await attached.WaitAsync(limit.Token); }
+                catch (Exception error) when (error is IOException or OperationCanceledException) { }
+            if (Get<Task?>(sender, "audioFailureNotification") is { } notification)
+                await notification.WaitAsync(limit.Token);
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+            await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    [Theory]
+    [InlineData("aac", "expired")]
+    [InlineData("opus", "expired")]
+    [InlineData("aac", "timely")]
+    [InlineData("opus", "timely")]
+    [InlineData("aac", "stale-incarnation")]
+    [InlineData("opus", "stale-incarnation")]
+    [InlineData("aac", "stale-generation")]
+    [InlineData("opus", "stale-generation")]
+    [InlineData("aac", "write-failure")]
+    [InlineData("opus", "write-failure")]
+    [InlineData("aac", "protocol")]
+    [InlineData("opus", "protocol")]
+    public async Task SelectedDeferredReadyAfterHeldConfigurationUsesCurrentAudioDeadline(string codec, string outcome)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var controls = await SocketPair.CreateAsync(limit.Token);
+        using var sockets = await SocketPair.CreateAsync(limit.Token);
+        using var videoSockets = await SocketPair.CreateAsync(limit.Token);
+        using var attempt = new CancellationTokenSource();
+        using var videoAttempt = new CancellationTokenSource();
+        using var delayed = new DelayedPayloadStream(sockets.LocalSocket, outcome == "write-failure");
+        var sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(EnableAudio: true, AudioCodec: codec, SyncVideoToAudio: true),
+                new Source(), new AudioSource(), (Action<string>)(_ => { }), 19L, controls.Local, null, null]);
+        var video = ConfigureVideoRecovery(sender, "Active", 1);
+        Set(video, "InitialReady", true);
+        Set(video, "ReadyIncarnation", 1);
+        Set(video, "ReadyGeneration", 1u);
+        Set(sender, "audioConfiguration", JsonData.Bytes(SelectedCodedConfiguration(codec)));
+        Set(sender, "audioFormat", new AudioPacketFormat(codec));
+        var recovery = Recovery(sender, 2);
+        Set(recovery, "InitialReady", true);
+        if (outcome == "stale-generation") Set(recovery, "Generation", 2u);
+        Assert.True(Get<TrackLaneIncarnations>(sender, "incarnations").TryAccept(MediaLaneTrack.Audio, 1));
+        Assert.Equal(2, (int)Invoke(sender, "PrepareLaneAttempt", 2u)!);
+        Set(recovery, "Cutoff", 7_015_000L);
+        StageSelectedBootstrap(sender, codec);
+        Get<RecoveryDeadline>(recovery, "Deadline").Begin(0);
+        long now = 9_999;
+        Set(sender, "recoveryNow", (Func<long>)(() => Volatile.Read(ref now)));
+        var attached = InvokeTask(sender, "RunAttachedLaneAsync", 2u, 2, sockets.LocalClient, delayed, attempt);
+        Task? monitored = outcome == "write-failure" ? null : InvokeTask(sender, "Monitor", attached, "PROTOCOL");
+        var reader = InvokeTask(sender, "ReadControlsCoreAsync", (object?)null);
+        Task? writer = null;
+        try
+        {
+            var configuration = await Wire.ReadAsync(sockets.Remote, limit.Token);
+            Assert.Equal(MessageType.StreamConfig, configuration.Type);
+            Assert.Equal(2, StrictJson.Integer(configuration.Json(), "incarnation"));
+            await delayed.PayloadWritten.Task.WaitAsync(limit.Token);
+            var stale = outcome.StartsWith("stale-", StringComparison.Ordinal);
+            if (stale) Volatile.Write(ref now, 10_000);
+            var ready = new Message(MessageType.StreamReady, 19, 2,
+                outcome == "stale-generation" ? 1u : configuration.Generation, -1, 0,
+                JsonData.Bytes(JsonData.Object(("ok", true),
+                    ("incarnation", outcome == "stale-incarnation" ? 1 : 2), ("readyNonce", new string('a', 32)))));
+            await Wire.WriteAsync(controls.Remote, ready, limit.Token);
+            await Wire.WriteAsync(controls.Remote, Message.Control(MessageType.Ping, 19, new { nonce = 41 }), limit.Token);
+            Assert.Equal(MessageType.Pong, (await Wire.ReadAsync(controls.Remote, limit.Token)).Type);
+            Assert.Equal(!stale, Get<Message?>(recovery, "PendingReady") is not null);
+            Assert.Equal(0, Get<int>(recovery, "ReadyIncarnation"));
+            if (outcome is "expired" or "protocol") Volatile.Write(ref now, 10_000);
+            if (outcome == "protocol")
+            {
+                var retired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var observed = attempt.Token.Register(() => retired.TrySetResult());
+                await sockets.Remote.WriteAsync(new byte[] { 1 }, limit.Token);
+                await retired.Task.WaitAsync(limit.Token);
+            }
+            delayed.Release.TrySetResult();
+            if (outcome == "write-failure")
+            {
+                var error = await Assert.ThrowsAsync<IOException>(() => attached.WaitAsync(limit.Token));
+                Assert.Equal("injected config write failure", error.Message);
+                Assert.False(Get<bool>(recovery, "Failed"));
+                Assert.Equal(0, Get<int>(recovery, "AnnouncedIncarnation"));
+            }
+            else if (outcome == "protocol")
+            {
+                await monitored!.WaitAsync(limit.Token);
+                var terminal = Get<object>(sender, "terminal").GetType().GetProperty("Error")!
+                    .GetValue(Get<object>(sender, "terminal"));
+                Assert.Contains(Assert.IsType<AggregateException>(terminal).Flatten().InnerExceptions,
+                    error => error is ProtocolException);
+                Assert.True(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+                return;
+            }
+            else if (outcome == "expired")
+            {
+                await monitored!.WaitAsync(limit.Token);
+                Assert.True(Get<bool>(recovery, "Failed"));
+                Assert.Equal(0, Get<int>(recovery, "ReadyIncarnation"));
+                Assert.Equal(2, Get<int>(recovery, "AnnouncedIncarnation"));
+                Assert.Empty(Get<Queue<Message>>(sender, "audio"));
+                await Get<Task>(sender, "audioFailureNotification").WaitAsync(limit.Token);
+                var failure = await Wire.ReadAsync(controls.Remote, limit.Token);
+                Assert.Equal(MessageType.Error, failure.Type);
+                Assert.Equal("TIMEOUT", StrictJson.String(failure.Json(), "code", 80));
+                Assert.Equal(2, StrictJson.Integer(failure.Json(), "track"));
+                Assert.Equal(2, StrictJson.Integer(failure.Json(), "incarnation"));
+                Assert.False(StrictJson.Boolean(failure.Json(), "fatal"));
+                await Assert.ThrowsAsync<EndOfStreamException>(() => Wire.ReadAsync(sockets.Remote, limit.Token).AsTask());
+            }
+            else if (outcome == "timely")
+            {
+                var commit = await Wire.ReadAsync(controls.Remote, limit.Token);
+                Assert.Equal(MessageType.AudioRecoveryCommit, commit.Type);
+                Assert.Equal(2, StrictJson.Integer(commit.Json(), "incarnation"));
+                Assert.Equal(MessageType.AudioPacket, (await Wire.ReadAsync(sockets.Remote, limit.Token)).Type);
+                Assert.Equal(2, Get<int>(recovery, "ReadyIncarnation"));
+                Assert.False(Get<bool>(recovery, "Failed"));
+            }
+            else
+            {
+                Assert.False(Get<bool>(recovery, "Failed"));
+                Assert.False(Get<TaskCompletionSource>(recovery, "Ready").Task.IsCompleted);
+                Assert.DoesNotContain(Get<Queue<Message>>(sender, "audio"),
+                    packet => packet.Type == MessageType.AudioRecoveryCommit);
+            }
+            Assert.False(Get<bool>(video, "Failed"));
+            Assert.False(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+            Assert.False(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+            await Wire.WriteAsync(controls.Remote, Message.Control(MessageType.Ping, 19, new { nonce = 42 }), limit.Token);
+            Assert.Equal(MessageType.Pong, (await Wire.ReadAsync(controls.Remote, limit.Token)).Type);
+            EnqueueTracked(sender, new(MessageType.VideoFrame, 19, 1, 1, 8_000_000, 1, [1, 2, 3]));
+            writer = InvokeTask(sender, "WriteLaneAttemptAsync", 1u, 1, videoSockets.Local, videoAttempt.Token);
+            Assert.Equal(MessageType.VideoFrame, (await Wire.ReadAsync(videoSockets.Remote, limit.Token)).Type);
+        }
+        finally
+        {
+            delayed.Release.TrySetResult();
+            videoAttempt.Cancel();
+            Get<TaskCompletionSource>(sender, "laneRetirementAllowed").TrySetResult();
+            Invoke(sender, "StopMedia");
+            Get<CancellationTokenSource>(sender, "transport").Cancel();
+            foreach (var task in new[] { monitored, reader, writer }.OfType<Task>())
+                try { await task.WaitAsync(limit.Token); } catch (OperationCanceledException) { }
+            if (monitored is null)
+                try { await attached.WaitAsync(limit.Token); }
+                catch (Exception error) when (error is IOException or OperationCanceledException) { }
+            if (Get<Task?>(sender, "audioFailureNotification") is { } notification)
+                await notification.WaitAsync(limit.Token);
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+            await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    [Theory]
+    [InlineData("stop")]
+    [InlineData("unowned-cancel")]
+    [InlineData("unowned-cancel-after-stop")]
+    [InlineData("timeout")]
+    [InlineData("io")]
+    [InlineData("protocol")]
+    public async Task SelectedHeartbeatAdmissionRecognizesOnlyTheNormalStopWinner(string outcome)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var controls = await SocketPair.CreateAsync(limit.Token);
+        var sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(EnableAudio: true, AudioCodec: "opus", SyncVideoToAudio: true),
+                new Source(), new AudioSource(), (Action<string>)(_ => { }), 19L, controls.Local, null, null]);
+        ConfigureVideoRecovery(sender, "Active", 1);
+        var recovery = Recovery(sender, 2);
+        Set(recovery, "Incarnation", 2);
+        Set(recovery, "ReadyIncarnation", 2);
+        Set(recovery, "ReadyGeneration", 1u);
+        Set(recovery, "Cutoff", 7_015_000L);
+        Set(recovery, "Phase", Enum.Parse(Get<Enum>(recovery, "Phase").GetType(), "WaitSource"));
+        Set(sender, "audioReadyNonce", new string('a', 32));
+        Set(sender, "audioFormat", new AudioPacketFormat("opus"));
+        StageSelectedBootstrap(sender, "opus");
+        Get<RecoveryDeadline>(recovery, "Deadline").Begin(0);
+        var reads = 0;
+        Set(sender, "recoveryNow", (Func<long>)(() =>
+        {
+            if (Interlocked.Increment(ref reads) == 2)
+            {
+                if (outcome != "unowned-cancel") Set(sender, "stopping", true);
+                if (outcome.StartsWith("unowned-cancel", StringComparison.Ordinal))
+                    throw new OperationCanceledException("Unowned cancellation.");
+                if (outcome == "timeout") throw new TimeoutException("Real admission timeout.");
+                if (outcome == "io") throw new IOException("Real source failure.");
+                if (outcome == "protocol") throw new ProtocolException("Real protocol failure.");
+            }
+            return 9_999;
+        }));
+        var heartbeat = InvokeTask(sender, "HeartbeatAsync");
+        var monitored = InvokeTask(sender, "Monitor", heartbeat, "TIMEOUT");
+        try
+        {
+            await monitored.WaitAsync(limit.Token);
+            Assert.DoesNotContain(Get<Queue<Message>>(sender, "audio"), packet => packet.Type == MessageType.AudioRecoveryCommit);
+            var terminal = Get<object>(sender, "terminal").GetType().GetProperty("Error")!
+                .GetValue(Get<object>(sender, "terminal"));
+            if (outcome is "stop" or "timeout")
+            {
+                Assert.Null(terminal);
+                Assert.False(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+                Assert.False(Get<CancellationTokenSource>(sender, "transport").IsCancellationRequested);
+                Assert.False(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+                Assert.Equal(outcome == "timeout", Get<bool>(recovery, "Failed"));
+                if (outcome == "stop") Assert.True(heartbeat.IsCanceled);
+                else
+                {
+                    await Get<Task>(sender, "audioFailureNotification").WaitAsync(limit.Token);
+                    var error = await Wire.ReadAsync(controls.Remote, limit.Token);
+                    Assert.Equal(MessageType.Error, error.Type);
+                    Assert.Equal("TIMEOUT", StrictJson.String(error.Json(), "code", 80));
+                }
+            }
+            else
+            {
+                Assert.True(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+                Assert.True(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+                if (outcome.StartsWith("unowned-cancel", StringComparison.Ordinal))
+                    Assert.IsAssignableFrom<OperationCanceledException>(terminal);
+                else if (outcome == "protocol") Assert.IsType<ProtocolException>(terminal);
+                else Assert.IsType<IOException>(terminal);
+            }
+        }
+        finally
+        {
+            Invoke(sender, "StopMedia");
+            Get<CancellationTokenSource>(sender, "transport").Cancel();
+            await monitored.WaitAsync(limit.Token);
+            if (Get<Task?>(sender, "audioFailureNotification") is { } notification)
+                await notification.WaitAsync(limit.Token);
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+            await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    [Theory]
+    [InlineData("configuration")]
+    [InlineData("audio")]
+    [InlineData("commit")]
+    [InlineData("prepare")]
+    public async Task SelectedPrewriteAdmissionGuardsHonorOnlyTheirNormalStopCancellation(string guard)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var controls = await SocketPair.CreateAsync(limit.Token);
+        using var sockets = await SocketPair.CreateAsync(limit.Token);
+        var sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(EnableAudio: true, AudioCodec: "opus", SyncVideoToAudio: true),
+                new Source(), new AudioSource(), (Action<string>)(_ => { }), 19L, controls.Local, null, null]);
+        var recovery = Recovery(sender, 2);
+        Set(recovery, "Incarnation", 2);
+        Set(recovery, "ReadyIncarnation", 2);
+        Set(recovery, "ReadyGeneration", 1u);
+        Set(sender, "stopping", true);
+        Task work;
+        if (guard == "prepare")
+        {
+            var failure = Assert.Throws<TargetInvocationException>(() => Invoke(sender, "PrepareLaneAttempt", 2u));
+            work = Task.FromException(Assert.IsAssignableFrom<OperationCanceledException>(failure.InnerException));
+        }
+        else if (guard == "commit")
+        {
+            var commit = new Message(MessageType.AudioRecoveryCommit, 19, 2, 1, -1, 0,
+                JsonData.Bytes(JsonData.Object(("incarnation", 2), ("readyNonce", new string('a', 32)),
+                    ("recoveryPtsUs", "7000000"), ("bootstrap", "midstream"))));
+            work = InvokeTask(sender, "WriteAudioCommitAsync", commit, 2, CancellationToken.None);
+        }
+        else
+        {
+            var packet = guard == "configuration"
+                ? new Message(MessageType.StreamConfig, 19, 2, 1, -1, 0, JsonData.Bytes(SelectedCodedConfiguration("opus")))
+                : new Message(MessageType.AudioPacket, 19, 2, 1, 7_000_000, 0, [0xf8, 0xff, 0xfe]);
+            Assert.Null(Invoke(sender, "StartAudioLaneWrite", sockets.Local, packet, 2, CancellationToken.None));
+            work = Task.CompletedTask;
+        }
+        try
+        {
+            await InvokeTask(sender, "Monitor", work, "AUDIO_FAILED").WaitAsync(limit.Token);
+            Assert.Null(Get<object>(sender, "terminal").GetType().GetProperty("Error")!
+                .GetValue(Get<object>(sender, "terminal")));
+            Assert.False(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+            Assert.False(Get<CancellationTokenSource>(sender, "transport").IsCancellationRequested);
+            Assert.False(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+            Assert.False(Get<bool>(recovery, "Failed"));
+            Assert.False(Get<bool>(sender, "controlBroken"));
+            Assert.False(Get<bool>(recovery, "WritingStarted"));
+            Assert.Equal(2, Get<int>(recovery, "Incarnation"));
+            Assert.False(controls.Remote.DataAvailable);
+            Assert.False(sockets.Remote.DataAvailable);
+        }
+        finally
+        {
+            Invoke(sender, "StopMedia");
+            Get<CancellationTokenSource>(sender, "transport").Cancel();
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+            await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    [Theory]
+    [InlineData("normal")]
+    [InlineData("peer-eof")]
+    [InlineData("protocol")]
+    [InlineData("io")]
+    [InlineData("timeout")]
+    [InlineData("unowned-cancel")]
+    public async Task SelectedQueuedCommitStopKeepsAudioOpenUntilRetirementWithoutMaskingSiblingFailure(string outcome)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var controls = await SocketPair.CreateAsync(limit.Token);
+        using var sockets = await SocketPair.CreateAsync(limit.Token);
+        using var attempt = new CancellationTokenSource();
+        using var faultable = new FaultableReverseStream(sockets.LocalSocket);
+        var sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(EnableAudio: true, AudioCodec: "opus", SyncVideoToAudio: true),
+                new Source(), new AudioSource(), (Action<string>)(_ => { }), 19L, controls.Local, null, null]);
+        Set(ConfigureVideoRecovery(sender, "Active", 1), "InitialReady", true);
+        var incarnation = (int)Invoke(sender, "PrepareLaneAttempt", 2u)!;
+        var recovery = Recovery(sender, 2);
+        Set(recovery, "InitialReady", true);
+        Set(recovery, "ReadyIncarnation", incarnation);
+        Set(recovery, "ReadyGeneration", 1u);
+        Set(recovery, "Cutoff", 7_015_000L);
+        Set(recovery, "Phase", Enum.Parse(Get<Enum>(recovery, "Phase").GetType(), "WaitSource"));
+        Get<TaskCompletionSource>(recovery, "Ready").TrySetResult();
+        Set(sender, "audioReadyNonce", new string('a', 32));
+        Set(sender, "audioFormat", new AudioPacketFormat("opus"));
+        Set(sender, "initialAudioCutoffPending", false);
+        StageSelectedBootstrap(sender, "opus");
+        Invoke(sender, "ReleaseAudio");
+        Assert.Single(Get<Queue<Message>>(sender, "audio"),
+            packet => packet.Type == MessageType.AudioRecoveryCommit);
+        var controlGate = Get<SemaphoreSlim>(sender, "controlGate");
+        await controlGate.WaitAsync(limit.Token);
+        var held = true;
+        var retirement = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var observed = attempt.Token.Register(() => retirement.TrySetResult());
+        var injected = outcome is "io" or "timeout" or "unowned-cancel";
+        var attached = InvokeTask(sender, "RunAttachedLaneAsync", 2u, incarnation,
+            sockets.LocalClient, injected ? faultable : sockets.Local, attempt);
+        var monitored = InvokeTask(sender, "Monitor", attached, "PROTOCOL");
+        var reader = InvokeTask(sender, "ReadControlsCoreAsync", (object?)null);
+        var audioRead = sockets.Remote.ReadAsync(new byte[1], limit.Token).AsTask();
+        var permission = Get<TaskCompletionSource>(sender, "laneRetirementAllowed");
+        try
+        {
+            Assert.False(attached.IsCompleted);
+            Set(sender, "stopping", true);
+            Assert.False(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+            controlGate.Release();
+            held = false;
+            await retirement.Task.WaitAsync(limit.Token);
+            Assert.False(permission.Task.IsCompleted);
+            if (outcome == "protocol")
+                await sockets.Remote.WriteAsync(new byte[] { 1 }, limit.Token);
+            else if (injected)
+                faultable.Input.TrySetException(outcome switch
+                {
+                    "io" => new IOException("Independent watcher I/O failure."),
+                    "timeout" => new TimeoutException("Independent watcher timeout."),
+                    _ => new OperationCanceledException("Unowned watcher cancellation.")
+                });
+            else
+            {
+                if (outcome == "peer-eof") sockets.RemoteClient.Client.Shutdown(SocketShutdown.Send);
+                await Wire.WriteAsync(controls.Remote, Message.Control(MessageType.Ping, 19, new { nonce = 41 }), limit.Token);
+                Assert.Equal(MessageType.Pong, (await Wire.ReadAsync(controls.Remote, limit.Token)).Type);
+                Assert.False(audioRead.IsCompleted);
+                Assert.False(monitored.IsCompleted);
+                Assert.False(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+                Invoke(sender, "StopMedia");
+                await InvokeTask(sender, "SendControlAsync",
+                    Message.Control(MessageType.Stop, 19, new { reason = "user" }), limit.Token);
+                Assert.Equal(MessageType.Stop, (await Wire.ReadAsync(controls.Remote, limit.Token)).Type);
+                await Wire.WriteAsync(controls.Remote,
+                    Message.Control(MessageType.SessionEnd, 19, new { reason = "user" }), limit.Token);
+                await reader.WaitAsync(limit.Token);
+                Assert.True(Get<TaskCompletionSource>(sender, "ended").Task.IsCompletedSuccessfully);
+                Assert.False(audioRead.IsCompleted);
+                Assert.False(monitored.IsCompleted);
+                permission.TrySetResult();
+                await monitored.WaitAsync(limit.Token);
+                Assert.Equal(0, await audioRead.WaitAsync(limit.Token));
+                Assert.Null(Get<object>(sender, "terminal").GetType().GetProperty("Error")!
+                    .GetValue(Get<object>(sender, "terminal")));
+                Assert.False(Get<bool>(sender, "controlBroken"));
+                return;
+            }
+            await monitored.WaitAsync(limit.Token);
+            Assert.False(permission.Task.IsCompleted);
+            Assert.Equal(0, await audioRead.WaitAsync(limit.Token));
+            Assert.True(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+            var terminal = Get<object>(sender, "terminal").GetType().GetProperty("Error")!
+                .GetValue(Get<object>(sender, "terminal"));
+            var failures = Assert.IsType<AggregateException>(terminal).Flatten().InnerExceptions;
+            Assert.Contains(failures, error => outcome switch
+            {
+                "protocol" => error is ProtocolException,
+                "io" => error is IOException && error.Message == "Independent watcher I/O failure.",
+                "timeout" => error is TimeoutException && error.Message == "Independent watcher timeout.",
+                _ => error is OperationCanceledException && error.Message == "Unowned watcher cancellation."
+            });
+            Assert.False(Get<bool>(sender, "controlBroken"));
+        }
+        finally
+        {
+            if (held) controlGate.Release();
+            permission.TrySetResult();
+            Invoke(sender, "StopMedia");
+            Get<CancellationTokenSource>(sender, "transport").Cancel();
+            foreach (var task in new[] { monitored, reader })
+                try { await task.WaitAsync(limit.Token); } catch (OperationCanceledException) { }
+            try { await audioRead.WaitAsync(limit.Token); } catch (OperationCanceledException) { }
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+            await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    [Fact]
+    public async Task SelectedRealCommitWriteFailureDuringStopDoesNotWaitForRetirementPermission()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var controls = await SocketPair.CreateAsync(limit.Token);
+        using var sockets = await SocketPair.CreateAsync(limit.Token);
+        using var attempt = new CancellationTokenSource();
+        using var delayed = new DelayedPayloadStream(controls.LocalSocket, failWrite: true);
+        var sender = Sender.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(
+            [new CaptureSettings(EnableAudio: true, AudioCodec: "opus", SyncVideoToAudio: true),
+                new Source(), new AudioSource(), (Action<string>)(_ => { }), 19L, delayed, null, null]);
+        Set(ConfigureVideoRecovery(sender, "Active", 1), "InitialReady", true);
+        var incarnation = (int)Invoke(sender, "PrepareLaneAttempt", 2u)!;
+        var recovery = Recovery(sender, 2);
+        Set(recovery, "InitialReady", true);
+        Set(recovery, "ReadyIncarnation", incarnation);
+        Set(recovery, "ReadyGeneration", 1u);
+        Set(recovery, "Cutoff", 7_015_000L);
+        Set(recovery, "Phase", Enum.Parse(Get<Enum>(recovery, "Phase").GetType(), "WaitSource"));
+        Get<TaskCompletionSource>(recovery, "Ready").TrySetResult();
+        Set(sender, "audioReadyNonce", new string('a', 32));
+        Set(sender, "audioFormat", new AudioPacketFormat("opus"));
+        Set(sender, "initialAudioCutoffPending", false);
+        StageSelectedBootstrap(sender, "opus");
+        Invoke(sender, "ReleaseAudio");
+        var attached = InvokeTask(sender, "RunAttachedLaneAsync", 2u, incarnation,
+            sockets.LocalClient, sockets.Local, attempt);
+        var monitored = InvokeTask(sender, "Monitor", attached, "PROTOCOL");
+        var audioRead = sockets.Remote.ReadAsync(new byte[1], limit.Token).AsTask();
+        var permission = Get<TaskCompletionSource>(sender, "laneRetirementAllowed");
+        try
+        {
+            Assert.Equal(MessageType.AudioRecoveryCommit, (await Wire.ReadAsync(controls.Remote, limit.Token)).Type);
+            await delayed.PayloadWritten.Task.WaitAsync(limit.Token);
+            Set(sender, "stopping", true);
+            Assert.False(Get<CancellationTokenSource>(sender, "media").IsCancellationRequested);
+            Assert.False(permission.Task.IsCompleted);
+            delayed.Release.TrySetResult();
+            await monitored.WaitAsync(limit.Token);
+            Assert.False(permission.Task.IsCompleted);
+            Assert.Equal(0, await audioRead.WaitAsync(limit.Token));
+            Assert.True(Get<bool>(sender, "controlBroken"));
+            Assert.True(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
+            var terminal = Get<object>(sender, "terminal").GetType().GetProperty("Error")!
+                .GetValue(Get<object>(sender, "terminal"));
+            Assert.Equal("injected config write failure", Assert.IsType<IOException>(terminal).Message);
+        }
+        finally
+        {
+            delayed.Release.TrySetResult();
+            permission.TrySetResult();
+            Invoke(sender, "StopMedia");
+            Get<CancellationTokenSource>(sender, "transport").Cancel();
+            await monitored.WaitAsync(limit.Token);
+            try { await audioRead.WaitAsync(limit.Token); } catch (OperationCanceledException) { }
+            await Get<Task>(sender, "videoCleanup").WaitAsync(limit.Token);
+            await Get<Task>(sender, "audioCleanup").WaitAsync(limit.Token);
+        }
+    }
+
+    private sealed class FaultableReverseStream(Socket socket) : NetworkStream(socket, ownsSocket: false)
+    {
+        public readonly TaskCompletionSource<int> Input = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default) =>
+            new(Input.Task.WaitAsync(token));
+    }
+
+    private static void StageSelectedBootstrap(object sender, string codec)
+    {
+        for (var index = 0; index < (codec == "opus" ? 4 : 1); index++)
+        {
+            var timing = new CodedAudioTiming(5_000_007, codec == "opus" ? 312 : 2112,
+                (codec == "opus" ? 96_000 : 96_256) + index * (codec == "opus" ? 960 : 1024),
+                codec == "opus" ? 960 : 1024);
+            EnqueueTracked(sender, new(MessageType.AudioPacket, 19, 2, Get<uint>(Recovery(sender, 2), "Generation"),
+                timing.WirePtsUs, 0, codec == "opus" ? [0xf8, 0xff, 0xfe] : [1])
+                { EncoderEpochFirstAccessUnit = false, CodedTiming = timing });
+        }
+    }
+
+    private static JsonObject SelectedCodedConfiguration(string codec)
+    {
+        var configuration = JsonData.Object(("codec", codec), ("sampleRate", 48000), ("channels", 2),
+            ("estimatedSourcePcmOriginUs", "5000007"));
+        byte[] csd = [0x11, 0x90];
+        if (codec == "aac") configuration["sourcePrimingFrames"] = 2112;
+        else
+        {
+            csd = new byte[19];
+            "OpusHead"u8.CopyTo(csd);
+            csd[8] = 1;
+            csd[9] = 2;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(csd.AsSpan(10), 312);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(csd.AsSpan(12), 48000);
+            configuration["codecDelayNs"] = 6_500_000;
+            configuration["seekPrerollNs"] = 80_000_000;
+        }
+        configuration["csd"] = JsonData.Value(new[] { Convert.ToBase64String(csd) });
+        return configuration;
+    }
+
+    private sealed class FailingAudioStream(Socket socket, bool timeout) : NetworkStream(socket, ownsSocket: false)
+    {
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken token = default) =>
+            ValueTask.FromException(timeout ? new TimeoutException("Injected audio writer timeout.") :
+                new IOException("Injected audio writer failure."));
+    }
+
+    private sealed class FailingControlStream(Socket socket) : NetworkStream(socket, ownsSocket: false)
+    {
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken token = default) =>
+            ValueTask.FromException(new TimeoutException("Injected control writer timeout."));
+    }
+
     private static object? Invoke(object sender, string method, params object?[] arguments) =>
         Sender.GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(sender, arguments);
 
@@ -1477,6 +2711,8 @@ public sealed class RecoverySenderV4LaneTests
 
     private sealed class SocketPair(TcpClient local, TcpClient remote) : IDisposable
     {
+        public TcpClient LocalClient => local;
+        public TcpClient RemoteClient => remote;
         public NetworkStream Local => local.GetStream();
         public Socket LocalSocket => local.Client;
         public NetworkStream Remote => remote.GetStream();
@@ -1606,11 +2842,16 @@ public sealed class RecoverySenderV4LaneTests
 
     private sealed class Source : IRecoverableVideoSource
     {
+        public readonly TaskCompletionSource KeyRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public string EncoderName => "Test";
         public int Width => 640;
         public int Height => 360;
         public bool SupportsStreamRecovery => true;
-        public ValueTask RequestKeyFrameAsync(CancellationToken token) => ValueTask.CompletedTask;
+        public ValueTask RequestKeyFrameAsync(CancellationToken token)
+        {
+            KeyRequested.TrySetResult();
+            return ValueTask.CompletedTask;
+        }
         public IAsyncEnumerable<EncodedVideo> ReadFramesAsync(CancellationToken token) =>
             throw new NotSupportedException();
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

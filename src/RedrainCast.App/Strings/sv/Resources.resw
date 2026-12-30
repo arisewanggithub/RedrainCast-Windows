@@ -133,14 +133,15 @@ Realtidsförhandsvisningarna är lokala och körs endast medan det här väljarf
   <data name="StatisticsVideo" xml:space="preserve"><value>VIDEOSTRÖM</value></data>
   <data name="StatisticsAudioSync" xml:space="preserve"><value>LJUD &amp; SYNKRONISERING</value></data>
   <data name="StatisticsColumnChannel" xml:space="preserve"><value>Kanal</value></data>
-  <data name="StatisticsColumnQueued" xml:space="preserve"><value>I kö</value></data>
-  <data name="StatisticsColumnSpan" xml:space="preserve"><value>Tidsspann</value></data>
+  <data name="StatisticsColumnPackets" xml:space="preserve"><value>Paket</value></data>
+  <data name="StatisticsColumnSpan" xml:space="preserve"><value>Tidsspann ms</value></data>
+  <data name="StatisticsColumnSize" xml:space="preserve"><value>Storlek KiB</value></data>
   <data name="StatisticsColumnLastActivity" xml:space="preserve"><value>Senaste aktivitet</value></data>
   <data name="StatisticsColumnRTT" xml:space="preserve"><value>RTT</value><comment>Round-trip time.</comment></data>
   <data name="StatisticsClockNote" xml:space="preserve"><value>Positiv tidsavvikelse = videon ligger före · Maximal observerad tidsavvikelse baseras på mätvärden vid 1 Hz.</value></data>
   <data name="StatisticsCompactClockNote" xml:space="preserve"><value>Käll-PTS: + = video före; topp vid 1 Hz; ej total överföringsfördröjning</value><comment>PTS = presentation timestamp. Keep timing semantics and + sign.</comment></data>
   <data name="StatisticsLatencyNote" xml:space="preserve"><value>Källans tidsstämplar · inte total överföringsfördröjning</value></data>
-  <data name="StatisticsQueueNote" xml:space="preserve"><value>Köer för kodade data: väntande paket · totalsummor: epok/generation</value></data>
+  <data name="StatisticsQueueNote" xml:space="preserve"><value>Köer för kodade data: väntande paket; nu (topp) / gräns · totalsummor: epok/generation</value></data>
   <data name="Statistics_receivedFps" xml:space="preserve"><value>Mottagning (FPS)</value></data>
   <data name="Statistics_decodedFps" xml:space="preserve"><value>Avkodning (FPS)</value></data>
   <data name="Statistics_presentedFps" xml:space="preserve"><value>Presentation (FPS)</value></data>
@@ -242,4 +243,13 @@ Utelämnat vid lagring: {2}</value><comment>{0} local failure reason; {1} receiv
   <data name="AudioCodec" xml:space="preserve"><value>Ljudkodek</value></data>
   <data name="AudioBitrate" xml:space="preserve"><value>Bithastighet för kodat ljud (16-512 kbps)</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Välj AAC eller Opus och ange en ljudbithastighet från 16 till 512 kbps (högst tre decimaler).</value></data>
+  <data name="SyncVideoToAudio" xml:space="preserve"><value>Synkronisera video med ljud</value></data>
+  <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Av som standard. Gäller nästa sändning med skärm och ljud; enstaka spår förblir oberoende.</value></data>
+  <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Ingen tidsprofil för Windows-källan har överenskommits. Stäng av synkronisering av video med ljud för att sända skärm och ljud oberoende, eller sänd bara ett spår.</value></data>
+  <data name="Statistics_videoClock" xml:space="preserve"><value>Videoklocka</value></data>
+  <data name="VideoClockFollowingAudio" xml:space="preserve"><value>Följer ljud</value></data>
+  <data name="VideoClockWaitingForAudio" xml:space="preserve"><value>Väntar på ljud</value></data>
+  <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>Tidsdata saknas</value></data>
+  <data name="VideoClockAudioLost" xml:space="preserve"><value>Ljud förlorat</value></data>
+  <data name="VideoClockIndependent" xml:space="preserve"><value>Oberoende</value></data>
 </root>

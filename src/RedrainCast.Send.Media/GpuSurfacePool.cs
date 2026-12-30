@@ -1,3 +1,4 @@
+using RedrainCast.Send.Core;
 using SharpGen.Runtime;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
@@ -51,6 +52,7 @@ internal sealed class GpuSurfacePool : IAsyncDisposable
     private readonly ID3D11Device device;
     private readonly int width, height, capacity;
     private readonly Format format;
+    private readonly bool selectedTiming;
     private readonly long bytesPerSurface;
     private readonly List<Slot> slots = [];
     private readonly Queue<int> available = new();
@@ -67,12 +69,14 @@ internal sealed class GpuSurfacePool : IAsyncDisposable
         get { lock (gate) return $"GPU surface pool format={format}, allocated={slots.Count}/{capacity}, inUse={inUse}, peakInUse={maximumInUse}, recycled={recycled}, nominalBytesPerSurface={bytesPerSurface}"; }
     }
 
-    public GpuSurfacePool(ID3D11Device device, int width, int height, Action<string> diagnostic, bool hdr10 = false)
+    public GpuSurfacePool(ID3D11Device device, int width, int height, Action<string> diagnostic, bool hdr10 = false,
+        bool selectedTiming = false)
     {
         this.device = device;
         this.width = width;
         this.height = height;
         this.diagnostic = diagnostic;
+        this.selectedTiming = selectedTiming;
         format = hdr10 ? Format.P010 : Format.NV12;
         bytesPerSurface = checked((long)width * height * 3 / (hdr10 ? 1 : 2));
         capacity = (int)Math.Clamp(128L * 1024 * 1024 / bytesPerSurface, 1, 32);
@@ -91,8 +95,18 @@ internal sealed class GpuSurfacePool : IAsyncDisposable
             {
                 if (slots.Count >= capacity) return null;
                 index = slots.Count;
-                var texture = device.CreateTexture2D(new Texture2DDescription(format, (uint)width, (uint)height,
-                    1, 1, BindFlags.RenderTarget));
+                ID3D11Texture2D texture;
+                try
+                {
+                    texture = device.CreateTexture2D(new Texture2DDescription(format, (uint)width, (uint)height,
+                        1, 1, BindFlags.RenderTarget));
+                }
+                catch (SharpGenException error) when (
+                    VideoSyncEncoderException.NativeHdrSurfaceAllocationFailure(error, selectedTiming, format == Format.P010,
+                        error.ResultCode.Code) is { } descriptorFailure)
+                {
+                    throw descriptorFailure;
+                }
                 try
                 {
                     var slotIndex = index;

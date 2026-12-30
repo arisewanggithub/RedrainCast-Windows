@@ -133,14 +133,15 @@
   <data name="StatisticsVideo" xml:space="preserve"><value>دفق الفيديو</value></data>
   <data name="StatisticsAudioSync" xml:space="preserve"><value>الصوت والمزامنة</value></data>
   <data name="StatisticsColumnChannel" xml:space="preserve"><value>القناة</value></data>
-  <data name="StatisticsColumnQueued" xml:space="preserve"><value>في الانتظار</value></data>
-  <data name="StatisticsColumnSpan" xml:space="preserve"><value>المدى الزمني</value></data>
+  <data name="StatisticsColumnPackets" xml:space="preserve"><value>الحزم</value></data>
+  <data name="StatisticsColumnSpan" xml:space="preserve"><value>المدى الزمني (مللي ثانية)</value></data>
+  <data name="StatisticsColumnSize" xml:space="preserve"><value>الحجم (KiB)</value></data>
   <data name="StatisticsColumnLastActivity" xml:space="preserve"><value>آخر نشاط</value></data>
   <data name="StatisticsColumnRTT" xml:space="preserve"><value>RTT</value><comment>Round-trip time.</comment></data>
   <data name="StatisticsClockNote" xml:space="preserve"><value>الانحراف الموجب = الفيديو متقدم · ذروة الانحراف المرصود تعتمد على عينات بتردد 1 هرتز.</value></data>
   <data name="StatisticsCompactClockNote" xml:space="preserve"><value>PTS المصدر: + = الفيديو متقدم؛ الذروة بعينات 1 هرتز؛ ليست زمن التأخير من طرف إلى طرف</value><comment>PTS = presentation timestamp. Keep timing semantics and + sign.</comment></data>
   <data name="StatisticsLatencyNote" xml:space="preserve"><value>طوابع المصدر الزمنية · ليست زمن التأخير من طرف إلى طرف</value></data>
-  <data name="StatisticsQueueNote" xml:space="preserve"><value>قوائم البيانات المرمّزة: الحزم المنتظرة · الإجماليات: دورة التشغيل/الجيل</value></data>
+  <data name="StatisticsQueueNote" xml:space="preserve"><value>قوائم البيانات المرمّزة: الحزم المنتظرة؛ الحالي (الذروة) / الحد · الإجماليات: دورة التشغيل/الجيل</value></data>
   <data name="Statistics_receivedFps" xml:space="preserve"><value>المستلَمة (FPS)</value></data>
   <data name="Statistics_decodedFps" xml:space="preserve"><value>فك الترميز (FPS)</value></data>
   <data name="Statistics_presentedFps" xml:space="preserve"><value>مقدَّمة للعرض (FPS)</value></data>
@@ -242,4 +243,13 @@
   <data name="AudioCodec" xml:space="preserve"><value>ترميز الصوت</value></data>
   <data name="AudioBitrate" xml:space="preserve"><value>معدل بت الصوت المشفّر (16-512 kbps)</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>اختر AAC أو Opus وأدخل معدل بت صوت من 16 إلى 512 kbps (حتى ثلاث خانات عشرية).</value></data>
+  <data name="SyncVideoToAudio" xml:space="preserve"><value>مزامنة الفيديو مع الصوت</value></data>
+  <data name="SyncVideoToAudioHint" xml:space="preserve"><value>متوقف افتراضيًا. ينطبق على البث التالي للشاشة مع الصوت؛ وتظل عمليات بث المسار الواحد مستقلة.</value></data>
+  <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: لم يُتفق بعد على ملف توقيت مصدر Windows. أوقف مزامنة الفيديو مع الصوت لإرسال الشاشة والصوت بشكل مستقل، أو أرسل مسارًا واحدًا فقط.</value></data>
+  <data name="Statistics_videoClock" xml:space="preserve"><value>ساعة الفيديو</value></data>
+  <data name="VideoClockFollowingAudio" xml:space="preserve"><value>يتبع الصوت</value></data>
+  <data name="VideoClockWaitingForAudio" xml:space="preserve"><value>بانتظار الصوت</value></data>
+  <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>التوقيت غير متاح</value></data>
+  <data name="VideoClockAudioLost" xml:space="preserve"><value>فُقد الصوت</value></data>
+  <data name="VideoClockIndependent" xml:space="preserve"><value>مستقل</value></data>
 </root>

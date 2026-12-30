@@ -165,10 +165,9 @@ public sealed class CaptureThreadSchedulingTests
         Assert.True(release > source.IndexOf("processor?.Dispose();", StringComparison.Ordinal));
         Assert.True(release > source.IndexOf("catch (OperationCanceledException)", StringComparison.Ordinal));
         Assert.True(release > source.IndexOf("catch (Exception error)", StringComparison.Ordinal));
-        Assert.True(release < source.IndexOf("signals.TryComplete(failure)", StringComparison.Ordinal));
+        Assert.True(release < source.IndexOf("CaptureWorkerFailure.CompleteCapture(signals, failure)", StringComparison.Ordinal));
         Assert.Contains("new AggregateException(failure, cleanupError)", source);
-        Assert.Contains("System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();", source);
-        Assert.Contains("finally { progress.Complete(); signals.TryComplete(failure); }", source);
+        Assert.Contains("finally { progress.Complete(); CaptureWorkerFailure.CompleteCapture(signals, failure); }", source);
         Assert.DoesNotContain("await ", source[..source.IndexOf("public async ValueTask DisposeAsync", StringComparison.Ordinal)]);
     }
 

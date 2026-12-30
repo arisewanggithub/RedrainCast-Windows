@@ -10,6 +10,430 @@ namespace RedrainCast.Receive.Video.Tests;
 
 public sealed class VideoRendererLifecycleTests
 {
+    [Fact]
+    public void VideoRetirementFencesEvenProtectedFinalAdmissionUnderTheOldOwner()
+    {
+        var admission = new AudioVideoAdmission();
+        var owner = new object();
+        Assert.True(admission.BeginVideoOwner(owner));
+        var playback = (VideoPlayback)RuntimeHelpers.GetUninitializedObject(typeof(VideoPlayback));
+        Field("presentationAdmission").SetValue(playback, admission);
+        Assert.True(admission.TryAdmit(owner, 1_000_000, true, () => 10_000));
+        playback.FenceVideoAdmission();
+        Assert.False(admission.TryAdmit(owner, 1_000_000, true, () => 10_000));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void HealthyFrameAheadKeepsFollowingOnlyAfterOrdinaryPresentation(bool finalAdmission)
+    {
+        var (playback, admission, owner) = DiagnosticPlayback(null);
+        var frame = HoldOrdinaryFrame(playback, owner, 1_000_001);
+        var clock = Assert.IsType<PlayedAudioClock>(admission.Clock);
+        Assert.False(AllowAudioLedFrame(playback, frame, finalAdmission));
+        Assert.Equal(VideoClockStatus.WaitingForAudio, playback.VideoClock);
+        Assert.True(playback.IsVideoWaitingForAudio);
+
+        Assert.True(admission.TryAdmitPicture(owner, 1_000_000, false, () => 10_000, out var permit, out _));
+        PresentedAudioOwner(playback, owner, permit);
+        Assert.False(AllowAudioLedFrame(playback, frame, finalAdmission));
+        Assert.Equal(VideoClockStatus.FollowingAudio, playback.VideoClock);
+        Assert.True(playback.IsVideoWaitingForAudio);
+
+        Assert.True(admission.Publish(clock with { PtsUs = 1_000_001 }));
+        Assert.True(AllowAudioLedFrame(playback, frame, finalAdmission));
+        Assert.Equal(VideoClockStatus.FollowingAudio, playback.VideoClock);
+        Assert.False(playback.IsVideoWaitingForAudio);
+    }
+
+    [Theory]
+    [InlineData(false, "revoked")]
+    [InlineData(true, "revoked")]
+    [InlineData(false, "expired")]
+    [InlineData(true, "expired")]
+    [InlineData(false, "future")]
+    [InlineData(true, "future")]
+    [InlineData(false, "audio-owner")]
+    [InlineData(true, "audio-owner")]
+    [InlineData(false, "video-owner")]
+    [InlineData(true, "video-owner")]
+    public void UnhealthyHoldClearsFollowingBeforeFreshClockCanResume(bool finalAdmission, string invalidation)
+    {
+        var now = 10_000L;
+        var (playback, admission, owner) = DiagnosticPlayback(null, () => now);
+        var clock = Assert.IsType<PlayedAudioClock>(admission.Clock);
+        Assert.True(admission.TryAdmitPicture(owner, 1_000_000, false, () => now, out var permit, out _));
+        PresentedAudioOwner(playback, owner, permit);
+        Assert.Equal(VideoClockStatus.FollowingAudio, playback.VideoClock);
+        var frame = HoldOrdinaryFrame(playback, owner, 1_000_001);
+
+        switch (invalidation)
+        {
+            case "revoked": Assert.True(admission.RevokeClock(clock.Epoch)); break;
+            case "expired": now += AudioLedVideoTiming.MaximumAgeUs + 1; break;
+            case "future": Assert.True(admission.Publish(clock with { ObservedAtUs = now + 1 })); break;
+            case "audio-owner":
+                clock = clock with { Epoch = admission.BeginAudioEpoch() };
+                Assert.True(admission.Publish(clock));
+                break;
+            case "video-owner": Assert.True(admission.BeginVideoOwner(new object())); break;
+        }
+
+        Assert.False(AllowAudioLedFrame(playback, frame, finalAdmission));
+        Assert.Equal(VideoClockStatus.WaitingForAudio, playback.VideoClock);
+        Assert.True(admission.Publish(clock with { ObservedAtUs = now }));
+        Assert.Equal(VideoClockStatus.WaitingForAudio, playback.VideoClock);
+    }
+
+    [Fact]
+    public void FinalAdmissionExpiryClearsFollowingWithoutGrantingThePicture()
+    {
+        var now = 10_000L;
+        var sample = 0;
+        var expireDuringAdmission = false;
+        var (playback, admission, owner) = DiagnosticPlayback(null, () =>
+        {
+            if (expireDuringAdmission && ++sample == 2) now += AudioLedVideoTiming.MaximumAgeUs + 1;
+            return now;
+        });
+        var clock = Assert.IsType<PlayedAudioClock>(admission.Clock);
+        Assert.True(admission.TryAdmitPicture(owner, 900_000, false, () => 10_000, out var permit, out _));
+        PresentedAudioOwner(playback, owner, permit);
+        var frame = HoldOrdinaryFrame(playback, owner, 1_000_000);
+        Assert.True(AllowAudioLedFrame(playback, frame, finalAdmission: false));
+        expireDuringAdmission = true;
+        Assert.False(AllowAudioLedFrame(playback, frame, finalAdmission: true));
+        expireDuringAdmission = false;
+        Assert.True(admission.Publish(clock with { ObservedAtUs = now }));
+        Assert.Equal(VideoClockStatus.WaitingForAudio, playback.VideoClock);
+    }
+
+    [Fact]
+    public void MappedInterpolationControlsRenderChecksAdmissionAndFollowingAcrossASampledOverGap()
+    {
+        long now = 10_000, content = 0;
+        Action? atClockDecision = null;
+        var (playback, admission, owner) = DiagnosticPlayback(null, () =>
+        {
+            atClockDecision?.Invoke();
+            return now;
+        });
+        var epoch = admission.BeginAudioEpoch();
+        var mapping = new AudioPresentation(nativeTiming: true);
+        mapping.Submit(0, new(new byte[1920 * 4], [new(0, 1440, 1_000_000, 1_030_000)]));
+        mapping.Submit(1920, new(new byte[1440 * 4], [new(0, 1440, 1_040_000, 1_070_000)]));
+        var held = HoldOrdinaryFrame(playback, owner, 1_020_000);
+        var successor = HoldOrdinaryFrame(playback, owner, 1_020_001);
+        Field("heldFrame").SetValue(playback, held);
+        var mailboxType = Field("mailbox").FieldType;
+        var release = typeof(VideoPlayback).GetMethod("ReleasePending", Private)!
+            .CreateDelegate(mailboxType.GetConstructors()[0].GetParameters()[1].ParameterType, playback);
+        var mailbox = Activator.CreateInstance(mailboxType, [(Action)(() => { }), release, null])!;
+        Field("mailbox").SetValue(playback, mailbox);
+        var publishVideo = mailboxType.GetMethod("Publish")!;
+        Assert.True((bool)publishVideo.Invoke(mailbox, [successor, 0L])!);
+        var catchup = typeof(VideoPlayback).GetMethod("TakeAudioLedSuccessor", Private)!;
+        object? TakeSuccessor() => catchup.Invoke(playback, [held, 0L]);
+        void Publish(long frames, long at)
+        {
+            var played = mapping.NativeCurrent(frames, out var region, out var pts, out var continuity);
+            Assert.Equal(AudioClockTestReason.Published, admission.ObserveNative(epoch,
+                new(frames, at), region, pts, continuity, played.ContentFrames - content, now));
+            content = played.ContentFrames;
+        }
+
+        Assert.False(AllowAudioLedFrame(playback, held, finalAdmission: true));
+        Assert.True(admission.TryAdmit(owner, 9_000_000, true, () => now));
+        Publish(480, 10_000);
+        Assert.False(admission.TryAdmit(owner, 1_010_000, false, () => now));
+
+        now = 32_000;
+        Publish(1440, 30_000);
+        Assert.Equal(1_030_000, admission.Clock!.PtsUs);
+        Assert.Equal(VideoClockStatus.WaitingForAudio, playback.VideoClock);
+        now = 50_000;
+        Assert.True(admission.TryAdmitPicture(owner, 1_010_000, false, () => now, out var permit, out _));
+        PresentedAudioOwner(playback, owner, permit);
+        Assert.Null(TakeSuccessor());
+        Assert.False(AllowAudioLedFrame(playback, held, finalAdmission: false));
+        Assert.False(AllowAudioLedFrame(playback, held, finalAdmission: true));
+        Assert.True(playback.IsVideoWaitingForAudio);
+        Assert.Equal(VideoClockStatus.FollowingAudio, playback.VideoClock);
+
+        now = 56_000;
+        Assert.Null(TakeSuccessor());
+        Assert.True(AllowAudioLedFrame(playback, held, finalAdmission: false));
+        Assert.True(AllowAudioLedFrame(playback, held, finalAdmission: true));
+        Assert.False(playback.IsVideoWaitingForAudio);
+        now = 56_001;
+        Assert.Same(successor, TakeSuccessor());
+
+        now = 60_000;
+        Publish(2400, 50_000);
+        Assert.Equal(VideoClockStatus.WaitingForAudio, playback.VideoClock);
+        Assert.False(AllowAudioLedFrame(playback, held, finalAdmission: true));
+        now = 65_000;
+        Publish(2880, 60_000);
+        now = 86_000;
+        Assert.True(admission.TryAdmitPicture(owner, 1_050_000, false, () => now, out permit, out _));
+        PresentedAudioOwner(playback, owner, permit);
+        Assert.Equal(VideoClockStatus.FollowingAudio, playback.VideoClock);
+
+        now = 87_000;
+        Assert.True((bool)publishVideo.Invoke(mailbox, [successor, 0L])!);
+        atClockDecision = () =>
+        {
+            atClockDecision = null;
+            Assert.True(admission.RevokeClock(epoch));
+        };
+        Assert.Null(TakeSuccessor());
+        Assert.True((bool)mailboxType.GetProperty("HasPending")!.GetValue(mailbox)!);
+        Assert.False(AllowAudioLedFrame(playback, held, finalAdmission: true));
+        Publish(3120, 65_000);
+        now = 101_000;
+        Assert.False(AllowAudioLedFrame(playback, held, finalAdmission: true));
+        Publish(3360, 70_000);
+        Assert.True(AllowAudioLedFrame(playback, held, finalAdmission: true));
+        now = 170_001;
+        Assert.False(AllowAudioLedFrame(playback, held, finalAdmission: true));
+        Assert.Equal(VideoClockStatus.WaitingForAudio, playback.VideoClock);
+    }
+
+    private static object HoldOrdinaryFrame(VideoPlayback playback, object owner, long pts)
+    {
+        var frameType = typeof(VideoPlayback).GetNestedType("VideoFrame", BindingFlags.NonPublic)!;
+        var frame = RuntimeHelpers.GetUninitializedObject(frameType);
+        frameType.GetField("<PtsUs>k__BackingField", Private)!.SetValue(frame, pts);
+        frameType.GetField("<AdmissionOwner>k__BackingField", Private)!.SetValue(frame, owner);
+        Field("heldFrame").SetValue(playback, frame);
+        return frame;
+    }
+
+    private static bool AllowAudioLedFrame(VideoPlayback playback, object frame, bool finalAdmission)
+    {
+        var method = finalAdmission ? "TryAdmitAudioLedFrame" : "IsAudioLedFrameDue";
+        object?[] arguments = finalAdmission ? [frame, null] : [frame];
+        var allowed = (bool)typeof(VideoPlayback).GetMethod(method, Private)!.Invoke(playback, arguments)!;
+        if (finalAdmission && !allowed) Assert.Null(arguments[1]);
+        return allowed;
+    }
+
+    [Fact]
+    public void ReplacementAudioCannotInheritFollowingUntilOrdinaryPresentationUnderItsAdmittedOwner()
+    {
+        var admission = new AudioVideoAdmission();
+        var owner = new object();
+        Assert.True(admission.BeginVideoOwner(owner));
+        var first = new PlayedAudioClock(1_000_000, 10_000, admission.BeginAudioEpoch());
+        Assert.True(admission.Publish(first));
+        var audio = (AudioPlayback)RuntimeHelpers.GetUninitializedObject(typeof(AudioPlayback));
+        typeof(AudioPlayback).GetField("sourceTimingUsable", Private)!.SetValue(audio, 1);
+        typeof(AudioPlayback).GetField("<PresentationAdmission>k__BackingField", Private)!.SetValue(audio, admission);
+        var playback = (VideoPlayback)RuntimeHelpers.GetUninitializedObject(typeof(VideoPlayback));
+        Field("audio").SetValue(playback, audio);
+        Field("estimatedAudioLed").SetValue(playback, true);
+        Field("presentationAdmission").SetValue(playback, admission);
+        Field("videoTimeline").SetValue(playback, Activator.CreateInstance(Field("videoTimeline").FieldType,
+            new object[] { (Func<long>)(() => 10_000) }));
+        Assert.True(admission.TryAdmitPicture(owner, 1_000_000, false, () => 10_000, out var previousAdmission, out _));
+        PresentedAudioOwner(playback, owner, previousAdmission);
+        Assert.Equal(VideoClockStatus.FollowingAudio, playback.VideoClock);
+        var next = new PlayedAudioClock(1_100_000, 10_000, admission.BeginAudioEpoch());
+        Assert.True(admission.Publish(next));
+        PresentedAudioOwner(playback, owner, previousAdmission);
+        Assert.Equal(VideoClockStatus.WaitingForAudio, playback.VideoClock);
+        Assert.True(admission.TryAdmitPicture(owner, 9_000_000, true, () => 10_000, out var protectedPermit, out _));
+        Assert.Null(protectedPermit);
+        PresentedAudioOwner(playback, owner, protectedPermit, protectedPicture: true);
+        Assert.Equal(VideoClockStatus.WaitingForAudio, playback.VideoClock);
+        Assert.True(admission.TryAdmitPicture(owner, 1_000_000, false, () => 10_000, out var admitted, out _));
+        Assert.Same(next.Epoch, admitted!.Raw.Epoch);
+        PresentedAudioOwner(playback, owner, admitted);
+        Assert.Equal(VideoClockStatus.FollowingAudio, playback.VideoClock);
+        Assert.True(admission.RevokeClock(next.Epoch));
+        Assert.Equal(VideoClockStatus.WaitingForAudio, playback.VideoClock);
+        Assert.True(admission.Publish(next));
+        Assert.Equal(VideoClockStatus.FollowingAudio, playback.VideoClock);
+        admission.FenceVideo();
+        PresentedAudioOwner(playback, owner, admitted);
+        Assert.Equal(VideoClockStatus.WaitingForAudio, playback.VideoClock);
+        var replacementOwner = new object();
+        Assert.True(admission.BeginVideoOwner(replacementOwner));
+        Assert.Equal(VideoClockStatus.WaitingForAudio, playback.VideoClock);
+        Assert.True(admission.TryAdmitPicture(replacementOwner, 1_000_000, false, () => 10_000, out admitted, out _));
+        PresentedAudioOwner(playback, replacementOwner, admitted);
+        Assert.Equal(VideoClockStatus.FollowingAudio, playback.VideoClock);
+    }
+
+    private static void PresentedAudioOwner(VideoPlayback playback, object owner, AudioLedVideoClock? permit,
+        bool protectedPicture = false) =>
+        typeof(VideoPlayback).GetMethod("RecordAudioLedPresentation", Private)!.Invoke(
+            playback, [owner, permit, protectedPicture]);
+
+    [Theory]
+    [InlineData(true, true, VideoClockStatus.AudioLost)]
+    [InlineData(true, false, VideoClockStatus.WaitingForAudio)]
+    [InlineData(false, true, VideoClockStatus.Independent)]
+    [InlineData(false, false, VideoClockStatus.Independent)]
+    public void TerminalPeerLossIsDistinctFromRecoverableRetirementAndPreservesIndependentStatus(
+        bool estimated, bool terminal, VideoClockStatus expected)
+    {
+        var diagnostics = new ReceiverClockTestDiagnostics();
+        var (playback, admission, owner) = DiagnosticPlayback(diagnostics);
+        Field("estimatedAudioLed").SetValue(playback, estimated);
+        Assert.True(admission.TryAdmitPicture(owner, 900_000, false, () => 10_000, out var permit, out _));
+        PresentedAudioOwner(playback, owner, permit);
+        Assert.Equal(estimated ? VideoClockStatus.FollowingAudio : VideoClockStatus.Independent, playback.VideoClock);
+        diagnostics.ObserveClock(playback.VideoClock);
+        while (diagnostics.TryRead(out _)) { }
+
+        if (terminal) ((IStreamRecoveryPlayback)playback).MarkAudioLost();
+        else playback.FenceAudioPresentation();
+        var audio = Assert.IsType<AudioPlayback>(Field("audio").GetValue(playback));
+        Assert.Equal(terminal, audio.AudioLost);
+        Assert.Null(audio.PlayedSourceClock);
+        Assert.Equal(expected, playback.VideoClock);
+        Assert.True(admission.IsCurrentVideoOwner(owner));
+        Assert.False(admission.TryAdmit(owner, 900_000, false, () => 10_000));
+        Assert.True(admission.TryAdmit(owner, 900_000, true, () => 10_000));
+        diagnostics.ObserveClock(playback.VideoClock);
+        Assert.Equal(estimated, diagnostics.TryRead(out var observation));
+        if (estimated) Assert.Equal(expected, observation!.ClockState);
+    }
+
+    [Theory]
+    [InlineData(VideoClockProtocol.EstimatedProfile)]
+    [InlineData(VideoClockProtocol.WindowsEstimatedProfile)]
+    public void SuccessfulOrdinaryPresentationBetweenWaitingSamplesStillQualifiesDiagnostic(string profile)
+    {
+        var diagnostics = new ReceiverClockTestDiagnostics();
+        var (playback, admission, owner) = DiagnosticPlayback(diagnostics);
+        diagnostics.ObserveClock(playback.VideoClock);
+        Assert.True(admission.TryAdmitPicture(owner, 900_000, false, () => 10_000, out var permit, out _));
+        PresentedAudioOwner(playback, owner, permit);
+        Assert.Equal(VideoClockStatus.FollowingAudio, playback.VideoClock);
+        Field("followingAudio").SetValue(playback, null);
+        diagnostics.ObserveClock(playback.VideoClock);
+        Assert.Equal(VideoClockStatus.WaitingForAudio, playback.VideoClock);
+        Assert.True(diagnostics.AudioLedPresentationObserved);
+        Assert.True(ReceiverClockTestDiagnostics.Passed(null, 1, 1, profile,
+            diagnostics.AudioLedPresentationObserved, diagnostics.Dropped));
+        Assert.True(diagnostics.TryRead(out var item));
+        Assert.Equal(VideoClockStatus.WaitingForAudio, item!.ClockState);
+        Assert.True(diagnostics.TryRead(out item));
+        Assert.Equal(ReceiverClockTestEventKind.AudioLedPresentation, item!.Kind);
+        Assert.Null(item.ClockState);
+        Assert.False(diagnostics.TryRead(out _));
+    }
+
+    [Theory]
+    [InlineData("protected")]
+    [InlineData("unadmitted")]
+    [InlineData("retired-audio")]
+    [InlineData("retired-video")]
+    [InlineData("independent")]
+    [InlineData("stopped")]
+    public void DiagnosticPresentationRejectsBypassMissingAdmissionAndRetiredOwnership(string condition)
+    {
+        var diagnostics = new ReceiverClockTestDiagnostics();
+        var (playback, admission, owner) = DiagnosticPlayback(diagnostics);
+        var protectedPicture = condition == "protected";
+        var accepted = admission.TryAdmitPicture(owner, condition == "unadmitted" ? 1_000_001 : 900_000,
+            protectedPicture, () => 10_000, out var permit, out _);
+        Assert.Equal(condition != "unadmitted", accepted);
+        if (condition == "retired-audio")
+            Assert.True(admission.Publish(new(1_100_000, 10_000, admission.BeginAudioEpoch())));
+        else if (condition == "retired-video")
+        {
+            admission.FenceVideo();
+            Assert.True(admission.BeginVideoOwner(new object()));
+        }
+        else if (condition == "independent") Field("estimatedAudioLed").SetValue(playback, false);
+        else if (condition == "stopped") admission.Stop();
+        PresentedAudioOwner(playback, owner, permit, protectedPicture);
+        Assert.False(diagnostics.AudioLedPresentationObserved);
+        Assert.False(diagnostics.TryRead(out _));
+    }
+
+    private static (VideoPlayback Playback, AudioVideoAdmission Admission, object Owner)
+        DiagnosticPlayback(ReceiverClockTestDiagnostics? diagnostics, Func<long>? now = null)
+    {
+        var admission = new AudioVideoAdmission();
+        var owner = new object();
+        Assert.True(admission.BeginVideoOwner(owner));
+        var clock = new PlayedAudioClock(1_000_000, 10_000, admission.BeginAudioEpoch());
+        Assert.True(admission.Publish(clock));
+        var audio = (AudioPlayback)RuntimeHelpers.GetUninitializedObject(typeof(AudioPlayback));
+        typeof(AudioPlayback).GetField("sourceTimingUsable", Private)!.SetValue(audio, 1);
+        typeof(AudioPlayback).GetField("<PresentationAdmission>k__BackingField", Private)!.SetValue(audio, admission);
+        var playback = (VideoPlayback)RuntimeHelpers.GetUninitializedObject(typeof(VideoPlayback));
+        Field("audio").SetValue(playback, audio);
+        Field("estimatedAudioLed").SetValue(playback, true);
+        Field("presentationAdmission").SetValue(playback, admission);
+        Field("clockTestDiagnostics").SetValue(playback, diagnostics);
+        Field("videoTimeline").SetValue(playback, Activator.CreateInstance(Field("videoTimeline").FieldType,
+            new object[] { now ?? (() => 10_000) }));
+        return (playback, admission, owner);
+    }
+
+    [Fact]
+    public void HeldProtectedPictureDoesNotMislabelOcclusionBackpressureAsAnAudioWait()
+    {
+        var playback = (VideoPlayback)RuntimeHelpers.GetUninitializedObject(typeof(VideoPlayback));
+        Field("estimatedAudioLed").SetValue(playback, true);
+        Assert.Equal(VideoClockStatus.WaitingForAudio, playback.VideoClock);
+        Assert.False(playback.IsVideoWaitingForAudio);
+        Field("videoTimeline").SetValue(playback, Activator.CreateInstance(Field("videoTimeline").FieldType,
+            new object[] { (Func<long>)(() => 10_000) }));
+        var frameType = typeof(VideoPlayback).GetNestedType("VideoFrame", BindingFlags.NonPublic)!;
+        var held = RuntimeHelpers.GetUninitializedObject(frameType);
+        frameType.GetField("<Protected>k__BackingField", Private)!.SetValue(held, true);
+        Field("heldFrame").SetValue(playback, held);
+        Assert.False(playback.IsVideoWaitingForAudio);
+        frameType.GetField("<Protected>k__BackingField", Private)!.SetValue(held, false);
+        Assert.True(playback.IsVideoWaitingForAudio);
+    }
+
+    [Theory]
+    [InlineData(true, false, 1_000_000, true, false)]
+    [InlineData(true, false, 1_000_001, true, true)]
+    [InlineData(true, true, 9_000_000, true, false)]
+    [InlineData(false, false, 9_000_000, true, false)]
+    [InlineData(true, false, 1_000_000, false, true)]
+    [InlineData(true, true, 9_000_000, false, false)]
+    public void HeldPressureUsesActualDueStateBeforeAnyFollowingAudio(
+        bool estimated, bool protectedPicture, long pts, bool mapped, bool waiting)
+    {
+        var admission = new AudioVideoAdmission();
+        if (mapped)
+            Assert.True(admission.Publish(new(1_000_000, 10_000, admission.BeginAudioEpoch())));
+        var audio = (AudioPlayback)RuntimeHelpers.GetUninitializedObject(typeof(AudioPlayback));
+        typeof(AudioPlayback).GetField("sourceTimingUsable", Private)!.SetValue(audio, 1);
+        typeof(AudioPlayback).GetField("<PresentationAdmission>k__BackingField", Private)!.SetValue(audio, admission);
+        var playback = (VideoPlayback)RuntimeHelpers.GetUninitializedObject(typeof(VideoPlayback));
+        Field("audio").SetValue(playback, audio);
+        Field("estimatedAudioLed").SetValue(playback, estimated);
+        Field("videoTimeline").SetValue(playback, Activator.CreateInstance(Field("videoTimeline").FieldType,
+            new object[] { (Func<long>)(() => 10_000) }));
+        var frameType = typeof(VideoPlayback).GetNestedType("VideoFrame", BindingFlags.NonPublic)!;
+        var held = RuntimeHelpers.GetUninitializedObject(frameType);
+        frameType.GetField("<PtsUs>k__BackingField", Private)!.SetValue(held, pts);
+        frameType.GetField("<Protected>k__BackingField", Private)!.SetValue(held, protectedPicture);
+        Field("heldFrame").SetValue(playback, held);
+        Assert.Equal(estimated ? VideoClockStatus.WaitingForAudio : VideoClockStatus.Independent, playback.VideoClock);
+        Assert.Equal(waiting, playback.IsVideoWaitingForAudio);
+    }
+
+    [Fact]
+    public async Task RetiredManualDecoderCannotReceiveDependentPacketsBeforeFreshConfiguration()
+    {
+        var playback = (VideoPlayback)RuntimeHelpers.GetUninitializedObject(typeof(VideoPlayback));
+        Field("estimatedAudioLed").SetValue(playback, true);
+        playback.FenceVideoAdmission();
+        await playback.PresentAsync(new(PacketType.VideoFrame, 1, 1, 1, 1000, 0, [1]), default);
+    }
+
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private static FieldInfo Field(string name) => typeof(VideoPlayback).GetField(name, Private)!;
     private static Task Invoke(VideoPlayback playback, string method, params object[] arguments) =>

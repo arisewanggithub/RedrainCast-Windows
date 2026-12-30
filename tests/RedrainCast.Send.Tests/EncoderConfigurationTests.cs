@@ -58,4 +58,17 @@ public sealed class EncoderConfigurationTests
         Assert.True(initial >= 0 && inline > initial && metadata > inline && validate > metadata);
         Assert.Contains("Hardware encoder changed configuration during the fixed-format session.", source);
     }
+
+    [Fact]
+    public void SelectedAv1QualificationRunsAfterNativeTimestampCheckAndBeforeAnyOutputEscapes()
+    {
+        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "HardwareEncoder.cs.txt"));
+        var timestamp = source.IndexOf("CompleteSample(outputTime);", StringComparison.Ordinal);
+        var initial = source.IndexOf("var initialOutput = configuration.Length == 0;", timestamp, StringComparison.Ordinal);
+        var qualification = source.IndexOf("VideoBitstream.ValidateSelectedAv1Output(bytes, configuration, Width, Height, initialOutput);",
+            initial, StringComparison.Ordinal);
+        var publish = source.IndexOf("output.Add(new(bytes, outputTime / 10, configuration));", qualification, StringComparison.Ordinal);
+        Assert.True(timestamp >= 0 && initial > timestamp && qualification > initial && publish > qualification);
+        Assert.Contains("if (timingIdentity is not null && settings.VideoCodec == \"av1\")", source[initial..qualification]);
+    }
 }

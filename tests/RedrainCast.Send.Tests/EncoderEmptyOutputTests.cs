@@ -10,6 +10,30 @@ public sealed class EncoderEmptyOutputTests
         new(0, 3_115_008, 0, 0, 0, true, true, true, false, Timestamp);
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SelectedQualcommRepairExplicitlyRetiresKnownDropsFromTheExactLedger(bool empty)
+    {
+        var samples = new EncoderSampleAccounting();
+        var identity = new EncoderTimestampIdentity();
+        foreach (var timestamp in new[] { Timestamp - 2, Timestamp - 1, Timestamp, Timestamp + 1 })
+        {
+            identity.Submitted(timestamp);
+            samples.Submitted(timestamp);
+        }
+        identity.ObserveOutput(Timestamp);
+        var completion = empty
+            ? samples.CompleteEmpty(0x5143, "h265", Valid, identity.Complete)
+            : samples.Complete(Timestamp, false, identity.Complete);
+        Assert.Equal((3, empty ? 3 : 2), completion);
+        Assert.Equal(1, identity.PendingCount);
+        Assert.Throws<VideoSyncEncoderException>(() => identity.ObserveOutput(Timestamp - 1));
+        identity.ObserveOutput(Timestamp + 1);
+        Assert.Equal((1, 0), samples.Complete(Timestamp + 1, false, identity.Complete));
+        Assert.Equal(0, identity.PendingCount);
+    }
+
+    [Theory]
     [InlineData(0x5143u, "h264")]
     [InlineData(0x4D4F4351u, "h264")]
     [InlineData(0x5143u, "h265")]

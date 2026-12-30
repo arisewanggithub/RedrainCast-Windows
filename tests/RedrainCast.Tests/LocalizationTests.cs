@@ -224,7 +224,7 @@ public sealed class LocalizationTests
                     Assert.Equal("Main 10 · " + string.Format(CultureInfo.GetCultureInfo(language), catalog["StatisticsBitDepth"], 10),
                         cells["videoDecodeFormat"].Value);
                     Assert.Equal(catalog[key], cells["presentationOutput"].Value);
-                    Assert.Equal(11, cells.Count);
+                    Assert.Equal(12, cells.Count);
                     Assert.All(PlaybackStatisticsDisplay.VideoPresentationFields,
                         field => Assert.False(string.IsNullOrWhiteSpace(catalog["Statistics_" + field.Id])));
                 }

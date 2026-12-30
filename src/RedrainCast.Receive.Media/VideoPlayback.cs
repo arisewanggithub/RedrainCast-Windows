@@ -30,10 +30,41 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
     private readonly AudioPlayback? audio;
     private readonly PlaybackClock clock;
     private readonly VideoPresentationTimeline videoTimeline = new();
+    private readonly bool estimatedAudioLed;
+    private readonly AudioVideoAdmission? presentationAdmission;
+    private object? videoAdmissionOwner;
+    private readonly ReceiverClockTestDiagnostics? clockTestDiagnostics;
+    private sealed record AudioLedPresentation(object VideoOwner, AudioClockEpoch AudioEpoch, ConfirmedAudioRegion? Continuity);
+    private AudioLedPresentation? followingAudio;
+    public VideoClockStatus VideoClock => !estimatedAudioLed ? VideoClockStatus.Independent :
+        audio?.AudioLost == true ? VideoClockStatus.AudioLost :
+        audio?.TimingUnavailable == true ? VideoClockStatus.AudioTimingUnavailable :
+        Volatile.Read(ref followingAudio) is { } followed &&
+            presentationAdmission?.IsCurrentVideoOwner(followed.VideoOwner) == true &&
+            audio?.PlayedSourceVideoClock is { } current && ReferenceEquals(followed.AudioEpoch, current.Raw.Epoch) &&
+            ReferenceEquals(followed.Continuity, current.Continuity) && current.Position(videoTimeline.Now) is not null
+            ? VideoClockStatus.FollowingAudio : VideoClockStatus.WaitingForAudio;
+    public bool IsVideoWaitingForAudio => estimatedAudioLed &&
+        Volatile.Read(ref heldFrame) is { } held &&
+        !AudioLedVideoClock.Due(held.PtsUs, held.Protected, audio?.PlayedSourceVideoClock, videoTimeline.Now);
+    public void FenceVideoAdmission()
+    {
+        presentationAdmission?.FenceVideo();
+        Volatile.Write(ref followingAudio, null);
+        videoSuspended = true;
+    }
+    public void FenceAudioPresentation() => audio?.FencePresentationClock();
+    public void MarkAudioLost() => audio?.MarkAudioLost();
     private volatile bool videoSuspended;
     private volatile bool sessionStopped;
     private readonly string codecName;
     private readonly HdrVideoFormat expectedFormat;
+    public OptionalFeatureCapabilities OptionalFeatures =>
+#if DEBUG
+        new(VideoClockProtocol.WindowsCombinations.Names.Concat(DiagnosticFeatureIds.VideoDropPoints.Names).ToArray());
+#else
+        VideoClockProtocol.WindowsCombinations;
+#endif
     private int rendered;
     private int decodedCurrentGeneration;
     // Order for lifecycle changes: decoderGate -> renderGate -> mailbox/device lock.
@@ -43,7 +74,7 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
     private readonly object renderLifecycleGate = new();
     // Publication tracing may race consumer retirement; cache metadata before transferring ownership.
     private sealed record VideoFrame(HardwareFrame Surface, long Session, uint Generation,
-        bool Protected) : IDisposable
+        bool Protected, object? AdmissionOwner) : IDisposable
     {
         public long PtsUs { get; } = Surface.PtsUs;
         public void Dispose() => Surface.Dispose();
@@ -81,7 +112,7 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
             Interlocked.Read(ref receivedVideoPackets), DecodedFrames, presenter.PresentedFrames, SkippedFrames,
             configuration.Width, configuration.Height, LastPresentedRotationDegrees,
             IsPresentationSuspended, audio?.Statistics, LastAvTiming, Interlocked.Read(ref statisticsPeakSkewUs),
-            Volatile.Read(ref statisticsVideo), presenter.Statistics);
+            Volatile.Read(ref statisticsVideo), presenter.Statistics, VideoClock);
         return Volatile.Read(ref disposed) || renderCancellation.IsCancellationRequested ||
             !ReferenceEquals(configuration, Volatile.Read(ref statisticsConfiguration))
             ? null : result;
@@ -130,7 +161,7 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
             lock (decoderGate)
             lock (renderGate)
             {
-                videoSuspended = true;
+                FenceVideoAdmission();
                 mailbox.Reset("lane_retired");
                 heldFrame?.Dispose();
                 heldFrame = null;
@@ -142,8 +173,9 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
     }
     public void BeginSessionStop()
     {
+        presentationAdmission?.Stop();
         sessionStopped = true;
-        videoSuspended = true;
+        FenceVideoAdmission();
         audio?.StopSession();
     }
     public void CheckTrackHealth(uint track)
@@ -203,6 +235,7 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
                 ObjectDisposedException.ThrowIf(disposed || renderCancellation.IsCancellationRequested, this);
                 ThrowIfDisplayFailed(terminal: true);
                 retirementStarted = true;
+                presentationAdmission?.FenceVideo();
                 mailbox.Reset("recovery_reset");
                 heldFrame?.Dispose(); heldFrame = null;
                 lastFrame?.Dispose(); lastFrame = null;
@@ -288,7 +321,8 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
         ThreadDiagnostic);
     public VideoPlayback(GpuPresenter presenter, HardwareDecoder decoder, Func<ValueTask> detach, Func<string, ValueTask> status,
         AudioPlayback? audio, string codecName = "h264", HdrVideoFormat? color = null, PlaybackClock? clock = null,
-        Func<string, ValueTask>? diagnosticStatus = null)
+        Func<string, ValueTask>? diagnosticStatus = null, bool estimatedAudioLed = false,
+        ReceiverClockTestDiagnostics? clockTestDiagnostics = null)
     {
         this.presenter = presenter;
         this.decoder = decoder;
@@ -298,6 +332,11 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
         mailbox = new VideoFrameMailbox<VideoFrame>(() => renderWake.Set(), ReleasePending,
             frame => trace.Stage("pending", frame.Session, frame.Generation, frame.PtsUs));
         this.audio = audio;
+        if (estimatedAudioLed && audio is null)
+            throw new ArgumentException("Audio-led presentation requires audio.", nameof(audio));
+        this.estimatedAudioLed = estimatedAudioLed;
+        presentationAdmission = estimatedAudioLed ? audio!.PresentationAdmission : null;
+        this.clockTestDiagnostics = clockTestDiagnostics;
         if (audio is not null) audio.ThreadDiagnostic = ThreadDiagnostic;
         this.clock = clock ?? new PlaybackClock(audioExpected: audio is not null);
         this.codecName = codecName;
@@ -373,6 +412,7 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
     public static void Validate(CastRequest request)
     {
         _ = request.VideoProcessingFramesPerSecond;
+        request.ValidateWindowsCombination(VideoClockProtocol.WindowsCombinations);
     }
 
     public void CheckHealth()
@@ -468,6 +508,7 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
             presenter.ResetStatistics();
             Interlocked.Exchange(ref statisticsPeakSkewUs, 0);
             Volatile.Write(ref rendered, 0);
+            var videoAdmissionRevision = presentationAdmission?.FenceVideo();
             mailbox.Reset("configuration_reset");
             heldFrame?.Dispose(); heldFrame = null;
             configuredGeneration = configuration.Generation;
@@ -481,6 +522,10 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
             decoder.Configure(CodecConfiguration.VideoData(codecName, buffers),
                 JsonObject.Number(json, "width"), JsonObject.Number(json, "height"));
             presenter.Prepare(JsonObject.Number(json, "width"), JsonObject.Number(json, "height"));
+            videoAdmissionOwner = new object();
+            if (presentationAdmission is not null &&
+                !presentationAdmission.BeginVideoOwner(videoAdmissionOwner, videoAdmissionRevision))
+                throw new OperationCanceledException("Video configuration was retired.", cancellationToken);
             Volatile.Write(ref statisticsConfiguration, new(configuration.Generation,
                 JsonObject.Number(json, "width"), JsonObject.Number(json, "height")));
         }
@@ -496,6 +541,7 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
             await audio.PresentAsync(media, cancellationToken);
             return;
         }
+        if (estimatedAudioLed && videoSuspended) return;
         CheckVideoHealth(terminalDisplayFailure: true);
         IReadOnlyList<HardwareFrame> frames;
         long revision, totalDecoded;
@@ -505,6 +551,7 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
         {
             cancellationToken.ThrowIfCancellationRequested();
             ObjectDisposedException.ThrowIf(disposed || renderCancellation.IsCancellationRequested, this);
+            if (estimatedAudioLed && videoSuspended) return;
 #if DEBUG
             if (diagnosticOutputSuppressed &&
                 videoCut?.Snapshot is not { Requested: DebugVideoCutMode.DecodeDrop, LeaseRemainingMs: > 0 }) return;
@@ -560,15 +607,15 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
                     cancellationToken.ThrowIfCancellationRequested();
                     ObjectDisposedException.ThrowIf(disposed || renderCancellation.IsCancellationRequested, this);
                     CheckVideoHealth(terminalDisplayFailure: true);
-                    if (revision != mailbox.Revision) continue;
+                    if (revision != mailbox.Revision || estimatedAudioLed && videoSuspended) continue;
 #if DEBUG
                     if (diagnosticOutputSuppressed) continue;
 #endif
                     Volatile.Write(ref statisticsVideo, frame.Statistics);
                     var key = Interlocked.Read(ref recoveryKey);
-                    var protectedPicture = key >= 0 && frame.PtsUs >= key &&
+                    var protectedPicture = (key >= 0 && frame.PtsUs >= key || estimatedAudioLed && !HasEverPresentedVideo) &&
                         Interlocked.CompareExchange(ref protectedRecoveryPicturePts, frame.PtsUs, -1) == -1;
-                    picture = new(frame.Clone(), media.Session, media.Generation, protectedPicture);
+                    picture = new(frame.Clone(), media.Session, media.Generation, protectedPicture, videoAdmissionOwner);
                 }
                 await mailbox.PublishAsync(picture, revision, cancellationToken);
             }
@@ -600,13 +647,15 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
                 Volatile.Read(ref lastFrame) is not null && presenter.HasPendingRedraw;
             var occluded = presenter.IsOccluded;
             var delay = occluded ? 100 : hasWork ? 5 : 250;
-            if (!occluded && Volatile.Read(ref heldFrame) is { } waiting)
+            if (!estimatedAudioLed && !occluded && Volatile.Read(ref heldFrame) is { } waiting)
             {
                 var observedAt = videoTimeline.Now;
                 delay = Math.Max(1, Math.Min(250, VideoPresentationTimeline.WaitMilliseconds(
                     videoTimeline.PresentationDeadline(waiting.PtsUs), observedAt)));
             }
-            var wake = WaitForRender(token, delay, hasWork && !occluded && !videoSuspended && !sessionStopped);
+            var wake = WaitForRender(token, delay, hasWork && !occluded && !videoSuspended && !sessionStopped &&
+                (!estimatedAudioLed || Volatile.Read(ref heldFrame) is not { } held ||
+                    AudioLedVideoClock.Due(held.PtsUs, held.Protected, audio?.PlayedSourceVideoClock, videoTimeline.Now)));
             if (wake == 1) token.ThrowIfCancellationRequested();
             token.ThrowIfCancellationRequested();
             trace.Stage("render_wake", Interlocked.Read(ref timingSession), Volatile.Read(ref configuredGeneration),
@@ -630,11 +679,12 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
                 if (heldFrame is null) heldFrame = mailbox.Take(out heldRevision);
                 var observedAt = videoTimeline.Now;
                 for (var replacements = 0; replacements < 8 &&
-                    heldFrame is { Protected: false } obsolete && videoTimeline.IsPast(obsolete.PtsUs, observedAt) &&
-                    mailbox.HasPending; replacements++)
+                    heldFrame is { Protected: false } obsolete && mailbox.HasPending; replacements++)
                 {
-                    var next = mailbox.TakeIf(
-                        candidate => videoTimeline.IsPast(candidate.PtsUs, observedAt), out var nextRevision);
+                    if (!estimatedAudioLed && !videoTimeline.IsPast(obsolete.PtsUs, observedAt)) break;
+                    var next = estimatedAudioLed
+                        ? TakeAudioLedSuccessor(obsolete, out var nextRevision)
+                        : mailbox.TakeIf(candidate => videoTimeline.IsPast(candidate.PtsUs, observedAt), out nextRevision);
                     if (next is null) break;
                     heldFrame = next;
                     heldRevision = nextRevision;
@@ -646,16 +696,34 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
                 if (frame is not null)
                 {
                     var deadline = videoTimeline.PresentationDeadline(frame.PtsUs);
-                    if (deadline > observedAt) continue;
+                    if (estimatedAudioLed)
+                    {
+                        if (!IsAudioLedFrameDue(frame))
+                        {
+                            ServicePendingRedraw();
+                            continue;
+                        }
+                    }
+                    else if (deadline > observedAt)
+                    {
+                        ServicePendingRedraw();
+                        continue;
+                    }
                     trace.ReadinessStage("mailbox_take", frame.Session, frame.Generation, frame.PtsUs);
                     bool presented;
+                    AudioLedVideoClock? admittedClock = null;
                     try
                     {
                         trace.Stage("render_begin", frame.Session, frame.Generation, frame.PtsUs);
-                        presented = trace.ReadinessActive
-                            ? presenter.Present(frame.Surface, (stage, reason) =>
-                                trace.ReadinessStage(stage, frame.Session, frame.Generation, frame.PtsUs, reason))
-                            : presenter.Present(frame.Surface);
+                        Action<string, string?>? diagnostic = trace.ReadinessActive
+                            ? (stage, reason) => trace.ReadinessStage(stage, frame.Session, frame.Generation, frame.PtsUs, reason)
+                            : null;
+                        if (estimatedAudioLed)
+                            presented = presenter.PresentAdmitted(frame.Surface,
+                                () => TryAdmitAudioLedFrame(frame, out admittedClock), diagnostic);
+                        else
+                            presented = diagnostic is not null ? presenter.Present(frame.Surface, diagnostic) :
+                                presenter.Present(frame.Surface);
                         trace.Stage("render_end", frame.Session, frame.Generation, frame.PtsUs, presenter.LastRenderOutcome);
                     }
                     catch (Exception renderError)
@@ -665,12 +733,14 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
                         heldFrame = null;
                         throw;
                     }
-                    mailbox.SetCoalescing(presenter.IsOccluded);
+                    mailbox.SetCoalescing(presenter.IsOccluded && (!estimatedAudioLed || frame.Protected),
+                        estimatedAudioLed ? CanCoalesceAudioLed : null);
                     if (!presented)
                     {
                         continue;
                     }
-                    videoTimeline.Submitted(deadline);
+                    if (!estimatedAudioLed) videoTimeline.Submitted(deadline);
+                    RecordAudioLedPresentation(frame.AdmissionOwner, admittedClock, frame.Protected);
                     if (lastFrame is not null) DisposeRenderFrame(lastFrame);
                     heldFrame = null;
                     lastFrame = frame;
@@ -681,16 +751,7 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
                     presentedFrame = (frame.Session, frame.Generation, frame.PtsUs, revision);
                     first = Interlocked.Exchange(ref rendered, 1) == 0;
                 }
-                else if (presenter.HasPendingRedraw && lastFrame is not null)
-                {
-                    trace.Stage("render_begin", timingSession, configuredGeneration, lastFrame.PtsUs, "redraw");
-                    if (trace.ReadinessActive)
-                        presenter.Redraw(lastFrame.Surface, (stage, reason) =>
-                            trace.ReadinessStage(stage, timingSession, configuredGeneration, lastFrame.PtsUs, reason));
-                    else
-                        presenter.Redraw(lastFrame.Surface);
-                    trace.Stage("render_end", timingSession, configuredGeneration, lastFrame.PtsUs, presenter.LastRenderOutcome);
-                }
+                else ServicePendingRedraw();
             }
             // Diagnostics sample cached audio progress; scheduling never waits on native audio.
             if (presentedFrame is { } sample &&
@@ -706,6 +767,71 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
                 (audio is null ? " (video only)." : " with low-latency audio recovery.")).AsTask().GetAwaiter().GetResult();
         }
     }
+
+    private bool IsAudioLedFrameDue(VideoFrame frame)
+    {
+        var audioClock = audio?.PlayedSourceVideoClock;
+        var decisionAt = videoTimeline.Now;
+        var position = audioClock?.Position(decisionAt);
+        var due = frame.Protected || position is { } pts && frame.PtsUs <= pts;
+        clockTestDiagnostics?.ObserveVideo(frame.PtsUs, frame.Protected, audioClock?.Raw, decisionAt, due, position);
+        if (!due)
+            RetainFollowingOnFrameAhead(frame.AdmissionOwner, position is not null ? audioClock : null);
+        return due;
+    }
+
+    private bool TryAdmitAudioLedFrame(VideoFrame frame, out AudioLedVideoClock? admittedClock)
+    {
+        admittedClock = null;
+        AudioLedVideoClock? frameAhead = null;
+        var admitted = frame.AdmissionOwner is { } owner &&
+            presentationAdmission!.TryAdmitPicture(owner, frame.PtsUs, frame.Protected,
+                () => videoTimeline.Now, out admittedClock, out frameAhead);
+        if (!admitted) RetainFollowingOnFrameAhead(frame.AdmissionOwner, frameAhead);
+        return admitted;
+    }
+
+    private void RetainFollowingOnFrameAhead(object? owner, AudioLedVideoClock? frameAhead)
+    {
+        if (frameAhead is not null && Volatile.Read(ref followingAudio) is { } followed &&
+            ReferenceEquals(followed.VideoOwner, owner) && ReferenceEquals(followed.AudioEpoch, frameAhead.Raw.Epoch) &&
+            ReferenceEquals(followed.Continuity, frameAhead.Continuity) &&
+            VideoClock == VideoClockStatus.FollowingAudio) return;
+        Volatile.Write(ref followingAudio, null);
+    }
+
+    private void RecordAudioLedPresentation(object? owner, AudioLedVideoClock? admittedClock, bool protectedPicture)
+    {
+        AudioLedPresentation? presentation = estimatedAudioLed && !protectedPicture && owner is not null && admittedClock is not null
+            ? new(owner, admittedClock.Raw.Epoch, admittedClock.Continuity) : null;
+        Volatile.Write(ref followingAudio, presentation);
+        if (presentation is not null && presentationAdmission is { } admission)
+            clockTestDiagnostics?.ObserveAudioLedPresentation(admission, presentation.VideoOwner, presentation.AudioEpoch,
+                presentation.Continuity);
+    }
+
+    private void ServicePendingRedraw()
+    {
+        if (!presenter.HasPendingRedraw || lastFrame is null) return;
+        trace.Stage("render_begin", timingSession, configuredGeneration, lastFrame.PtsUs, "redraw");
+        if (trace.ReadinessActive)
+            presenter.Redraw(lastFrame.Surface, (stage, reason) =>
+                trace.ReadinessStage(stage, timingSession, configuredGeneration, lastFrame.PtsUs, reason));
+        else
+            presenter.Redraw(lastFrame.Surface);
+        trace.Stage("render_end", timingSession, configuredGeneration, lastFrame.PtsUs, presenter.LastRenderOutcome);
+    }
+
+    private VideoFrame? TakeAudioLedSuccessor(VideoFrame held, out long revision) =>
+        mailbox.TakeIf(candidate => CanReplaceAudioLed(held, candidate), out revision);
+
+    private bool CanCoalesceAudioLed(VideoFrame pending, VideoFrame candidate) =>
+        !pending.Protected && !candidate.Protected && CanReplaceAudioLed(pending, candidate);
+
+    private bool CanReplaceAudioLed(VideoFrame held, VideoFrame candidate) =>
+        held.AdmissionOwner is { } owner && ReferenceEquals(owner, candidate.AdmissionOwner) &&
+        presentationAdmission!.TryAuthorizeCatchup(owner, held.PtsUs, candidate.Protected ? null : candidate.PtsUs,
+            () => videoTimeline.Now);
 
     private int WaitForRender(CancellationToken token, int delay, bool readinessEligible)
     {
@@ -765,6 +891,7 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
         lock (renderGate)
         {
             disposed = true;
+            presentationAdmission?.Stop();
             Retire(() => mailbox.Reset("disposed", close: true), ReceiverTelemetryRetirementResource.Player);
             Retire(() => heldFrame?.Dispose(), ReceiverTelemetryRetirementResource.Output);
             heldFrame = null;

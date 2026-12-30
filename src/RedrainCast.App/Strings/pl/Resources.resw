@@ -133,14 +133,15 @@ Podglądy na żywo są lokalne i działają tylko wtedy, gdy to okno wyboru jest
   <data name="StatisticsVideo" xml:space="preserve"><value>STRUMIEŃ WIDEO</value></data>
   <data name="StatisticsAudioSync" xml:space="preserve"><value>DŹWIĘK I SYNCHRONIZACJA</value></data>
   <data name="StatisticsColumnChannel" xml:space="preserve"><value>Kanał</value></data>
-  <data name="StatisticsColumnQueued" xml:space="preserve"><value>W kolejce</value></data>
-  <data name="StatisticsColumnSpan" xml:space="preserve"><value>Zakres czasu</value></data>
+  <data name="StatisticsColumnPackets" xml:space="preserve"><value>Pakiety</value></data>
+  <data name="StatisticsColumnSpan" xml:space="preserve"><value>Zakres ms</value></data>
+  <data name="StatisticsColumnSize" xml:space="preserve"><value>Rozmiar KiB</value></data>
   <data name="StatisticsColumnLastActivity" xml:space="preserve"><value>Ostatnia akt.</value></data>
   <data name="StatisticsColumnRTT" xml:space="preserve"><value>RTT</value><comment>Round-trip time.</comment></data>
   <data name="StatisticsClockNote" xml:space="preserve"><value>Dodatnia różnica = wideo wyprzedza dźwięk · Maksymalna zaobserwowana różnica bazuje na próbkach 1 Hz.</value></data>
   <data name="StatisticsCompactClockNote" xml:space="preserve"><value>PTS źródła: + = wideo przed audio; maks. próbek 1 Hz; nie opóźn. całej transmisji</value><comment>PTS = presentation timestamp. Keep timing semantics and + sign.</comment></data>
   <data name="StatisticsLatencyNote" xml:space="preserve"><value>Źródłowe znaczniki czasu · nie jest to opóźnienie całej transmisji</value></data>
-  <data name="StatisticsQueueNote" xml:space="preserve"><value>Kolejki danych zakodowanych: oczekujące pakiety · sumy: epoka/generacja</value></data>
+  <data name="StatisticsQueueNote" xml:space="preserve"><value>Kolejki danych zakodowanych: oczekujące pakiety; teraz (szczyt) / limit · sumy: epoka/generacja</value></data>
   <data name="Statistics_receivedFps" xml:space="preserve"><value>FPS odbioru</value></data>
   <data name="Statistics_decodedFps" xml:space="preserve"><value>FPS dekodowania</value></data>
   <data name="Statistics_presentedFps" xml:space="preserve"><value>FPS prezentacji</value></data>
@@ -242,4 +243,13 @@ Pominięcia przechowywania: {2}</value><comment>{0} local failure reason; {1} re
   <data name="AudioCodec" xml:space="preserve"><value>Kodek dźwięku</value></data>
   <data name="AudioBitrate" xml:space="preserve"><value>Przepływność kodowanego dźwięku (16-512 kbps)</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Wybierz AAC lub Opus i podaj przepływność dźwięku od 16 do 512 kbps (do trzech miejsc po przecinku).</value></data>
+  <data name="SyncVideoToAudio" xml:space="preserve"><value>Synchronizuj wideo z dźwiękiem</value></data>
+  <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Domyślnie wyłączone. Dotyczy następnej transmisji ekranu z dźwiękiem; pojedyncze ścieżki pozostają niezależne.</value></data>
+  <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Nie uzgodniono profilu czasu źródła Windows. Wyłącz synchronizację wideo z dźwiękiem, aby wysyłać ekran i dźwięk niezależnie, lub wysyłaj tylko jedną ścieżkę.</value></data>
+  <data name="Statistics_videoClock" xml:space="preserve"><value>Zegar wideo</value></data>
+  <data name="VideoClockFollowingAudio" xml:space="preserve"><value>Podąża za dźwiękiem</value></data>
+  <data name="VideoClockWaitingForAudio" xml:space="preserve"><value>Oczekiwanie na dźwięk</value></data>
+  <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>Dane czasu niedostępne</value></data>
+  <data name="VideoClockAudioLost" xml:space="preserve"><value>Utracono dźwięk</value></data>
+  <data name="VideoClockIndependent" xml:space="preserve"><value>Niezależny</value></data>
 </root>

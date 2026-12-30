@@ -7,7 +7,7 @@ using RedrainCast.Media;
 
 namespace RedrainCast.Send.Media;
 
-public sealed class WindowsAudioSource : IAudioSource
+public sealed class WindowsAudioSource : IAudioSource, IWindowsSenderTimingSource
 {
     private readonly CancellationTokenSource lifetime = new();
     private RenderMuteLease? mute;
@@ -21,6 +21,13 @@ public sealed class WindowsAudioSource : IAudioSource
         ("csd", JsonData.Value(Array.Empty<string>())), ("sampleFormat", "s16le"));
 
     public WindowsAudioSource(string codec = "raw", int bitrate = 128000) : this(codec, bitrate, false) { }
+
+    public void EnableWindowsEstimatedTiming()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (started) throw new InvalidOperationException("Selected timing must be enabled before capture.");
+        encoder?.EnableWindowsEstimatedTiming();
+    }
 
     internal WindowsAudioSource(string codec, int bitrate, bool collectCaptureEvidence)
     {

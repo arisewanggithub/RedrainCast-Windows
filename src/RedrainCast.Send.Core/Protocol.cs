@@ -15,13 +15,18 @@ public enum MessageType : ushort
     AudioRecoveryCommit = 16
 }
 
-public sealed class ProtocolException(string message) : IOException(message);
+public sealed class ProtocolException : IOException
+{
+    public ProtocolException(string message) : base(message) { }
+    public ProtocolException(string message, string code) : base($"{code}: {message}") { }
+}
 
 public sealed record Message(MessageType Type, long Session, uint Track, uint Generation,
     long PtsUs, uint Flags, byte[] Payload)
 {
     internal bool InboundControl { get; init; }
     internal bool? EncoderEpochFirstAccessUnit { get; init; }
+    internal CodedAudioTiming? CodedTiming { get; init; }
 
     public bool Equals(Message? other) => other is not null &&
         Type == other.Type && Session == other.Session && Track == other.Track &&

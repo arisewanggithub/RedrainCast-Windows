@@ -174,6 +174,9 @@ public sealed class GpuPresenter : IDisposable
 
     internal bool Present(HardwareFrame frame, Action<string, string?> diagnostic) =>
         TryRender(frame, true, diagnostic);
+    internal bool PresentAdmitted(HardwareFrame frame, Func<bool> admission,
+        Action<string, string?>? diagnostic = null) =>
+        TryRender(frame, true, diagnostic, admission);
     internal bool Redraw(HardwareFrame frame, Action<string, string?> diagnostic) =>
         TryRender(frame, false, diagnostic);
 
@@ -182,11 +185,12 @@ public sealed class GpuPresenter : IDisposable
         VideoRenderWait.Wait(publication, cancellation, frameReady, presentationSlot, timeout,
             readinessEligible, signalObserved);
 
-    private bool TryRender(HardwareFrame frame, bool newFrame, Action<string, string?>? diagnostic = null)
+    private bool TryRender(HardwareFrame frame, bool newFrame, Action<string, string?>? diagnostic = null,
+        Func<bool>? admission = null)
     {
         LastRenderOutcome = "request_rejected";
         return requests.TryRender(frame.ColorFormat, request => RenderSynchronized(frame, newFrame, request,
-            diagnostic: diagnostic));
+            diagnostic: diagnostic, admission: admission));
     }
 
     public bool SetDisplayPolicy(HdrDisplayPolicy policy) => requests.SetDisplayPolicy(policy);
@@ -244,7 +248,7 @@ public sealed class GpuPresenter : IDisposable
     }
 
     private bool RenderSynchronized(HardwareFrame frame, bool newFrame, PresentationRequest request,
-        Action<ID3D11Texture2D>? inspect = null, Action<string, string?>? diagnostic = null)
+        Action<ID3D11Texture2D>? inspect = null, Action<string, string?>? diagnostic = null, Func<bool>? admission = null)
     {
         Device.DeviceRemovedReason.CheckError();
         var held = presentationSlot.IsHeld;
@@ -265,7 +269,7 @@ public sealed class GpuPresenter : IDisposable
         try
         {
             diagnostic?.Invoke("context_enter", null);
-            return Render(frame, newFrame, request, inspect);
+            return Render(frame, newFrame, request, inspect, admission);
         }
         finally
         {
@@ -274,7 +278,8 @@ public sealed class GpuPresenter : IDisposable
         }
     }
 
-    private bool Render(HardwareFrame frame, bool newFrame, PresentationRequest request, Action<ID3D11Texture2D>? inspect)
+    private bool Render(HardwareFrame frame, bool newFrame, PresentationRequest request, Action<ID3D11Texture2D>? inspect,
+        Func<bool>? admission)
     {
         var begin = Stopwatch.GetTimestamp();
         Stage("prepare");
@@ -287,6 +292,7 @@ public sealed class GpuPresenter : IDisposable
             if (hdrRenderer is not null)
             {
                 Stage("hdr-shader");
+                if (!Admit(admission)) return false;
                 hdrRenderer.Draw(frame, buffer, request.Display, rotation);
             }
             else
@@ -314,9 +320,11 @@ public sealed class GpuPresenter : IDisposable
                 videoContext.VideoProcessorSetStreamSourceRect(processor!, 0, true, new RawRect(0, 0, input.Width, input.Height));
                 videoContext.VideoProcessorSetStreamDestRect(processor!, 0, true, new RawRect(x, y, x + width, y + height));
                 Stage("video-blt");
+                if (!Admit(admission)) return false;
                 videoContext.VideoProcessorBlt(processor!, outputView, 0,
                     [new VideoProcessorStream { Enable = true, InputSurface = sourceView }]).CheckError();
             }
+
             inspect?.Invoke(buffer);
             Stage("present");
             Interlocked.Increment(ref presentAttempts);
@@ -355,6 +363,13 @@ public sealed class GpuPresenter : IDisposable
             Interlocked.Exchange(ref maximumRenderUs, Math.Max(Interlocked.Read(ref maximumRenderUs), (long)Stopwatch.GetElapsedTime(begin).TotalMicroseconds));
             Stage("idle");
         }
+    }
+
+    private bool Admit(Func<bool>? admission)
+    {
+        if (admission is null || admission()) return true;
+        LastRenderOutcome = "admission_deferred";
+        return false;
     }
 
     private void EnsureProcessor()

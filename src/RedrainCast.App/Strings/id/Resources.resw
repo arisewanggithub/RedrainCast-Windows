@@ -133,14 +133,15 @@ Pratinjau langsung bersifat lokal dan hanya berjalan selama pemilih ini terbuka.
   <data name="StatisticsVideo" xml:space="preserve"><value>ALIRAN VIDEO</value></data>
   <data name="StatisticsAudioSync" xml:space="preserve"><value>AUDIO &amp; SINKRONISASI</value></data>
   <data name="StatisticsColumnChannel" xml:space="preserve"><value>Kanal</value></data>
-  <data name="StatisticsColumnQueued" xml:space="preserve"><value>Dalam antrean</value></data>
-  <data name="StatisticsColumnSpan" xml:space="preserve"><value>Rentang</value></data>
+  <data name="StatisticsColumnPackets" xml:space="preserve"><value>Paket</value></data>
+  <data name="StatisticsColumnSpan" xml:space="preserve"><value>Rentang ms</value></data>
+  <data name="StatisticsColumnSize" xml:space="preserve"><value>Ukuran KiB</value></data>
   <data name="StatisticsColumnLastActivity" xml:space="preserve"><value>Aktivitas terakhir</value></data>
   <data name="StatisticsColumnRTT" xml:space="preserve"><value>RTT</value><comment>Round-trip time.</comment></data>
   <data name="StatisticsClockNote" xml:space="preserve"><value>Selisih positif = video lebih dulu · Puncak selisih teramati menggunakan sampel 1-Hz.</value></data>
   <data name="StatisticsCompactClockNote" xml:space="preserve"><value>PTS sumber: + = video lebih dulu; puncak 1 Hz; bukan latensi ujung ke ujung</value><comment>PTS = presentation timestamp. Keep timing semantics and + sign.</comment></data>
   <data name="StatisticsLatencyNote" xml:space="preserve"><value>Stempel waktu sumber · bukan latensi ujung ke ujung</value></data>
-  <data name="StatisticsQueueNote" xml:space="preserve"><value>Antrean terenkode: paket menunggu · total: epoch/generasi</value></data>
+  <data name="StatisticsQueueNote" xml:space="preserve"><value>Antrean terenkode: paket menunggu; saat ini (puncak) / batas · total: epoch/generasi</value></data>
   <data name="Statistics_receivedFps" xml:space="preserve"><value>FPS diterima</value></data>
   <data name="Statistics_decodedFps" xml:space="preserve"><value>FPS didekode</value></data>
   <data name="Statistics_presentedFps" xml:space="preserve"><value>FPS disajikan</value></data>
@@ -242,4 +243,13 @@ Penghilangan retensi: {2}</value><comment>{0} local failure reason; {1} receiver
   <data name="AudioCodec" xml:space="preserve"><value>Codec audio</value></data>
   <data name="AudioBitrate" xml:space="preserve"><value>Bitrate audio terenkode (16-512 kbps)</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Pilih AAC atau Opus dan masukkan bitrate audio dari 16 hingga 512 kbps (maksimal tiga angka desimal).</value></data>
+  <data name="SyncVideoToAudio" xml:space="preserve"><value>Sinkronkan video ke audio</value></data>
+  <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Nonaktif secara bawaan. Berlaku untuk transmisi layar dan audio berikutnya; transmisi satu trek tetap independen.</value></data>
+  <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Profil waktu sumber Windows belum disepakati. Nonaktifkan sinkronisasi video ke audio untuk mengirim layar dan audio secara independen, atau kirim hanya satu trek.</value></data>
+  <data name="Statistics_videoClock" xml:space="preserve"><value>Jam video</value></data>
+  <data name="VideoClockFollowingAudio" xml:space="preserve"><value>Mengikuti audio</value></data>
+  <data name="VideoClockWaitingForAudio" xml:space="preserve"><value>Menunggu audio</value></data>
+  <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>Data waktu tidak tersedia</value></data>
+  <data name="VideoClockAudioLost" xml:space="preserve"><value>Audio hilang</value></data>
+  <data name="VideoClockIndependent" xml:space="preserve"><value>Independen</value></data>
 </root>

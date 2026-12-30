@@ -5,6 +5,68 @@ namespace RedrainCast.Send.Tests;
 
 public sealed class EncoderCompatibilityTests
 {
+    [Theory]
+    [InlineData("h264", false, false, true)]
+    [InlineData("h265", false, false, true)]
+    [InlineData("av1", false, false, true)]
+    [InlineData("unknown", false, false, false)]
+    [InlineData("h264", true, false, false)]
+    [InlineData("h265", false, true, true)]
+    [InlineData("h264", false, true, true)]
+    [InlineData("h265", true, true, true)]
+    [InlineData("h265", true, false, false)]
+    [InlineData("av1", false, true, false)]
+    [InlineData("av1", true, true, false)]
+    public void SelectedTimingCandidatesDependOnCodecAndColorNotHardware(string codec,
+        bool outputHdr, bool captureHdr, bool supported)
+    {
+        if (supported)
+            EncoderCompatibility.ValidateWindowsTimingCapture(codec, outputHdr, captureHdr);
+        else
+            Assert.Throws<VideoSyncEncoderException>(() =>
+                EncoderCompatibility.ValidateWindowsTimingCapture(codec, outputHdr, captureHdr));
+    }
+
+    [Theory]
+    [InlineData(0x8086u, 0x56A0u, "11111111-1111-1111-1111-111111111111", "h264")]
+    [InlineData(0x1002u, 0x744Cu, "22222222-2222-2222-2222-222222222222", "h265")]
+    public void FormerlyUnlistedHardwareAndTransformsAreRuntimeCandidates(uint vendor, uint device,
+        string transform, string codec)
+    {
+        var identity = EncoderCompatibility.BeginWindowsTimingVerification(codec, false,
+            "Unlisted test encoder", vendor, device, Guid.Parse(transform));
+        identity.Submitted(123_456_789);
+        var error = Assert.Throws<VideoSyncEncoderException>(() => identity.ObserveOutput(123_456_790));
+        Assert.Contains(transform, error.Message);
+        Assert.Equal(1, identity.PendingCount);
+        identity.ObserveOutput(123_456_789);
+        identity.Complete(123_456_789);
+        Assert.Equal(0, identity.PendingCount);
+    }
+
+    [Fact]
+    public void MissingTransformMetadataDoesNotReplaceActualTimestampVerification()
+    {
+        var identity = EncoderCompatibility.BeginWindowsTimingVerification("h265", false, "Unidentified MFT", 0, 0, null);
+        Assert.Throws<VideoSyncEncoderException>(() => identity.ObserveOutput(100));
+        identity.Submitted(100);
+        identity.ObserveOutput(100);
+        identity.Complete(100);
+    }
+
+    [Theory]
+    [InlineData("av1", false)]
+    [InlineData("h265", true)]
+    public void ExpandedOutputAdmissionStillRequiresExactNativeTimestamps(string codec, bool hdr)
+    {
+        var identity = EncoderCompatibility.BeginWindowsTimingVerification(codec, hdr, "Test MFT", 0x10de, 0, null);
+        identity.Submitted(123_456_789);
+        Assert.Throws<VideoSyncEncoderException>(() => identity.ObserveOutput(123_456_780));
+        identity.ObserveOutput(123_456_789);
+        identity.Complete(123_456_789);
+        Assert.Equal(0, identity.PendingCount);
+    }
+
     public static IEnumerable<object[]> CaptureMatrix()
     {
         foreach (var vendor in new uint[] { 0, 0x5143, 0x4D4F4351, 0x10de, 0x8086, 0x1002, uint.MaxValue })
