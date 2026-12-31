@@ -863,8 +863,7 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                         throw new FormatException("Dual-track casting requires negotiated independent videoClock v1. Update the receiver.");
                     var capabilities = ReceiverOptionProtocol.Capabilities(hello.Json())
                         .Intersect(ReceiverOptionCapabilities.Implemented);
-                    effectiveOptions = capabilities.Select(settings.ShowPlaybackStatistics, settings.EnableVideo,
-                        settings.EnableAudio, settings.VideoQueueLimitMs, settings.AudioQueueLimitMs);
+                    effectiveOptions = settings.SelectReceiverOptions(capabilities);
                     optionalFeatures = OptionalFeatureProtocol.Capabilities(hello.Json())
                         .Intersect(understoodFeatures);
                 }

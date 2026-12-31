@@ -161,7 +161,7 @@ public sealed class RecoverySenderLiveDiagnosticTests
         var settings = new CaptureSettings();
         var telemetry = new SenderLocalTelemetry(new ReceiverTelemetryIntake(93, false), settings);
         telemetry.SelectReceiverTelemetry();
-        var options = new ReceiverOptions(false, 250, null);
+        var options = new ReceiverOptions(false, 2000, null);
         var observer = new DirectTelemetryObserver();
         var run = RecoverySender.RunWithLiveDiagnosticBridgeAsync(fixture.Endpoint, settings, null, null,
             _ => { }, 93, fixture.ControlStream, fixture.Limit.Token, bridge, options, telemetry,
@@ -229,7 +229,7 @@ public sealed class RecoverySenderLiveDiagnosticTests
         var settings = new CaptureSettings();
         var telemetry = new SenderLocalTelemetry(new ReceiverTelemetryIntake(93, false), settings);
         if (malformed) telemetry.SelectReceiverTelemetry();
-        var options = new ReceiverOptions(false, 250, null);
+        var options = new ReceiverOptions(false, 2000, null);
         var observer = new DirectTelemetryObserver();
         var run = RecoverySender.RunWithLiveDiagnosticBridgeAsync(fixture.Endpoint, settings, null, null,
             _ => { }, 93, fixture.ControlStream, fixture.Limit.Token, null, options, telemetry,
@@ -274,7 +274,7 @@ public sealed class RecoverySenderLiveDiagnosticTests
     {
         using var fixture = new Fixture();
         var settings = new CaptureSettings();
-        var options = new ReceiverOptions(false, 250, null);
+        var options = new ReceiverOptions(false, 2000, null);
         var observer = new DirectTelemetryObserver();
         SenderLocalTelemetry? telemetry = null;
         if (telemetrySelected)
@@ -374,7 +374,7 @@ public sealed class RecoverySenderLiveDiagnosticTests
     {
         using var fixture = new Fixture();
         var observer = new DirectTelemetryObserver();
-        var options = new ReceiverOptions(false, 250, null);
+        var options = new ReceiverOptions(false, 2000, null);
         var run = RecoverySender.RunWithLiveDiagnosticBridgeAsync(fixture.Endpoint, new(), null, null,
             _ => { }, 93, fixture.ControlStream, fixture.Limit.Token, null, options,
             directObserver: observer, directConnectionOrdinal: 7);
@@ -412,7 +412,7 @@ public sealed class RecoverySenderLiveDiagnosticTests
     {
         using var fixture = new Fixture();
         var observer = new DirectTelemetryObserver();
-        var options = new ReceiverOptions(false, 250, null);
+        var options = new ReceiverOptions(false, 2000, null);
         var run = RecoverySender.RunWithLiveDiagnosticBridgeAsync(fixture.Endpoint, new(), null, null,
             _ => { }, 93, fixture.ControlStream, fixture.Limit.Token, null, options,
             directObserver: observer, directConnectionOrdinal: 7);

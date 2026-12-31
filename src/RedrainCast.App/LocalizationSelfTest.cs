@@ -263,8 +263,6 @@ public sealed partial class MainWindow
             var codec = Input<ComboBox>("VideoCodecInput");
             var orientation = Input<ComboBox>("ReceiverOrientationInput");
             var mode = Input<ComboBox>("CastingModeInput");
-            var videoQueue = Input<ComboBox>("VideoQueueLimitInput");
-            var audioQueue = Input<ComboBox>("AudioQueueLimitInput");
             var audioCodec = Input<ComboBox>("AudioCodecInput");
             var audioBitrate = Input<TextBox>("AudioBitrateInput");
             var videoGroup = panel.Children.OfType<StackPanel>().Single(group => group.Name == "VideoSettingsGroup");
@@ -280,8 +278,6 @@ public sealed partial class MainWindow
             orientation.SelectedIndex = 2;
             codec.SelectedItem = codecChoices.Find("h265");
             mode.SelectedValue = 2;
-            videoQueue.SelectedValue = 2000;
-            audioQueue.SelectedValue = 2000;
             audioCodec.SelectedValue = "aac";
             audioBitrate.Text = "192,125";
             remoteLive.IsChecked = !settings.AllowRemoteLiveTelemetry;
@@ -319,7 +315,6 @@ public sealed partial class MainWindow
                 if (!ReferenceEquals(currentDialog, settingsDialog) || dimension.Text != "1920" || bitrate.SelectedValue is not 15_000_000 ||
                     fps.SelectedValue is not int cap || cap != 120 || orientation.SelectedIndex != 2 ||
                     codec.SelectedItem is not CodecChoice { Codec: "h265" } || mode.SelectedValue is not 2 ||
-                    videoQueue.SelectedValue is not 2000 || audioQueue.SelectedValue is not 2000 ||
                     audioCodec.SelectedValue is not "aac" || audioBitrate.Text != "192,125" ||
                     remoteLive.IsChecked != !settings.AllowRemoteLiveTelemetry ||
                     remoteLive.Content?.ToString() != L("RemoteLiveConsent") ||
@@ -347,12 +342,10 @@ public sealed partial class MainWindow
                     var hasVideo = selectedMode is 0 or 2;
                     var hasAudio = selectedMode is 1 or 2;
                     if (dimension.IsEnabled != hasVideo || codec.IsEnabled != hasVideo ||
-                        videoQueue.IsEnabled != hasVideo || audioQueue.IsEnabled != hasAudio ||
                         videoGroup.Visibility != (hasVideo ? Visibility.Visible : Visibility.Collapsed) ||
                         audioGroup.Visibility != (hasAudio ? Visibility.Visible : Visibility.Collapsed) ||
                         audioCodec.IsEnabled != hasAudio || audioCodec.SelectedValue is not "aac" || audioBitrate.Text != "192,125" ||
-                        dimension.Text != "1920" || bitrate.SelectedValue is not 15_000_000 ||
-                        videoQueue.SelectedValue is not 2000 || audioQueue.SelectedValue is not 2000)
+                        dimension.Text != "1920" || bitrate.SelectedValue is not 15_000_000)
                         throw new InvalidOperationException("Mode switching changed retained values or enabled the wrong inputs.");
                     CheckTextBounds(settingsDialog, language, $"settings-dialog-mode-{selectedMode}");
                 }

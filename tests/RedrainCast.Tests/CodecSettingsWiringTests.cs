@@ -51,10 +51,6 @@ public sealed class CodecSettingsWiringTests
         var save = dialog[dialog.IndexOf("dialog.PrimaryButtonClick +=", StringComparison.Ordinal)..];
         Assert.Contains("if (videoEnabled)", save);
         Assert.Contains("next = settings with { EnableVideo = false, EnableAudio = true", save);
-        Assert.Contains("VideoQueueLimitMs = videoEnabled ?", save);
-        Assert.Contains(": settings.VideoQueueLimitMs", save);
-        Assert.Contains("AudioQueueLimitMs = audioEnabled ?", save);
-        Assert.Contains(": settings.AudioQueueLimitMs", save);
         Assert.Contains("next.Validate();", save);
         Assert.Contains("RefreshSourceLabel();", save);
         Assert.Contains("Render();", save);

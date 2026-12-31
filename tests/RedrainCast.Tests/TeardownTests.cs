@@ -68,7 +68,7 @@ public sealed class TeardownTests
             await Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, request.Session,
                 new { tracks = new[] { 1 }, mediaToken = new string('A', 64),
                     videoClock = new { version = 1, mode = "independent" },
-                    receiverOptions = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 250)) }), token);
+                    receiverOptions = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 2000)) }), token);
             var video = await listener.AcceptTcpClientAsync(token);
             await Attach(video, "video");
             Assert.Equal(MessageType.StreamConfig, (await Wire.ReadAsync(video.GetStream(), token)).Type);

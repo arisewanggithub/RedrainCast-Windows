@@ -17,7 +17,7 @@ public sealed class JsonSerializationTests
     [Fact]
     public void DefaultSettingsRetainExactNamesOrderAndDefaults()
     {
-        const string expected = """{"MaxSize":1920,"MaxFps":0,"VideoBitrate":8000000,"EnableAudio":false,"ReceiverOrientation":"auto","VideoCodec":"h264","ShowPlaybackStatistics":false,"EnableVideo":true,"VideoQueueLimitMs":250,"AudioQueueLimitMs":250,"AudioCodec":"opus","AudioBitrate":192000}""";
+        const string expected = """{"MaxSize":1920,"MaxFps":0,"VideoBitrate":8000000,"EnableAudio":false,"ReceiverOrientation":"auto","VideoCodec":"h264","ShowPlaybackStatistics":false,"EnableVideo":true,"AudioCodec":"opus","AudioBitrate":192000}""";
         Assert.Equal(expected, SettingsJson(new()));
         Assert.Equal(new CaptureSettings(), CaptureSettings.ReadSaved("{}"));
         Assert.Equal(new CaptureSettings(), CaptureSettings.ReadSaved(expected));
@@ -79,14 +79,14 @@ public sealed class JsonSerializationTests
     [Fact]
     public void SessionRequestRetainsNullCropDefaultAudioAndConditionalReceiverOptions()
     {
-        const string expected = """{"video":{"enabled":true,"codec":"h264","encoder":"Hardware","bitrate":8000000,"maxSize":1920,"maxFps":0,"displayId":0,"orientation":"0","crop":null,"codecOptions":""},"receiverOrientation":"auto","audio":{"enabled":false,"codec":"raw","encoder":"","bitrate":1536000,"source":"output","codecOptions":""},"receiverOptions":{"version":1,"videoQueueLimitMs":250}}""";
+        const string expected = """{"video":{"enabled":true,"codec":"h264","encoder":"Hardware","bitrate":8000000,"maxSize":1920,"maxFps":0,"displayId":0,"orientation":"0","crop":null,"codecOptions":""},"receiverOrientation":"auto","audio":{"enabled":false,"codec":"raw","encoder":"","bitrate":1536000,"source":"output","codecOptions":""},"receiverOptions":{"version":1,"videoQueueLimitMs":2000}}""";
         var settings = new CaptureSettings();
         Assert.Equal(expected, JsonData.Text(settings.Request("Hardware")));
         Assert.Throws<FormatException>(() => settings.Request("Hardware", ReceiverOptions.None));
-        var requested = settings.Request("Hardware", new(true, 250));
-        Assert.Equal(expected.Replace("\"version\":1,\"videoQueueLimitMs\":250",
-            "\"version\":1,\"playbackStats\":true,\"videoQueueLimitMs\":250", StringComparison.Ordinal), JsonData.Text(requested));
-        Assert.Equal(new ReceiverOptions(true, 250), ReceiverOptionProtocol.Parse(
+        var requested = settings.Request("Hardware", new(true, 2000));
+        Assert.Equal(expected.Replace("\"version\":1,\"videoQueueLimitMs\":2000",
+            "\"version\":1,\"playbackStats\":true,\"videoQueueLimitMs\":2000", StringComparison.Ordinal), JsonData.Text(requested));
+        Assert.Equal(new ReceiverOptions(true, 2000), ReceiverOptionProtocol.Parse(
             StrictJson.Parse(JsonData.Bytes(requested)), ReceiverOptionCapabilities.Implemented));
         Assert.Equal("""{"version":1,"supported":["playbackStats","videoQueueLimitMs","audioQueueLimitMs"]}""",
             JsonData.Text(ReceiverOptionCapabilities.Implemented.WireValue));

@@ -244,8 +244,8 @@ public sealed class ReceiverOptionsTests
         Assert.False(CaptureSettings.ReadSaved("{}").ShowPlaybackStatistics);
         var options = JsonSerializer.SerializeToElement(settings.Request("fake")).GetProperty("receiverOptions");
         Assert.False(options.TryGetProperty("playbackStats", out _));
-        Assert.Equal(250, options.GetProperty("videoQueueLimitMs").GetInt32());
-        Assert.True(JsonSerializer.SerializeToElement(settings.Request("fake", new(true, VideoQueueLimitMs: 250)))
+        Assert.Equal(2000, options.GetProperty("videoQueueLimitMs").GetInt32());
+        Assert.True(JsonSerializer.SerializeToElement(settings.Request("fake", new(true, VideoQueueLimitMs: 2000)))
             .GetProperty("receiverOptions").GetProperty("playbackStats").GetBoolean());
         Assert.True(CaptureSettings.ParseInput("1920", "8", 60, "auto",
             System.Globalization.CultureInfo.InvariantCulture, showPlaybackStatistics: true).Settings!.ShowPlaybackStatistics);
@@ -416,6 +416,47 @@ public sealed class ReceiverOptionsTests
         Assert.Equal(expected, factory.Requests.Single().EffectiveOptions.PlaybackStats);
         await Wire.WriteAsync(client.GetStream(), Packet.Control(PacketType.Stop, 7, new { reason = "future fixture complete" }), limit.Token);
         Assert.Equal(PacketType.SessionEnd, (await Wire.ReadAsync(client.GetStream(), limit.Token)).Type);
+    }
+
+    [Theory]
+    [InlineData(2000, 2000)]
+    [InlineData(750, 250)]
+    public async Task ReceiverEchoesAndReportsAndroidPerTrackQueueCaps(int videoMs, int audioMs)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var factory = new Factory(true, recovery: true) { QueueLimits = true };
+        await using var server = new ReceiverServer("Windows receiver", factory, _ => { }, 0, IPAddress.Loopback);
+        server.Start(false);
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, server.Port, limit.Token);
+        var stream = client.GetStream();
+        await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0, new
+        {
+            role = "sender", versions = new[] { 4 }, name = "Android sender",
+            streamRecovery = true, streamRecoveryVersion = 2, audioRecoveryCommitRevision = 2, videoClockVersion = 1,
+            receiverOptions = new { version = 1, supported = new[] { "playbackStats", "videoQueueLimitMs", "audioQueueLimitMs" } }
+        }), limit.Token);
+        var hello = await Wire.ReadAsync(stream, limit.Token);
+        Assert.Equal(PacketType.Hello, hello.Type);
+        Assert.Equal(ReceiverOptionCapabilities.Implemented, ReceiverOptionProtocol.Capabilities(hello.Object()));
+        var request = new CaptureSettings(EnableAudio: true).Request("Android hardware encoder");
+        request["receiverOptions"] = JsonSerializer.SerializeToNode(new
+        {
+            version = 1, playbackStats = true, videoQueueLimitMs = videoMs, audioQueueLimitMs = audioMs
+        });
+        await Wire.WriteAsync(stream, Packet.Control(PacketType.SessionRequest, 7, request), limit.Token);
+        var accept = await Wire.ReadAsync(stream, limit.Token);
+        Assert.Equal(PacketType.SessionAccept, accept.Type);
+        var selected = new ReceiverOptions(true, videoMs, audioMs);
+        ReceiverOptionProtocol.RequireAcknowledgement(accept.Object(), selected);
+        Assert.Equal(selected, Assert.Single(factory.Requests).EffectiveOptions);
+        var stats = Assert.IsType<ReceiveStatistics>(server.Statistics);
+        var video = Assert.IsType<WaitingQueueStatistics>(stats.VideoWaitingQueue);
+        var audio = Assert.IsType<WaitingQueueStatistics>(stats.AudioWaitingQueue);
+        Assert.Equal((videoMs * 1000L, 512, (int?)(64 * 1024 * 1024)), (video.SpanLimitUs, video.EntryLimit, video.ByteLimit));
+        Assert.Equal((audioMs * 1000L, 512, (int?)(1024 * 1024)), (audio.SpanLimitUs, audio.EntryLimit, audio.ByteLimit));
+        await Wire.WriteAsync(stream, Packet.Control(PacketType.Stop, 7, new { reason = "queue cap fixture complete" }), limit.Token);
+        Assert.Equal(PacketType.SessionEnd, (await Wire.ReadAsync(stream, limit.Token)).Type);
     }
 
     private static async Task RawJsonAsync(Stream stream, PacketType type, long session, string json, CancellationToken token)

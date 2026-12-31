@@ -182,7 +182,7 @@ public sealed class V4SenderProtocolTests
         var completed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var endpoint = Endpoint(listener);
         var cast = new SenderSession().RunAsync(endpoint,
-            new(EnableVideo: false, EnableAudio: true, AudioCodec: "raw", AudioQueueLimitMs: 2000),
+            new(EnableVideo: false, EnableAudio: true, AudioCodec: "raw"),
             null, state =>
             {
                 if (state.StartsWith("Recovery COMPLETE: track=2, generation=1, ", StringComparison.Ordinal))
@@ -302,11 +302,11 @@ public sealed class V4SenderProtocolTests
         Assert.Equal(60, StrictJson.Integer(request.Json().GetProperty("video"), "maxFps"));
         Assert.Equal("output", StrictJson.String(request.Json().GetProperty("audio"), "source", 16));
         var options = request.Json().GetProperty("receiverOptions");
-        Assert.Equal(250, StrictJson.Integer(options, "videoQueueLimitMs"));
-        Assert.Equal(250, StrictJson.Integer(options, "audioQueueLimitMs"));
+        Assert.Equal(2000, StrictJson.Integer(options, "videoQueueLimitMs"));
+        Assert.Equal(2000, StrictJson.Integer(options, "audioQueueLimitMs"));
         await Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, request.Session,
             JsonData.Object(("tracks", JsonData.Value(new[] { 1, 2 })), ("mediaToken", new string('A', 64)),
-                ("receiverOptions", ReceiverOptionProtocol.WireValue(new(false, 250, 250))))), limit.Token);
+                ("receiverOptions", ReceiverOptionProtocol.WireValue(new(false, 2000, 2000))))), limit.Token);
         using var first = await listener.AcceptTcpClientAsync(limit.Token);
         using var second = await listener.AcceptTcpClientAsync(limit.Token);
         NetworkStream? audioLane = null;

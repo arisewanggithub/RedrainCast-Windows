@@ -84,9 +84,10 @@ public sealed class HighFpsProbeControlTests
                     ("audioRecoveryCommitRevision", 2),
                     ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue))), limit.Token);
             var hello = await control.ReadAsync(PacketType.Hello, limit.Token);
-            var options = ReceiverOptionProtocol.Capabilities(hello.Object()).Select(false, true, false, 250, 250);
+            var settings = new RedrainCast.Send.Core.CaptureSettings(MaxFps: fps, EnableAudio: false);
+            var options = settings.SelectReceiverOptions(ReceiverOptionProtocol.Capabilities(hello.Object()));
             await control.SendAsync(Packet.Control(PacketType.SessionRequest, fps,
-                new RedrainCast.Send.Core.CaptureSettings(MaxFps: fps, EnableAudio: false).Request("Explicit fake", options)), limit.Token);
+                settings.Request("Explicit fake", options)), limit.Token);
             var accepted = await control.ReadAsync(PacketType.SessionAccept, limit.Token);
             ReceiverOptionProtocol.RequireAcknowledgement(accepted.Object(), options);
             var mediaToken = JsonObject.Text(accepted.Object(), "mediaToken", 64);

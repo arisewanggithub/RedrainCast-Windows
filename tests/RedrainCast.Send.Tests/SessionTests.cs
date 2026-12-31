@@ -23,7 +23,7 @@ public sealed class SessionTests
         var mediaToken = new string('A', 64);
         await Wire.WriteAsync(control, Message.Control(MessageType.SessionAccept, session,
             new { tracks = audio ? new[] { 1, 2 } : [1], mediaToken,
-                receiverOptions = ReceiverOptionProtocol.WireValue(new(false, 250, audio ? 250 : null)) }), token);
+                receiverOptions = ReceiverOptionProtocol.WireValue(new(false, 2000, audio ? 2000 : null)) }), token);
         TcpClient? video = null, sound = null;
         try
         {
@@ -204,7 +204,7 @@ public sealed class SessionTests
         var request = await Handshake(stream, timeout.Token);
         await Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, request.Session,
             new { tracks = new[] { 1, 2 }, mediaToken = new string('A', 64),
-                receiverOptions = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 250, AudioQueueLimitMs: 250)) }), timeout.Token);
+                receiverOptions = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 2000, AudioQueueLimitMs: 2000)) }), timeout.Token);
         using var pending = await AcceptPendingMedia(listener, request.Session, channel, timeout.Token);
         {
             if (probeControl)
@@ -685,7 +685,7 @@ public sealed class SessionTests
         var request = await Handshake(stream, deadline.Token);
         await Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, request.Session,
             new { tracks = new[] { 1 }, mediaTransport = new { kind },
-                receiverOptions = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 250)) }), deadline.Token);
+                receiverOptions = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 2000)) }), deadline.Token);
         var error = await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(deadline.Token));
         Assert.Contains("Only custom TCP", error.Message);
         Assert.False(source.Started);
@@ -853,7 +853,7 @@ public sealed class SessionTests
         await Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, request.Session, new
         {
             tracks = new[] { 1 }, mediaToken = new string('A', 64),
-            receiverOptions = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 250, AudioQueueLimitMs: 250))
+            receiverOptions = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 2000, AudioQueueLimitMs: 2000))
         }), timeout.Token);
         var error = await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(timeout.Token));
         Assert.Contains("exactly the requested enabled tracks", error.Message);

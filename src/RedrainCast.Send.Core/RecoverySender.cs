@@ -538,8 +538,7 @@ internal sealed class RecoverySender
             networkBinding = networkBinding,
             setupDeadlineTimestamp = setupDeadlineTimestamp
         };
-        sender.effectiveOptions = effectiveOptions ?? new ReceiverOptions(false,
-            settings.EnableVideo ? settings.VideoQueueLimitMs : null, settings.EnableAudio ? settings.AudioQueueLimitMs : null);
+        sender.effectiveOptions = effectiveOptions ?? settings.QueueOptions;
         try { await sender.RunAsync(endpoint, stop); }
         catch
         {
