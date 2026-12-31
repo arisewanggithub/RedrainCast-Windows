@@ -451,9 +451,9 @@ public sealed class AudioEncodingTests
     [Theory]
     [InlineData("aac")]
     [InlineData("opus")]
-    public unsafe void NativeEncoderRoundTripsStereoSamplesAndDelayMetadataWithoutDevices(string codec)
+    public unsafe void NativeEncoderRoundTripsStereoSamplesAndDelayMetadataAtFixedSenderBitrates(string codec)
     {
-        using var encoder = new FFmpegAudioEncoder(codec, 128000);
+        using var encoder = new FFmpegAudioEncoder(codec, CaptureSettings.AudioBitrateForCodec(codec));
         var json = StrictJson.Parse(JsonData.Bytes(encoder.Configuration));
         var format = AudioPacketFormat.Parse(json, codec);
         Assert.Throws<ProtocolException>(() => AudioPacketFormat.Parse(json, codec == "aac" ? "opus" : "aac"));

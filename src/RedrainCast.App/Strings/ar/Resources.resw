@@ -237,8 +237,7 @@
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>السماح بسجلات التشخيص عند توفرها</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>احفظ للاحتفاظ بهذا الإذن. سجلات التشخيص غير متاحة بعد.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>ترميز الصوت</value></data>
-  <data name="AudioBitrate" xml:space="preserve"><value>معدل بت الصوت المشفّر (16-512 kbps)</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>اختر AAC أو Opus وأدخل معدل بت صوت من 16 إلى 512 kbps (حتى ثلاث خانات عشرية).</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>اختر PCM أو AAC أو Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>مزامنة الفيديو مع الصوت</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>متوقف افتراضيًا. ينطبق على البث التالي للشاشة مع الصوت؛ وتظل عمليات بث المسار الواحد مستقلة.</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: لم يُتفق بعد على ملف توقيت مصدر Windows. أوقف مزامنة الفيديو مع الصوت لإرسال الشاشة والصوت بشكل مستقل، أو أرسل مسارًا واحدًا فقط.</value></data>

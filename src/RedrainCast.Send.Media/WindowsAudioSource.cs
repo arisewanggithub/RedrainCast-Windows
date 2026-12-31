@@ -20,7 +20,7 @@ public sealed class WindowsAudioSource : IAudioSource, IWindowsSenderTimingSourc
     public JsonNode Configuration => encoder?.Configuration.DeepClone() ?? JsonData.Object(("codec", "raw"), ("sampleRate", 48000), ("channels", 2),
         ("csd", JsonData.Value(Array.Empty<string>())), ("sampleFormat", "s16le"));
 
-    public WindowsAudioSource(string codec = "raw", int bitrate = 128000) : this(codec, bitrate, false) { }
+    public WindowsAudioSource(string codec = "raw") : this(codec, false) { }
 
     public void EnableWindowsEstimatedTiming()
     {
@@ -29,9 +29,9 @@ public sealed class WindowsAudioSource : IAudioSource, IWindowsSenderTimingSourc
         encoder?.EnableWindowsEstimatedTiming();
     }
 
-    internal WindowsAudioSource(string codec, int bitrate, bool collectCaptureEvidence)
+    internal WindowsAudioSource(string codec, bool collectCaptureEvidence)
     {
-        if (codec is not ("raw" or "aac" or "opus")) throw new ArgumentException("Choose PCM, AAC or Opus.", nameof(codec));
+        var bitrate = CaptureSettings.AudioBitrateForCodec(codec);
         if (collectCaptureEvidence && codec == "raw")
             throw new ArgumentException("Diagnostic framing requires a compressed encoder.", nameof(codec));
         if (collectCaptureEvidence) captureEvidence = new();

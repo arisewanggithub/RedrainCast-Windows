@@ -13,7 +13,7 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
     bool EnableVideo = true,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AllowRemoteLiveTelemetry = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int RemoteLiveDisclosureRevision = 0,
-    string AudioCodec = "opus", int AudioBitrate = 192_000,
+    string AudioCodec = "opus",
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SyncVideoToAudio = false)
 {
     public const int CurrentRemoteLiveDisclosureRevision = 1;
@@ -45,9 +45,8 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
     {
         if (!EnableVideo && !EnableAudio)
             throw new ArgumentException("Enable video, audio, or both before sending.");
-        if (EnableAudio && (AudioCodec is not ("aac" or "opus" or "raw") ||
-            (AudioCodec == "raw" ? AudioBitrate <= 0 : AudioBitrate is < 16_000 or > 512_000)))
-            throw new ArgumentException("Choose PCM, AAC or Opus; AAC and Opus require a bitrate from 16000 to 512000 bits/s, and PCM requires a positive saved bitrate.");
+        if (EnableAudio && AudioCodec is not ("aac" or "opus" or "raw"))
+            throw new ArgumentException("Choose PCM, AAC or Opus.");
         if (!EnableVideo) return;
         if (MaxSize is < 64 or > 3840 || MaxFps is < 0 or > 120 || VideoBitrate is < 100_000 or > 100_000_000)
             throw new ArgumentException("Size must be 64-3840, FPS uncapped (0) or 1-120 and bitrate 100000-100000000 bits/s.");
@@ -126,17 +125,13 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
         return new(settings, dimensionError, bitrateError, fpsError);
     }
 
-    public static bool TryParseAudioBitrate(string bitrateKbps, CultureInfo culture, out int bitrate)
+    internal static int AudioBitrateForCodec(string codec) => codec switch
     {
-        bitrate = 0;
-        const NumberStyles style = NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingWhite |
-                                   NumberStyles.AllowTrailingWhite;
-        if (!decimal.TryParse(bitrateKbps, style, culture, out var kbps) || kbps is < 16m or > 512m ||
-            kbps * 1_000 != decimal.Truncate(kbps * 1_000))
-            return false;
-        bitrate = (int)(kbps * 1_000);
-        return true;
-    }
+        "opus" => 256_000,
+        "aac" => 320_000,
+        "raw" => 1_536_000,
+        _ => throw new ArgumentException("Choose PCM, AAC or Opus.", nameof(codec))
+    };
 
     public JsonObject Request(string hardwareEncoder, ReceiverOptions? effectiveOptions = null, HdrVideoFormat? color = null)
     {
@@ -153,7 +148,7 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
             ("audio", JsonData.Object(
                 ("enabled", EnableAudio), ("codec", EnableAudio ? AudioCodec : "raw"),
                 ("encoder", EnableAudio ? AudioCodec switch { "aac" => "aac", "opus" => "libopus", _ => "" } : ""),
-                ("bitrate", EnableAudio && AudioCodec != "raw" ? AudioBitrate : 1_536_000),
+                ("bitrate", AudioBitrateForCodec(EnableAudio ? AudioCodec : "raw")),
                 ("source", "output"), ("codecOptions", ""))));
         var queueOptions = QueueOptions;
         var options = effectiveOptions ?? queueOptions;

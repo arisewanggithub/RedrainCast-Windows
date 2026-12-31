@@ -79,11 +79,11 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
   addresses remain restricted to that address and address family.
 - Incoming/outgoing setup races have one atomic winner; additional sessions
   cannot evict an active cast. This app excludes its own listener from discovery.
-- Settings retain maximum dimensions, FPS, bitrate, codec, orientation and audio.
+- Settings retain maximum dimensions, FPS, video bitrate, codecs, orientation and audio.
   Video and Audio controls are grouped by track. Disabling a track hides its
   controls without clearing its saved preferences. Audio offers PCM, AAC or Opus,
-  with Opus selected by default. AAC and Opus default to 192 kbps; accepted
-  encoded audio bitrates are 16-512 kbps. PCM hides the encoded bitrate control.
+  with Opus selected by default. Opus uses a fixed target of 256 kbps and AAC
+  uses 320 kbps. Any previously saved audio bitrate is ignored.
   Windows encodes AAC/Opus at 48 kHz stereo. An unavailable or incompatible
   selected encoder fails explicitly; there is no silent codec fallback.
   Maximum capture FPS uses a dropdown with **Uncapped (default)**, 15, 24, 25,
@@ -952,11 +952,12 @@ remain enforced by the application pacer. Diagnostics report the previous and
 effective OS interval, or explicitly report when the API is unavailable.
 Actual capture/encoding rates depend on source updates and hardware/driver support;
 uncapped does not promise unlimited FPS or physical display refresh rates.
-Audio, bitrate and resolution defaults are unchanged.
+The uncapped FPS extension does not affect audio, video bitrate or resolution.
 Updated Android peers implement this extension; the earlier Android inspection
 above describes the legacy baseline, not the updated Android behavior.
 `--sharing-settings-self-test <report.json>` checks the real isolated settings
-dialog, including the default label, positive presets and a saved custom cap,
+dialog, including audio codec choices without a bitrate input, the default FPS
+label, positive presets and a saved custom cap,
 without injected input, capture, audio or persisted settings changes. It shares
 the assertions used by the full UI self-test.
 

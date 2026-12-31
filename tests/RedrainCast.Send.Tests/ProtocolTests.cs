@@ -196,7 +196,7 @@ public sealed class ProtocolTests
         Assert.True(enabled.GetProperty("audio").GetProperty("enabled").GetBoolean());
         Assert.Equal("opus", enabled.GetProperty("audio").GetProperty("codec").GetString());
         Assert.Equal("libopus", enabled.GetProperty("audio").GetProperty("encoder").GetString());
-        Assert.Equal(192_000, enabled.GetProperty("audio").GetProperty("bitrate").GetInt32());
+        Assert.Equal(256_000, enabled.GetProperty("audio").GetProperty("bitrate").GetInt32());
         var request = JsonSerializer.SerializeToElement(new CaptureSettings().Request("Actual hardware encoder"));
         Assert.False(request.GetProperty("audio").GetProperty("enabled").GetBoolean());
         Assert.Equal("Actual hardware encoder", request.GetProperty("video").GetProperty("encoder").GetString());

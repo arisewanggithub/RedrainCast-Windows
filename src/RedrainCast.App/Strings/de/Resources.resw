@@ -237,8 +237,7 @@ Aufbewahrungsauslassungen: {2}</value><comment>{0} local failure reason; {1} rec
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Diagnoseaufzeichnungen erlauben, sobald verfügbar</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Speichern, um diese Erlaubnis zu behalten. Diagnoseaufzeichnungen sind noch nicht verfügbar.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Audio-Codec</value></data>
-  <data name="AudioBitrate" xml:space="preserve"><value>Bitrate für codiertes Audio (16-512 kbps)</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>Wählen Sie AAC oder Opus und geben Sie eine Audio-Bitrate von 16 bis 512 kbps ein (bis zu drei Nachkommastellen).</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Wählen Sie PCM, AAC oder Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Video mit Audio synchronisieren</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Standardmäßig aus. Gilt für die nächste Übertragung mit Bildschirm und Audio; einzelne Spuren bleiben unabhängig.</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Es wurde noch kein Windows-Quellzeitprofil vereinbart. Deaktivieren Sie „Video mit Audio synchronisieren“, um Bildschirm und Audio unabhängig zu senden, oder senden Sie nur eine Spur.</value></data>

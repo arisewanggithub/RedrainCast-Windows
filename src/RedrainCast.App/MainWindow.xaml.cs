@@ -727,7 +727,7 @@ public sealed partial class MainWindow : Window
                 if (peerSelfTestAudioFactory is not null && !isolated)
                     throw new InvalidOperationException("Synthetic peer audio is restricted to isolated self-tests.");
                 await using IAudioSource? audio = selectedSettings.EnableAudio
-                    ? peerSelfTestAudioFactory?.Invoke() ?? new WindowsAudioSource(selectedSettings.AudioCodec, selectedSettings.AudioBitrate) : null;
+                    ? peerSelfTestAudioFactory?.Invoke() ?? new WindowsAudioSource(selectedSettings.AudioCodec) : null;
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     if (!ReferenceEquals(sendStop, stop) || outgoing is null) return;
@@ -982,13 +982,6 @@ public sealed partial class MainWindow : Window
             SelectedValuePath = nameof(ComboBoxItem.Tag), SelectedValue = settings.AudioCodec,
             HorizontalAlignment = HorizontalAlignment.Stretch, FlowDirection = FlowDirection.LeftToRight
         };
-        var initialAudioBitrateText = ((settings.AudioCodec == "raw" && settings.AudioBitrate is < 16_000 or > 512_000
-            ? 192_000 : settings.AudioBitrate) / 1_000m).ToString(editCulture);
-        var audioBitrate = new TextBox
-        {
-            Name = "AudioBitrateInput", Text = initialAudioBitrateText,
-            FlowDirection = FlowDirection.LeftToRight
-        };
         var videoHeading = new TextBlock { FontSize = 20, TextWrapping = TextWrapping.Wrap };
         var audioHeading = new TextBlock { FontSize = 20, TextWrapping = TextWrapping.Wrap };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHeadingLevel(videoHeading,
@@ -1000,7 +993,7 @@ public sealed partial class MainWindow : Window
         foreach (var element in new FrameworkElement[] { videoHeading, codec, size, fps, bitrate, orientation,
             playbackStats, syncVideoToAudio, syncVideoToAudioHint })
             videoGroup.Children.Add(element);
-        foreach (var element in new FrameworkElement[] { audioHeading, audioCodec, audioBitrate, audioHint })
+        foreach (var element in new FrameworkElement[] { audioHeading, audioCodec, audioHint })
             audioGroup.Children.Add(element);
         var remoteLive = new CheckBox { Name = "RemoteLiveTelemetryInput", IsChecked = settings.AllowRemoteLiveTelemetry };
         var remoteLiveWarning = new TextBlock { TextWrapping = TextWrapping.Wrap };
@@ -1041,7 +1034,6 @@ public sealed partial class MainWindow : Window
             videoHeading.Text = L("ChannelVideo");
             audioHeading.Text = L("ChannelAudio");
             audioCodec.Header = InputHeader("AudioCodec");
-            audioBitrate.Header = InputHeader("AudioBitrate");
             orientation.Header = InputHeader("ReceiverOrientation");
             var selectedIndex = orientation.SelectedIndex;
             orientation.ItemsSource = new[] { L("Auto"), L("Landscape"), L("Portrait") };
@@ -1100,8 +1092,6 @@ public sealed partial class MainWindow : Window
             videoGroup.Visibility = videoEnabled ? Visibility.Visible : Visibility.Collapsed;
             audioGroup.Visibility = audioEnabled ? Visibility.Visible : Visibility.Collapsed;
             audioCodec.IsEnabled = audioEnabled;
-            audioBitrate.IsEnabled = audioEnabled && audioCodec.SelectedValue is not "raw";
-            audioBitrate.Visibility = audioCodec.SelectedValue is "raw" ? Visibility.Collapsed : Visibility.Visible;
             playbackStats.IsEnabled = videoEnabled;
             syncVideoToAudio.IsEnabled = videoEnabled && audioEnabled;
             audioHint.Visibility = audioEnabled ? Visibility.Visible : Visibility.Collapsed;
@@ -1113,7 +1103,6 @@ public sealed partial class MainWindow : Window
                 errorLabel.Text = "";
             }
         }
-        audioCodec.SelectionChanged += (_, _) => UpdateModeControls();
         var loadingCodecs = false;
         mode.SelectionChanged += async (_, _) =>
         {
@@ -1157,20 +1146,10 @@ public sealed partial class MainWindow : Window
                 if (!videoEnabled && !audioEnabled)
                     throw new UiActionException("ChooseCastingMode");
                 var selectedAudioCodec = settings.AudioCodec;
-                var selectedAudioBitrate = settings.AudioBitrate;
                 if (audioEnabled)
                 {
                     if (audioCodec.SelectedValue is not string selected || selected is not ("aac" or "opus" or "raw"))
                         throw new UiActionException("AudioSettingsValidation");
-                    if (CaptureSettings.TryParseAudioBitrate(audioBitrate.Text, editCulture, out var compressedBitrate))
-                    {
-                        if (selected != "raw" || settings.AudioCodec != "raw" || audioBitrate.Text != initialAudioBitrateText)
-                            selectedAudioBitrate = compressedBitrate;
-                    }
-                    else if (selected != "raw")
-                        throw new UiActionException("AudioSettingsValidation");
-                    else
-                        Diagnostic("Retaining the saved compressed audio bitrate because the hidden draft is invalid while PCM is selected.");
                     selectedAudioCodec = selected;
                 }
                 CaptureSettings next;
@@ -1207,7 +1186,7 @@ public sealed partial class MainWindow : Window
                 }
                 next = next with
                 {
-                    AudioCodec = selectedAudioCodec, AudioBitrate = selectedAudioBitrate,
+                    AudioCodec = selectedAudioCodec,
                     SyncVideoToAudio = syncVideoToAudio.IsChecked == true
                 };
                 next = remoteConsent.Apply(next);
@@ -1382,7 +1361,6 @@ public sealed partial class MainWindow : Window
             var fpsChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "VideoFpsInput");
             var bitrateChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "VideoBitrateInput");
             var audioCodecChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "AudioCodecInput");
-            var audioBitrateInput = inputs.OfType<TextBox>().Single(input => input.Name == "AudioBitrateInput");
             var modeChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "CastingModeInput");
             var syncChoice = inputs.OfType<CheckBox>().Single(input => input.Name == "SyncVideoToAudioInput");
             if (syncChoice.IsChecked != false || syncChoice.IsEnabled)
@@ -1392,19 +1370,9 @@ public sealed partial class MainWindow : Window
             if (!videoGroup.Children.OfType<CheckBox>().Any(input => input.Name == "SyncVideoToAudioInput") ||
                 !videoGroup.Children.OfType<TextBlock>().Any(input => input.Name == "SyncVideoToAudioHint"))
                 throw new InvalidOperationException("Video-to-audio sync and its hint must appear inside the Video settings section.");
-            if (audioCodecChoice.SelectedValue is not "opus" || audioBitrateInput.Text != 192.ToString(strings.Culture) ||
+            if (audioCodecChoice.SelectedValue is not "opus" || audioGroup.Children.OfType<TextBox>().Any() ||
                 !audioCodecChoice.Items.Cast<ComboBoxItem>().Select(item => (string)item.Tag).SequenceEqual(new[] { "opus", "aac", "raw" }))
-                throw new InvalidOperationException("Audio must offer Opus by default, AAC and PCM, with 192 kbps for encoded audio.");
-            audioCodecChoice.SelectedValue = "aac";
-            if (audioBitrateInput.Text != 192.ToString(strings.Culture))
-                throw new InvalidOperationException("AAC and Opus must both start at 192 kbps.");
-            audioBitrateInput.Text = "128";
-            audioCodecChoice.SelectedValue = "raw";
-            if (audioBitrateInput.Visibility != Visibility.Collapsed || audioBitrateInput.Text != "128")
-                throw new InvalidOperationException("Selecting PCM must hide the bitrate without losing the encoded bitrate.");
-            audioCodecChoice.SelectedValue = "opus";
-            if (audioBitrateInput.Visibility != Visibility.Visible || audioBitrateInput.Text != "128")
-                throw new InvalidOperationException("Switching from PCM must restore the encoded bitrate input and its value.");
+                throw new InvalidOperationException("Audio must offer Opus by default, AAC and PCM, without a bitrate input.");
             audioCodecChoice.SelectedValue = "aac";
             modeChoice.SelectedValue = 2;
             syncChoice.IsChecked = true;
@@ -1413,7 +1381,7 @@ public sealed partial class MainWindow : Window
                 modeChoice.SelectedValue = selectedMode;
                 if (videoGroup.Visibility != (selectedMode is 0 or 2 ? Visibility.Visible : Visibility.Collapsed) ||
                     audioGroup.Visibility != (selectedMode is 1 or 2 ? Visibility.Visible : Visibility.Collapsed) ||
-                    audioCodecChoice.SelectedValue is not "aac" || audioBitrateInput.Text != "128" ||
+                    audioCodecChoice.SelectedValue is not "aac" ||
                     syncChoice.IsChecked != true || syncChoice.IsEnabled != (selectedMode == 2))
                     throw new InvalidOperationException("Disabled track settings must be hidden without losing unsaved audio preferences.");
             }
@@ -1435,7 +1403,7 @@ public sealed partial class MainWindow : Window
             await CloseDialogAsync();
             if (settings.SyncVideoToAudio)
                 throw new InvalidOperationException("Closing settings without saving must not apply the video-to-audio sync draft.");
-            settings = settings with { MaxFps = 47, VideoBitrate = 1_500_000, AudioCodec = "aac", AudioBitrate = 128_000,
+            settings = settings with { MaxFps = 47, VideoBitrate = 1_500_000, AudioCodec = "aac",
                 SyncVideoToAudio = true };
             await OpenDialogAsync();
             if (currentDialog?.Content is not ScrollViewer { Content: StackPanel legacySettingsPanel } ||
@@ -1451,9 +1419,8 @@ public sealed partial class MainWindow : Window
                 !legacyBitrate.Items.Cast<ComboBoxItem>().Select(item => (int)item.Tag)
                     .SequenceEqual(Enumerable.Range(1, 30).Select(mbps => mbps * 1_000_000).Append(1_500_000).Order()))
                 throw new InvalidOperationException("The bitrate dropdown did not preserve the saved custom bitrate.");
-            if (savedInputs.OfType<ComboBox>().Single(combo => combo.Name == "AudioCodecInput").SelectedValue is not "aac" ||
-                savedInputs.OfType<TextBox>().Single(input => input.Name == "AudioBitrateInput").Text != 128.ToString(strings.Culture))
-                throw new InvalidOperationException("Opening settings must preserve explicitly saved audio codec and bitrate.");
+            if (savedInputs.OfType<ComboBox>().Single(combo => combo.Name == "AudioCodecInput").SelectedValue is not "aac")
+                throw new InvalidOperationException("Opening settings must preserve the explicitly saved audio codec.");
             await CloseDialogAsync();
             settings = settings with { AudioCodec = "raw", EnableAudio = true };
             await OpenDialogAsync();
@@ -1461,15 +1428,10 @@ public sealed partial class MainWindow : Window
                 throw new InvalidOperationException("The saved PCM settings dialog did not open.");
             var rawInputs = SharingSettingsInputs(rawSettingsPanel).ToArray();
             var rawCodec = rawInputs.OfType<ComboBox>().Single(combo => combo.Name == "AudioCodecInput");
-            var rawBitrate = rawInputs.OfType<TextBox>().Single(input => input.Name == "AudioBitrateInput");
-            if (rawCodec.SelectedValue is not "raw" || rawBitrate.Visibility != Visibility.Collapsed ||
-                rawBitrate.Text != 128.ToString(strings.Culture))
-                throw new InvalidOperationException("PCM must retain the saved compressed bitrate while hiding its input.");
-            rawCodec.SelectedValue = "opus";
-            if (rawBitrate.Visibility != Visibility.Visible || rawBitrate.Text != 128.ToString(strings.Culture))
-                throw new InvalidOperationException("Switching from PCM must restore the saved compressed bitrate without substituting the PCM wire rate.");
+            if (rawCodec.SelectedValue is not "raw")
+                throw new InvalidOperationException("Opening settings must preserve the explicitly saved PCM codec.");
             await CloseDialogAsync();
-            return "Settings group video/audio and hide disabled tracks without losing input; audio defaults to Opus/192 kbps, offers AAC and PCM and retains saved choices; FPS defaults to Uncapped, allows 120 and preserves saved custom caps.";
+            return "Settings group video/audio and hide disabled tracks without losing input; audio defaults to Opus, offers AAC and PCM without a bitrate input, and retains saved codecs; FPS defaults to Uncapped, allows 120 and preserves saved custom caps.";
         }
         finally
         {
