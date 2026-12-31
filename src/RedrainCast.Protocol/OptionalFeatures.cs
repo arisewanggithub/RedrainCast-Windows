@@ -37,14 +37,6 @@ public sealed class OptionalFeatureCapabilities
     }
 }
 
-public static class DiagnosticFeatureIds
-{
-    public const string ReceiveDrop = "diagnostic.video.receiveDrop.v1";
-    public const string QueueDrop = "diagnostic.video.queueDrop.v1";
-    public const string DecodeDrop = "diagnostic.video.decodeDrop.v1";
-    public static OptionalFeatureCapabilities VideoDropPoints { get; } = new(ReceiveDrop, QueueDrop, DecodeDrop);
-}
-
 public static class OptionalFeatureProtocol
 {
     public const int Version = 1;

@@ -20,14 +20,14 @@ public sealed class ReceiverOptionsTests
     [Theory]
     [InlineData("{}", false)]
     [InlineData("""{"optionalFeatures":{"version":1,"supported":[]}}""", false)]
-    [InlineData("""{"optionalFeatures":{"version":1,"supported":["future.feature.v1","diagnostic.video.receiveDrop.v1"]}}""", true)]
-    [InlineData("""{"optionalFeatures":{"version":2,"supported":["diagnostic.video.receiveDrop.v1"]}}""", false)]
-    public void OptionalFeatureDiscoveryUsesOnlyMutuallyUnderstoodNames(string value, bool receiveDrop)
+    [InlineData("""{"optionalFeatures":{"version":1,"supported":["future.feature.v1","feature.shared.v1"]}}""", true)]
+    [InlineData("""{"optionalFeatures":{"version":2,"supported":["feature.shared.v1"]}}""", false)]
+    public void OptionalFeatureDiscoveryUsesOnlyMutuallyUnderstoodNames(string value, bool shared)
     {
-        var features = OptionalFeatureProtocol.Capabilities(Json(value)).Intersect(DiagnosticFeatureIds.VideoDropPoints);
-        Assert.Equal(receiveDrop, features.Supports(DiagnosticFeatureIds.ReceiveDrop));
+        var features = OptionalFeatureProtocol.Capabilities(Json(value)).Intersect(new("feature.shared.v1", "feature.local.v1"));
+        Assert.Equal(shared, features.Supports("feature.shared.v1"));
         Assert.False(features.Supports("future.feature.v1"));
-        Assert.False(features.Supports(DiagnosticFeatureIds.QueueDrop));
+        Assert.False(features.Supports("feature.local.v1"));
     }
 
     [Theory]
@@ -86,16 +86,11 @@ public sealed class ReceiverOptionsTests
 
 #if DEBUG
     [Fact]
-    public async Task LocalDropSupportIsIndependentAndDoesNotBlockNormalRestorationOrChangeInvalidModeErrors()
+    public async Task LocalDropRequiresAnActiveVideoSessionAndAValidMode()
     {
-        var factory = new Factory(true, recovery: true)
-        {
-            OptionalFeatures = new(DiagnosticFeatureIds.ReceiveDrop)
-        };
+        var factory = new Factory(true, recovery: true);
         await using var server = new ReceiverServer("optional receiver", factory, _ => { }, 0, IPAddress.Loopback);
         var expected = new DebugVideoCut(1, () => 0).Snapshot;
-        Assert.Throws<NotSupportedException>(() => server.SetVideoCut(expected, DebugVideoCutMode.QueueDrop));
-        Assert.Throws<NotSupportedException>(() => server.SetVideoCut(expected, DebugVideoCutMode.DecodeDrop));
         Assert.Throws<ArgumentOutOfRangeException>(() => server.SetVideoCut(expected, (DebugVideoCutMode)100));
         Assert.Throws<InvalidOperationException>(() => server.SetVideoCut(expected, DebugVideoCutMode.ReceiveDrop));
         Assert.Throws<InvalidOperationException>(() => server.SetVideoCut(expected, DebugVideoCutMode.Normal));
@@ -150,7 +145,7 @@ public sealed class ReceiverOptionsTests
     public async Task SenderOmittingOptionalFeaturesStillCastsToAFeatureSupportingReceiver()
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var factory = new Factory(true, recovery: true) { QueueLimits = true, OptionalFeatures = DiagnosticFeatureIds.VideoDropPoints };
+        var factory = new Factory(true, recovery: true) { QueueLimits = true, OptionalFeatures = new("feature.fixture.v1") };
         await using var server = new ReceiverServer("optional receiver", factory, _ => { }, 0, IPAddress.Loopback);
         server.Start(false);
         using var peer = new TcpClient();

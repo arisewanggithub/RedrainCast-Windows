@@ -78,12 +78,7 @@ internal sealed class VideoHost : IPlaybackFactory, IDisposable
     public bool SupportsEstimatedAudioLed => true;
     public bool SupportsWindowsEstimatedAudioLed => true;
     public RedrainCast.Protocol.OptionalFeatureCapabilities OptionalFeatures =>
-#if DEBUG
-        new(RedrainCast.Protocol.VideoClockProtocol.WindowsCombinations.Names.Concat(
-            RedrainCast.Protocol.DiagnosticFeatureIds.VideoDropPoints.Names).ToArray());
-#else
         RedrainCast.Protocol.VideoClockProtocol.WindowsCombinations;
-#endif
     public RedrainCast.Protocol.ReceiverOptionCapabilities ReceiverOptions => RedrainCast.Protocol.ReceiverOptionCapabilities.Implemented;
     public CastRequest? StatisticsRequest { get; private set; }
     public PresentationOrientation Presentation { get; private set; }

@@ -230,14 +230,6 @@ Live previews are local and run only while this picker is open.</value></data>
 Receiver incomplete flags (0 = complete): {1}
 Retention omissions: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>No retained local failure</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>Allow remote live telemetry</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>Unencrypted and unauthenticated. Anyone who can reach this PC can read live telemetry. Use only a trusted network and never forward the port. Peer-provided values are untrusted.</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Live telemetry endpoint: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>Unavailable or off</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Allow remote live telemetry and diagnostic records</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Structured session, recovery and timing records are not available yet. If supported later, allowing them lets any reachable peer read them without authentication or encryption.</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Allow diagnostic records when available</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Save to keep this permission. Diagnostic records are not available yet.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Audio codec</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Choose PCM or Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Sync video to audio</value></data>

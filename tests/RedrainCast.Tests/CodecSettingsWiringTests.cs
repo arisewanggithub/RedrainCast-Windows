@@ -77,7 +77,7 @@ public sealed class CodecSettingsWiringTests
         Assert.Contains("AudioCodec = selectedAudioCodec,", dialog);
         Assert.Contains("new WindowsAudioSource(selectedSettings.AudioCodec)", source);
         var labels = dialog[dialog.IndexOf("void RefreshSettingsLabels()", StringComparison.Ordinal)..
-            dialog.IndexOf("remoteLive.Checked +=", StringComparison.Ordinal)];
+            dialog.IndexOf("using var labels = strings.Bind(RefreshSettingsLabels)", StringComparison.Ordinal)];
         Assert.DoesNotContain("audioCodec.SelectedValue =", labels);
     }
 

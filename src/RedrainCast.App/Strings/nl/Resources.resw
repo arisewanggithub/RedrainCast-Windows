@@ -230,14 +230,6 @@ Livevoorbeelden blijven lokaal en zijn alleen actief zolang dit keuzevenster ope
 Ontvanger-onvolledigheidsvlaggen (0 = volledig): {1}
 Bewaarweglatingen: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Geen bewaarde lokale fout</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>Live-telemetrie op afstand toestaan</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>Onversleuteld en zonder authenticatie. Iedereen die deze pc kan bereiken, kan live-telemetrie lezen. Gebruik alleen een vertrouwd netwerk en stuur de poort nooit door. Waarden van andere apparaten zijn niet betrouwbaar.</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Live-telemetrie-eindpunt: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>Niet beschikbaar of uit</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Externe live-telemetrie en diagnostische gegevens toestaan</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Gestructureerde sessie-, herstel- en timinggegevens zijn nog niet beschikbaar. Als ze later worden ondersteund, kan elke bereikbare partij ze na toestemming zonder verificatie of versleuteling lezen.</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Diagnostische gegevens toestaan zodra beschikbaar</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Sla op om deze toestemming te bewaren. Diagnostische gegevens zijn nog niet beschikbaar.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Audiocodec</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Kies PCM of Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Video met audio synchroniseren</value></data>

@@ -230,14 +230,6 @@ Les aperçus en direct restent locaux et ne fonctionnent que lorsque ce sélecte
 Indicateurs d'incomplétude du récepteur (0 = complet) : {1}
 Omissions de conservation : {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Aucun échec local conservé</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>Autoriser la télémétrie distante en direct</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>Sans chiffrement ni authentification. Toute personne pouvant joindre ce PC peut lire la télémétrie en direct. Utilisez uniquement un réseau fiable et ne transférez jamais le port. Les valeurs du pair ne sont pas fiables.</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Point de télémétrie en direct : {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>Indisponible ou désactivé</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Autoriser la télémétrie distante en direct et les enregistrements de diagnostic</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Les enregistrements structurés de session, de récupération et de temps ne sont pas encore disponibles. S'ils sont pris en charge ultérieurement, les autoriser permettra à tout appareil pouvant se connecter de les lire sans authentification ni chiffrement.</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Autoriser les enregistrements de diagnostic lorsqu'ils seront disponibles</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Enregistrez pour conserver cette autorisation. Les enregistrements de diagnostic ne sont pas encore disponibles.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Codec audio</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Choisissez PCM ou Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Synchroniser la vidéo sur l’audio</value></data>

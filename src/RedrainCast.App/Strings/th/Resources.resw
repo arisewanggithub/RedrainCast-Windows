@@ -230,14 +230,6 @@
 แฟล็กความไม่ครบถ้วนของผู้รับ (0 = ครบถ้วน): {1}
 ข้อมูลที่ละเว้นในการเก็บ: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>ไม่มีความล้มเหลวในเครื่องที่บันทึกไว้</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>อนุญาตข้อมูลวัดสดจากระยะไกล</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>ไม่มีการเข้ารหัสหรือยืนยันตัวตน ทุกคนที่เข้าถึงพีซีนี้สามารถอ่านข้อมูลวัดสดได้ ใช้เฉพาะเครือข่ายที่เชื่อถือได้และอย่าส่งต่อพอร์ต ค่าจากอุปกรณ์อื่นไม่น่าเชื่อถือ</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>ที่อยู่ข้อมูลวัดสด: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>ไม่พร้อมใช้งานหรือปิดอยู่</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>อนุญาตข้อมูลการวัดระยะไกลแบบสดและบันทึกการวินิจฉัย</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>บันทึกเซสชัน การกู้คืน และเวลาแบบมีโครงสร้างยังไม่พร้อมใช้งาน หากรองรับในภายหลัง การอนุญาตจะทำให้อุปกรณ์ที่เชื่อมต่อได้อ่านข้อมูลโดยไม่ต้องยืนยันตัวตนหรือเข้ารหัส</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>อนุญาตบันทึกการวินิจฉัยเมื่อพร้อมใช้งาน</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>บันทึกเพื่อเก็บสิทธิ์นี้ บันทึกการวินิจฉัยยังไม่พร้อมใช้งาน</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>ตัวแปลงสัญญาณเสียง</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>เลือก PCM หรือ Opus</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>ซิงค์วิดีโอกับเสียง</value></data>

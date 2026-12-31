@@ -230,14 +230,6 @@
 Прапорці неповноти отримувача (0 = повні): {1}
 Пропуски зберігання: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Немає збереженого локального збою</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>Дозволити віддалену телеметрію наживо</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>Без шифрування та автентифікації. Кожен, хто має доступ до цього ПК, може читати телеметрію наживо. Використовуйте лише довірену мережу та не перенаправляйте порт. Значення від іншого пристрою ненадійні.</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Адреса телеметрії: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>Недоступно або вимкнено</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Дозволити віддалену телеметрію наживо та діагностичні записи</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Структуровані записи сеансу, відновлення й часу ще недоступні. Якщо підтримку буде додано пізніше, дозвіл дасть змогу будь-якому пристрою, що підключиться, читати їх без автентифікації та шифрування.</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Дозволити діагностичні записи, коли вони стануть доступними</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Збережіть, щоб залишити цей дозвіл. Діагностичні записи ще недоступні.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Аудіокодек</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Виберіть PCM або Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Синхронізувати відео зі звуком</value></data>

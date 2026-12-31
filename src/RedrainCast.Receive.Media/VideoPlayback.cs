@@ -59,12 +59,7 @@ public sealed partial class VideoPlayback : IPlayback, IVideoPlaybackProgress, I
     private volatile bool sessionStopped;
     private readonly string codecName;
     private readonly HdrVideoFormat expectedFormat;
-    public OptionalFeatureCapabilities OptionalFeatures =>
-#if DEBUG
-        new(VideoClockProtocol.WindowsCombinations.Names.Concat(DiagnosticFeatureIds.VideoDropPoints.Names).ToArray());
-#else
-        VideoClockProtocol.WindowsCombinations;
-#endif
+    public OptionalFeatureCapabilities OptionalFeatures => VideoClockProtocol.WindowsCombinations;
     private int rendered;
     private int decodedCurrentGeneration;
     // Order for lifecycle changes: decoderGate -> renderGate -> mailbox/device lock.

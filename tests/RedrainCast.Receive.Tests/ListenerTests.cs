@@ -94,9 +94,19 @@ public sealed class ListenerTests
         Assert.Contains("[::]:", Assert.Single(notices).Detail);
         Assert.Contains("IPv4+IPv6 dual-stack", Assert.Single(notices).Detail);
         using var peer = await ConnectAsync(server, ipv6 ? IPAddress.IPv6Loopback : IPAddress.Loopback);
-        await HelloAsync(peer, recovery: true, telemetry: true);
+        var hello = await HelloAsync(peer, recovery: true, telemetry: true);
         await RequestAsync(peer, audio: true, telemetry: true);
-        Assert.Equal(PacketType.SessionAccept, (await ReadAsync(peer)).Type);
+        var acceptance = await ReadAsync(peer);
+        Assert.Equal(PacketType.SessionAccept, acceptance.Type);
+        foreach (var packet in new[] { hello, acceptance })
+        {
+            var body = packet.Object();
+            Assert.True(SessionTelemetryV2.Negotiated(body));
+            foreach (var name in new[] { "diagProxy", "liveDiagnostics", "liveDiagnosticTail", "liveSummary" })
+                Assert.False(body.TryGetProperty(name, out _));
+            Assert.DoesNotContain(OptionalFeatureProtocol.Capabilities(body).Names,
+                name => name.StartsWith("diagnostic.", StringComparison.Ordinal));
+        }
         foreach (var track in new[] { 1u, 2u })
         {
             await SendAsync(peer, RecoveryConfiguration(track));
@@ -131,33 +141,6 @@ public sealed class ListenerTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         await Assert.ThrowsAsync<SocketException>(async () =>
             await opposite.ConnectAsync(ipv6 ? IPAddress.Loopback : IPAddress.IPv6Loopback, server.Port, timeout.Token));
-    }
-
-    [Fact]
-    public async Task DualStackListenerPreservesIpv4LiveSummaryTuples()
-    {
-        var live = new TestLiveSummaryListener();
-        await using var server = new ReceiverServer("Mapped IPv4", new TestFactory { SupportsRecovery = true },
-            _ => { }, liveSummaryListener: live);
-        server.Start(false);
-        live.Port = server.Port == 65535 ? 65534 : server.Port + 1;
-        using var peer = await ConnectAsync(server);
-        await HelloAsync(peer, recovery: true);
-        Assert.Equal(IPAddress.Loopback, live.LocalAddress);
-        Assert.Equal(LiveSummaryProbeAdmission.HelloCompleted, server.RegisterLiveSummaryProbe(
-            (IPEndPoint)peer.Client.LocalEndPoint!, (IPEndPoint)peer.Client.RemoteEndPoint!,
-            "0123456789abcdef0123456789abcdef"));
-    }
-
-    private sealed class TestLiveSummaryListener : ILiveSummaryReceiverListener
-    {
-        public int Port { get; set; }
-        public IPAddress? LocalAddress { get; private set; }
-        public void TryWithReadyBinding(IPAddress localAddress, Action<LiveSummaryReceiverBinding> admission)
-        {
-            LocalAddress = localAddress;
-            admission(new(Port, 1, 1, 1));
-        }
     }
 
     [Theory]
@@ -560,7 +543,7 @@ public sealed class ListenerTests
                 ? (packet.Track == 1 ? peer.Video : peer.Audio).GetStream() : client.GetStream(), packet).AsTask();
     }
 
-    private static async Task HelloAsync(TcpClient client, bool recovery = false, bool telemetry = false)
+    private static async Task<Packet> HelloAsync(TcpClient client, bool recovery = false, bool telemetry = false)
     {
         var hello = JsonData.Object(("role", "sender"), ("versions", JsonData.Value(new[] { 4 })),
             ("name", "Test sender"), ("sessionCode", "ignored"),
@@ -571,7 +554,9 @@ public sealed class ListenerTests
         hello["videoClockVersion"] = 1;
         if (telemetry) hello["sessionTelemetry"] = SessionTelemetryV2.Capability();
         await SendAsync(client, Packet.Control(PacketType.Hello, 0, hello));
-        Assert.Equal(PacketType.Hello, (await ReadAsync(client)).Type);
+        var acknowledgement = await ReadAsync(client);
+        Assert.Equal(PacketType.Hello, acknowledgement.Type);
+        return acknowledgement;
     }
 
     private static async Task<Packet> ReadTerminalAsync(TcpClient client, bool telemetry = false)

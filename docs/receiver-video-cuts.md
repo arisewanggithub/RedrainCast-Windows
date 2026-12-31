@@ -1,7 +1,7 @@
 # Local Windows receiver video cuts (Debug builds only)
 
-These controls are compiled out of Release. They create no listener, change no
-wire format, and grant no LAN telemetry/control permission. They apply only to
+These controls are compiled out of Release. They create no listener, advertise
+no capability, and cannot be activated by a peer. They apply only to
 the current receiver's recovery-capable **video** playback; audio keeps running.
 They are not implemented for legacy/non-recovery or audio-only playback.
 
@@ -72,8 +72,7 @@ Validation is before queue admission, so it includes intentional receive drops
 and subsequent queue rejections. Existing receiver queue/decode/render diagnostics provide complementary
 rates and pressure information. Audio is not part of video cut evidence.
 
-Evidence is local and transition-scoped, not automatically exported through LAN
-telemetry. Missing output or missing samples remains unknown; do not infer
+Evidence is local and transition-scoped. Missing output or missing samples remains unknown; do not infer
 coverage or physical playback verification from flags/counters alone.
 
 A stuck native decode/present cannot be forcibly interrupted safely. The lease

@@ -230,14 +230,6 @@
 علامات نقص بيانات الاستقبال (0 = مكتملة): {1}
 محذوفات الاحتفاظ: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>لا يوجد فشل محلي محفوظ</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>السماح بالقياس المباشر عن بُعد</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>الاتصال غير مشفر ولا يتطلب مصادقة. يمكن لأي شخص يصل إلى هذا الجهاز قراءة القياس المباشر. استخدم شبكة موثوقة فقط ولا تعِد توجيه المنفذ. قيم الطرف الآخر غير موثوقة.</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>عنوان القياس المباشر: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>غير متاح أو متوقف</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>السماح بالقياس المباشر عن بُعد وسجلات التشخيص</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>سجلات الجلسة والاسترداد والتوقيت المنظمة غير متاحة بعد. إذا أصبحت مدعومة لاحقًا، فسيسمح تفعيلها لأي طرف يمكنه الوصول بقراءتها دون مصادقة أو تشفير.</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>السماح بسجلات التشخيص عند توفرها</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>احفظ للاحتفاظ بهذا الإذن. سجلات التشخيص غير متاحة بعد.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>ترميز الصوت</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>اختر PCM أو Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>مزامنة الفيديو مع الصوت</value></data>

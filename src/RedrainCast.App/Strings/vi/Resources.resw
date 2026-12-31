@@ -230,14 +230,6 @@ Bản xem trước trực tiếp chỉ chạy tại máy và chỉ khi trình ch
 Cờ không đầy đủ của bên nhận (0 = đầy đủ): {1}
 Số mục bỏ qua khi lưu: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Không có lỗi cục bộ được lưu</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>Cho phép đo lường trực tiếp từ xa</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>Không mã hóa hoặc xác thực. Bất kỳ ai có thể truy cập PC này đều có thể đọc dữ liệu đo lường trực tiếp. Chỉ dùng mạng tin cậy và không chuyển tiếp cổng. Giá trị từ thiết bị khác không đáng tin cậy.</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Địa chỉ đo lường trực tiếp: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>Không khả dụng hoặc đã tắt</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Cho phép đo từ xa trực tiếp và bản ghi chẩn đoán</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Bản ghi có cấu trúc về phiên, khôi phục và thời gian chưa khả dụng. Nếu được hỗ trợ sau này, việc cho phép sẽ để mọi thiết bị có thể kết nối đọc chúng mà không cần xác thực hoặc mã hóa.</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Cho phép bản ghi chẩn đoán khi khả dụng</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Lưu để giữ quyền này. Bản ghi chẩn đoán chưa khả dụng.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Bộ mã hóa âm thanh</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Chọn PCM hoặc Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Đồng bộ video theo âm thanh</value></data>

@@ -230,14 +230,6 @@
 रिसीवर के अपूर्ण फ़्लैग (0 = पूर्ण): {1}
 प्रतिधारण चूक: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>कोई स्थानीय विफलता दर्ज नहीं</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>दूरस्थ लाइव टेलीमेट्री की अनुमति दें</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>न एन्क्रिप्शन है, न प्रमाणीकरण। इस पीसी तक पहुँचने वाला कोई भी व्यक्ति लाइव टेलीमेट्री पढ़ सकता है। केवल विश्वसनीय नेटवर्क उपयोग करें और पोर्ट फ़ॉरवर्ड न करें। दूसरे उपकरण के मान अविश्वसनीय हैं।</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>लाइव टेलीमेट्री पता: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>अनुपलब्ध या बंद</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>रिमोट लाइव टेलीमेट्री और डायग्नोस्टिक रिकॉर्ड की अनुमति दें</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>संरचित सत्र, रिकवरी और समय रिकॉर्ड अभी उपलब्ध नहीं हैं। बाद में समर्थन मिलने पर अनुमति देने से कोई भी कनेक्ट कर सकने वाला उपकरण बिना प्रमाणीकरण या एन्क्रिप्शन के उन्हें पढ़ सकेगा।</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>उपलब्ध होने पर डायग्नोस्टिक रिकॉर्ड की अनुमति दें</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>इस अनुमति को रखने के लिए सहेजें। डायग्नोस्टिक रिकॉर्ड अभी उपलब्ध नहीं हैं।</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>ऑडियो कोडेक</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>PCM या Opus चुनें।</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>वीडियो को ऑडियो से सिंक करें</value></data>

@@ -230,14 +230,6 @@
 Флаги неполноты получателя (0 = полные): {1}
 Пропуски хранения: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Нет сохранённого локального сбоя</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>Разрешить удалённую телеметрию в реальном времени</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>Без шифрования и проверки подлинности. Любой, кто может подключиться к этому ПК, может читать телеметрию. Используйте только доверенную сеть и не перенаправляйте порт. Значения от другого устройства ненадёжны.</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Адрес телеметрии: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>Недоступно или выключено</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Разрешить удалённую телеметрию в реальном времени и диагностические записи</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Структурированные записи сеанса, восстановления и времени пока недоступны. Если поддержка появится позже, разрешение позволит любому подключившемуся устройству читать их без аутентификации и шифрования.</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Разрешить диагностические записи, когда они станут доступны</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Сохраните, чтобы сохранить разрешение. Диагностические записи пока недоступны.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Аудиокодек</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Выберите PCM или Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Синхронизировать видео со звуком</value></data>

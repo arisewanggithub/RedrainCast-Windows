@@ -121,6 +121,8 @@ public sealed class ShippingBoundaryTests
     [InlineData("RedrainCast.App.dll", "RecordingLaunch")]
     [InlineData("RedrainCast.Receive.Core.dll", "ReceivedRecording")]
     [InlineData("RedrainCast.Send.Media.dll", "VerifyEmptyOutputModel")]
+    [InlineData("RedrainCast.Send.Core.dll", "LiveTelemetryListener")]
+    [InlineData("RedrainCast.Receive.Core.dll", "SetVideoCut")]
     public void ShippingGuardRejectsRemovedCodeEvenWithoutAnExternalHelper(string assembly, string member) =>
         CheckGuard(assembly, accepted: false, contents: member + '\0');
 
@@ -163,8 +165,12 @@ public sealed class ShippingBoundaryTests
         CheckTypes("RedrainCast.App.dll",
             ["RecordingLaunch", "CaptureCadenceGate", "DiagnosticsLaunch"],
             ["HighFpsProbeControl", "RecoveryPcmSource"]);
-        CheckTypes("RedrainCast.Receive.Core.dll", ["ReceivedRecording", "ReceivedRecordingOptions", "RecordingArchive"], []);
-        CheckTypes("RedrainCast.Send.Core.dll", ["CaptureCadenceAnalysis"], ["EncoderSampleAccounting"]);
+        CheckTypes("RedrainCast.Receive.Core.dll",
+            ["ReceivedRecording", "ReceivedRecordingOptions", "RecordingArchive", "LiveSummaryReceiverLane", "DebugVideoCut"],
+            ["ReceiverServer"]);
+        CheckTypes("RedrainCast.Send.Core.dll",
+            ["CaptureCadenceAnalysis", "LiveTelemetryListener", "LiveDiagnosticProxyClient"],
+            ["EncoderSampleAccounting", "TelemetryReportWorker"]);
         CheckTypes("RedrainCast.Send.Media.dll", ["FfmpegVideoSource"], ["WorkerVideoSource", "ProcessVideoSource"]);
         CheckTypes("RedrainCast.Receive.Media.dll", ["OutputThreadProbe"], ["VideoPlayback", "AudioPlayback"]);
         CheckTypes("RedrainCast.Protocol.dll", ["ThreadTiming", "IThreadTimingSource"], ["MediaTiming"]);
@@ -181,11 +187,13 @@ public sealed class ShippingBoundaryTests
             var methods = definitions.SelectMany(type => type.GetMethods()).Select(handle =>
                 metadata.GetString(metadata.GetMethodDefinition(handle).Name)).ToArray();
             foreach (var name in new[] { "RunRecordingSelfTestAsync", "RunSenderCadenceSelfTestAsync",
-                "RunFfmpegSelfTestAsync", "CreateCadenceSource", "VerifyEmptyOutputModel" })
+                "RunFfmpegSelfTestAsync", "CreateCadenceSource", "VerifyEmptyOutputModel", "ReconcileLiveTelemetryAsync",
+                "SetVideoCut" })
                 Assert.DoesNotContain(name, methods);
             if (file != "RedrainCast.App.dll") return;
             foreach (var name in new[] { "RunLayoutSelfTestAsync", "RunPlaybackStatisticsSelfTestAsync",
-                "RunRecoverySelfTestAsync", "RunRotationSelfTestAsync", "RunHighFpsSelfTestAsync", "RunPeerSelfTestAsync" })
+                "RunRecoverySelfTestAsync", "RunRotationSelfTestAsync", "RunHighFpsSelfTestAsync", "RunPeerSelfTestAsync",
+                "ShowTelemetryReportsAsync" })
                 Assert.Contains(name, methods);
         }
     }

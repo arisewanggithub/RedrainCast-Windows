@@ -41,6 +41,8 @@ public sealed class ModeledV4DualTrackTests
                 using var report = System.Text.Json.JsonDocument.Parse(
                     await reports.ReadAsync(Assert.Single(await reports.ListAsync())));
                 Assert.True(report.RootElement.GetProperty("receiverComplete").GetBoolean());
+                Assert.True(report.RootElement.GetProperty("senderComplete").GetBoolean());
+                Assert.True(report.RootElement.GetProperty("senderCleanupSucceeded").GetBoolean());
                 Assert.NotEqual(System.Text.Json.JsonValueKind.Null,
                     report.RootElement.GetProperty("firstPressure").ValueKind);
             }

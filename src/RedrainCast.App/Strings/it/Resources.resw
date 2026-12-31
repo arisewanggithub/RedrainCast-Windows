@@ -230,14 +230,6 @@ Le anteprime in tempo reale sono locali e vengono eseguite solo mentre questa fi
 Flag di incompletezza del ricevitore (0 = completo): {1}
 Omissioni di conservazione: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Nessun errore locale conservato</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>Consenti telemetria remota in tempo reale</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>Senza crittografia né autenticazione. Chiunque possa raggiungere questo PC può leggere la telemetria in tempo reale. Usa solo una rete attendibile e non inoltrare mai la porta. I valori dell'altro dispositivo non sono attendibili.</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Endpoint telemetria in tempo reale: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>Non disponibile o disattivato</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Consenti telemetria remota in tempo reale e registrazioni diagnostiche</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Le registrazioni strutturate di sessione, ripristino e temporizzazione non sono ancora disponibili. Se saranno supportate, consentirle permetterà a qualsiasi dispositivo raggiungibile di leggerle senza autenticazione o crittografia.</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Consenti registrazioni diagnostiche quando disponibili</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Salva per mantenere questa autorizzazione. Le registrazioni diagnostiche non sono ancora disponibili.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Codec audio</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Scegli PCM o Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Sincronizza il video con l’audio</value></data>

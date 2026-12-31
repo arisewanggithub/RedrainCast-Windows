@@ -127,23 +127,11 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
   caveats into one line without removing the source-PTS, sign, 1-Hz peak or latency
   qualifications.
 - Session reports contain bounded local sender lifecycle, failure and pressure
-  metadata, plus receiver telemetry when negotiated with a compatible receiver.
-  The Windows receiver offers the same telemetry capability when requested;
-  Android interoperability for this integration is not yet verified.
-  An opt-in LAN listener exposes a limited current-cast telemetry view; it is
-  unauthenticated. Android's integrated collector negotiates telemetry separately
-  from paired capture; end-to-end collection with Windows remains unverified.
-  Existing telemetry consent does not grant structured diagnostic records; a
-  separate confirmation can save that permission, but records are not yet available.
-  The paired live diagnostics proxy remains incomplete and unadvertised; the
-  legacy paired control/listener prototype is loopback-only. The optional sender authority
-  admits ordinary casts only and defaults to null in the host; the old nonce
-  factory is ignored. Live `Offered` remains unavailable: timer-bound safety is
-  unproved, and live watchdog, arbitration and device interoperability remain
-  unresolved. The 18 authority and 8 evidence isolated direct-smoke tests do not
-  establish host integration, readiness or interoperability.
-  See [live telemetry](docs/live-telemetry.md) and [privacy](PRIVACY.md) for
-  limitations, consent, retention and export details.
+  metadata, plus receiver telemetry when negotiated on the cast connection.
+  The remote live telemetry listener and collector support have been removed;
+  no collector is needed to capture or export a report. Use **Sharing settings →
+  Advanced: session reports** to review or explicitly save one. See
+  [session telemetry](docs/session-telemetry.md) and [privacy](PRIVACY.md).
 
 ### SCPY protocol status
 
@@ -922,16 +910,8 @@ not require changes for each feature. Envelopes are bounded to 2048 UTF-8 bytes,
 exact positive signed-int32 integer. Malformed or duplicate envelopes, members
 and IDs are explicit protocol errors even under an unfamiliar revision.
 
-The initial IDs are `diagnostic.video.receiveDrop.v1`,
-`diagnostic.video.queueDrop.v1` and `diagnostic.video.decodeDrop.v1`, independently
-optional. Windows receivers advertise them only from Debug implementations with
-actual video-cut playback; audio-only sessions do not provide them. Sender offers
-describe understanding, not local drop implementations: a Release sender can
-discover a Debug receiver's points without providing or activating drops itself.
-Discovery neither
-activates a drop nor grants remote control, opens a listener or changes settings.
-Local activation and its existing lease, ownership and recovery checks remain
-required. See [local video cuts](docs/receiver-video-cuts.md).
+The [local video cuts](docs/receiver-video-cuts.md) are Debug-only tools and do
+not advertise optional feature IDs.
 
 #### Uncapped capture FPS (optional SCPY v4 capability)
 
@@ -1604,8 +1584,6 @@ does not change listener binding.
 Startup logs record the actual TCP bind separately from displayed local candidates;
 the bind address, routing, and firewall rules determine whether a candidate is
 reachable. Explicit IPv4-only binds do not accept IPv6 just because it is listed.
-Separate optional remote live telemetry/summary diagnostics remain IPv4-only; this
-does not restrict native IPv6 control, audio, video, or in-band session telemetry.
 Android interoperability requires a companion implementing the agreed enabled-lane
 layout and SCPY v4 framing, not
 Miracast, Google Cast or an arbitrary smart TV receiver.

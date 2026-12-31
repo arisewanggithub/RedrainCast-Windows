@@ -230,14 +230,6 @@ As prévias ao vivo são locais e funcionam apenas enquanto este seletor está a
 Indicadores incompletos do receptor (0 = completo): {1}
 Omissões de retenção: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Nenhuma falha local retida</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>Permitir telemetria remota ao vivo</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>Sem criptografia nem autenticação. Qualquer pessoa que alcance este PC pode ler a telemetria ao vivo. Use apenas uma rede confiável e nunca encaminhe a porta. Os valores do outro dispositivo não são confiáveis.</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Endereço da telemetria ao vivo: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>Indisponível ou desativado</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Permitir telemetria remota ao vivo e registros de diagnóstico</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Registros estruturados de sessão, recuperação e tempo ainda não estão disponíveis. Se forem compatíveis no futuro, permiti-los deixará qualquer dispositivo que consiga se conectar lê-los sem autenticação ou criptografia.</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Permitir registros de diagnóstico quando disponíveis</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Salve para manter esta permissão. Os registros de diagnóstico ainda não estão disponíveis.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Codec de áudio</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Escolha PCM ou Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Sincronizar vídeo com áudio</value></data>
