@@ -237,8 +237,7 @@ Saklama eksiltmeleri: {2}</value><comment>{0} local failure reason; {1} receiver
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Kullanılabilir olduğunda tanılama kayıtlarına izin ver</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Bu izni korumak için kaydedin. Tanılama kayıtları henüz kullanılamıyor.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Ses codec bileşeni</value></data>
-  <data name="AudioBitrate" xml:space="preserve"><value>Kodlanmış ses bit hızı (16-512 kbps)</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>AAC veya Opus seçin ve 16 ile 512 kbps arasında bir ses bit hızı girin (en fazla üç ondalık basamak).</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>PCM, AAC veya Opus seçin.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Videoyu sesle eşitle</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Varsayılan olarak kapalıdır. Sonraki ekran ve ses yayınına uygulanır; tek akışlı yayınlar bağımsız kalır.</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Windows kaynak zamanlama profili üzerinde henüz anlaşılmadı. Ekran ve sesi bağımsız göndermek için video-ses eşitlemesini kapatın veya yalnızca tek akış gönderin.</value></data>

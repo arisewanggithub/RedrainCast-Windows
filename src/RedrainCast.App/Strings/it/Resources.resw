@@ -237,8 +237,7 @@ Omissioni di conservazione: {2}</value><comment>{0} local failure reason; {1} re
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Consenti registrazioni diagnostiche quando disponibili</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Salva per mantenere questa autorizzazione. Le registrazioni diagnostiche non sono ancora disponibili.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Codec audio</value></data>
-  <data name="AudioBitrate" xml:space="preserve"><value>Bitrate audio codificato (16-512 kbps)</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>Scegli AAC o Opus e inserisci un bitrate audio da 16 a 512 kbps (fino a tre cifre decimali).</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Scegli PCM, AAC o Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Sincronizza il video con l’audio</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Disattivato per impostazione predefinita. Si applica alla prossima trasmissione di schermo e audio; le tracce singole restano indipendenti.</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Non è stato concordato un profilo temporale sorgente Windows. Disattiva «Sincronizza il video con l’audio» per inviare schermo e audio indipendentemente, oppure invia una sola traccia.</value></data>

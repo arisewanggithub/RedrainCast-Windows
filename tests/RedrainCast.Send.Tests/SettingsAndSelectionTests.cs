@@ -159,99 +159,53 @@ public sealed class SettingsAndSelectionTests
         Assert.Equal(0, CaptureSettings.ParseInput("1920", "8", 0, "auto", CultureInfo.InvariantCulture).Settings!.MaxFps);
     }
 
-    [Fact]
-    public void LegacySettingsGainOpusDefaultsWithoutReplacingExplicitAudioPreferences()
+    [Theory]
+    [InlineData("""{"EnableAudio":true,"MaxFps":30}""", "opus", "libopus", 256_000)]
+    [InlineData("""{"EnableAudio":true,"MaxFps":30,"AudioCodec":"opus","AudioBitrate":128000}""", "opus", "libopus", 256_000)]
+    [InlineData("""{"EnableAudio":true,"MaxFps":30,"AudioCodec":"aac","AudioBitrate":0}""", "aac", "aac", 320_000)]
+    [InlineData("""{"EnableAudio":true,"MaxFps":30,"AudioCodec":"raw","AudioBitrate":"obsolete"}""", "raw", "", 1_536_000)]
+    public void LegacySettingsIgnoreSavedBitrateAndKeepTheSelectedCodec(
+        string saved, string codec, string encoder, int bitrate)
     {
-        var legacy = CaptureSettings.ReadSaved("""{"EnableAudio":true,"MaxFps":30}""");
-        Assert.Equal("opus", legacy.AudioCodec);
-        Assert.Equal(192_000, legacy.AudioBitrate);
-        Assert.Equal(30, legacy.MaxFps);
-        Assert.Equal("aac", CaptureSettings.ReadSaved("""{"EnableAudio":true,"AudioCodec":"aac"}""").AudioCodec);
-        Assert.Equal(192_000, CaptureSettings.ReadSaved("""{"EnableAudio":true,"AudioCodec":"aac"}""").AudioBitrate);
-        Assert.Equal(128_000, CaptureSettings.ReadSaved("""{"AudioBitrate":128000}""").AudioBitrate);
-        foreach (var codec in new[] { "opus", "aac" })
-        {
-            var settings = legacy with { AudioCodec = codec, AudioBitrate = 192_125 };
-            Assert.Equal(settings, CaptureSettings.ReadSaved(JsonSerializer.Serialize(settings,
-                CaptureSettingsJsonContext.Default.CaptureSettings)));
-            var audio = JsonSerializer.SerializeToElement(settings.Request("hardware")).GetProperty("audio");
-            Assert.Equal(codec, audio.GetProperty("codec").GetString());
-            Assert.Equal(codec == "aac" ? "aac" : "libopus", audio.GetProperty("encoder").GetString());
-            Assert.Equal(192_125, audio.GetProperty("bitrate").GetInt32());
-        }
+        var settings = CaptureSettings.ReadSaved(saved);
+        Assert.Equal(codec, settings.AudioCodec);
+        Assert.Equal(30, settings.MaxFps);
+        Assert.Equal(settings, CaptureSettings.ReadSaved(JsonSerializer.Serialize(settings,
+            CaptureSettingsJsonContext.Default.CaptureSettings)));
+        var audio = JsonSerializer.SerializeToElement(settings.Request("hardware")).GetProperty("audio");
+        Assert.True(audio.GetProperty("enabled").GetBoolean());
+        Assert.Equal(codec, audio.GetProperty("codec").GetString());
+        Assert.Equal(encoder, audio.GetProperty("encoder").GetString());
+        Assert.Equal(bitrate, audio.GetProperty("bitrate").GetInt32());
     }
 
     [Theory]
-    [InlineData("unknown", 192_000)]
-    [InlineData("AAC", 192_000)]
-    [InlineData("aac", 15_999)]
-    [InlineData("opus", 512_001)]
-    public void InvalidEnabledAudioFailsEvenWhenVideoIsDisabled(string codec, int bitrate)
+    [InlineData("unknown")]
+    [InlineData("AAC")]
+    public void InvalidEnabledAudioFailsEvenWhenVideoIsDisabled(string codec)
     {
-        var settings = new CaptureSettings(EnableVideo: false, EnableAudio: true,
-            AudioCodec: codec, AudioBitrate: bitrate);
+        var settings = new CaptureSettings(EnableVideo: false, EnableAudio: true, AudioCodec: codec);
         Assert.Throws<ArgumentException>(() => settings.Validate());
         Assert.Throws<ArgumentException>(() => CaptureSettings.ReadSaved(JsonSerializer.Serialize(settings)));
         Assert.Throws<ArgumentException>(() => settings.Request(""));
     }
 
     [Fact]
-    public void ExplicitLegacyRawAudioRemainsRawUntilUserChoosesAnEncodedCodec()
-    {
-        var settings = CaptureSettings.ReadSaved("""{"EnableAudio":true,"AudioCodec":"raw","AudioBitrate":128000}""");
-        Assert.Equal("raw", settings.AudioCodec);
-        Assert.Equal(128_000, settings.AudioBitrate);
-        Assert.Equal(settings, CaptureSettings.ReadSaved(JsonSerializer.Serialize(settings,
-            CaptureSettingsJsonContext.Default.CaptureSettings)));
-        var audio = JsonSerializer.SerializeToElement(settings.Request("hardware")).GetProperty("audio");
-        Assert.Equal("raw", audio.GetProperty("codec").GetString());
-        Assert.Equal("", audio.GetProperty("encoder").GetString());
-        Assert.Equal(1_536_000, audio.GetProperty("bitrate").GetInt32());
-        Assert.Throws<ArgumentException>(() => (settings with { AudioBitrate = 0 }).Validate());
-        Assert.Throws<ArgumentException>(() => (settings with { AudioBitrate = -1 }).Validate());
-    }
-
-    [Fact]
     public void DisabledAudioRetainsPreferencesWithoutLeakingThemIntoTheRequest()
     {
-        var settings = new CaptureSettings(AudioCodec: "aac", AudioBitrate: 128_000);
+        var settings = new CaptureSettings(AudioCodec: "aac");
         var restored = CaptureSettings.ReadSaved(JsonSerializer.Serialize(settings, CaptureSettingsJsonContext.Default.CaptureSettings));
         Assert.Equal(settings, restored);
         var audio = JsonSerializer.SerializeToElement(restored.Request("hardware")).GetProperty("audio");
         Assert.False(audio.GetProperty("enabled").GetBoolean());
         Assert.Equal("raw", audio.GetProperty("codec").GetString());
+        Assert.Equal("", audio.GetProperty("encoder").GetString());
         Assert.Equal(1_536_000, audio.GetProperty("bitrate").GetInt32());
         var enabled = restored with { EnableVideo = false, EnableAudio = true };
         audio = JsonSerializer.SerializeToElement(enabled.Request("")).GetProperty("audio");
         Assert.Equal("aac", audio.GetProperty("codec").GetString());
-        Assert.Equal(128_000, audio.GetProperty("bitrate").GetInt32());
+        Assert.Equal(320_000, audio.GetProperty("bitrate").GetInt32());
     }
-
-    [Theory]
-    [InlineData("en-US", "16", 16_000)]
-    [InlineData("en-US", "512", 512_000)]
-    [InlineData("en-US", " 192.125 ", 192_125)]
-    [InlineData("fr-FR", "192,125", 192_125)]
-    public void AudioBitrateParsingUsesRetainedCultureAndExactBits(string culture, string text, int expected)
-    {
-        Assert.True(CaptureSettings.TryParseAudioBitrate(text, CultureInfo.GetCultureInfo(culture), out var bitrate));
-        Assert.Equal(expected, bitrate);
-        new CaptureSettings(EnableVideo: false, EnableAudio: true, AudioCodec: "aac", AudioBitrate: bitrate).Validate();
-        new CaptureSettings(EnableVideo: false, EnableAudio: true, AudioBitrate: bitrate).Validate();
-    }
-
-    [Theory]
-    [InlineData("")]
-    [InlineData("15.999")]
-    [InlineData("512.001")]
-    [InlineData("192.0001")]
-    [InlineData("192,125")]
-    [InlineData("NaN")]
-    [InlineData("Infinity")]
-    [InlineData("1e2")]
-    [InlineData("-192")]
-    public void InvalidAudioBitratesAreNotClampedOrDefaulted(string text) =>
-        Assert.False(CaptureSettings.TryParseAudioBitrate(text, CultureInfo.InvariantCulture, out _));
 
     [Fact]
     public void RemoteLiveTelemetryRequiresExplicitPersistedConsentAndIsNotSentToReceiver()

@@ -17,7 +17,7 @@ public sealed class JsonSerializationTests
     [Fact]
     public void DefaultSettingsRetainExactNamesOrderAndDefaults()
     {
-        const string expected = """{"MaxSize":1920,"MaxFps":0,"VideoBitrate":8000000,"EnableAudio":false,"ReceiverOrientation":"auto","VideoCodec":"h264","ShowPlaybackStatistics":false,"EnableVideo":true,"AudioCodec":"opus","AudioBitrate":192000}""";
+        const string expected = """{"MaxSize":1920,"MaxFps":0,"VideoBitrate":8000000,"EnableAudio":false,"ReceiverOrientation":"auto","VideoCodec":"h264","ShowPlaybackStatistics":false,"EnableVideo":true,"AudioCodec":"opus"}""";
         Assert.Equal(expected, SettingsJson(new()));
         Assert.Equal(new CaptureSettings(), CaptureSettings.ReadSaved("{}"));
         Assert.Equal(new CaptureSettings(), CaptureSettings.ReadSaved(expected));

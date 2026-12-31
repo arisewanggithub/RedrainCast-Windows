@@ -237,8 +237,7 @@
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>利用可能になったら診断レコードを許可</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>この許可を保持するには保存してください。診断レコードはまだ利用できません。</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>音声コーデック</value></data>
-  <data name="AudioBitrate" xml:space="preserve"><value>エンコード音声ビットレート (16-512 kbps)</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>AAC または Opus を選択し、音声ビットレートを 16～512 kbps（小数点以下3桁まで）で入力してください。</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>PCM、AAC、または Opus を選択してください。</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>映像を音声に同期</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>初期設定はオフです。次回の画面と音声のキャストに適用され、単独トラックのキャストは独立したままです。</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Windows のソース時刻プロファイルが未合意です。「映像を音声に同期」をオフにして画面と音声を独立して送信するか、片方のトラックのみ送信してください。</value></data>

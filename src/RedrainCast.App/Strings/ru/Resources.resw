@@ -237,8 +237,7 @@
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Разрешить диагностические записи, когда они станут доступны</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Сохраните, чтобы сохранить разрешение. Диагностические записи пока недоступны.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Аудиокодек</value></data>
-  <data name="AudioBitrate" xml:space="preserve"><value>Битрейт кодированного аудио (16-512 kbps)</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>Выберите AAC или Opus и введите битрейт аудио от 16 до 512 kbps (до трёх знаков после запятой).</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Выберите PCM, AAC или Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Синхронизировать видео со звуком</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>По умолчанию выключено. Применяется к следующей трансляции экрана со звуком; отдельные дорожки остаются независимыми.</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Профиль времени источника Windows ещё не согласован. Отключите синхронизацию видео со звуком, чтобы отправлять экран и звук независимо, или отправляйте только одну дорожку.</value></data>

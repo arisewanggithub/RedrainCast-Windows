@@ -237,8 +237,7 @@
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>可用时允许诊断记录</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>保存以保留此权限。诊断记录目前不可用。</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>音频编解码器</value></data>
-  <data name="AudioBitrate" xml:space="preserve"><value>编码音频比特率（16-512 kbps）</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>请选择 AAC 或 Opus，并输入 16 至 512 kbps 的音频比特率（最多三位小数）。</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>请选择 PCM、AAC 或 Opus。</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>将视频同步到音频</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>默认关闭。应用于下次屏幕和音频投送；单轨投送仍独立播放。</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG：Windows 源时间配置尚未达成协议。请关闭“将视频同步到音频”以独立发送屏幕和音频，或仅发送一个轨道。</value></data>

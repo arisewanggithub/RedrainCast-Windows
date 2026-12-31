@@ -66,26 +66,19 @@ public sealed class CodecSettingsWiringTests
         Assert.Contains("Tag = \"opus\", Content = \"Opus\"", dialog);
         Assert.Contains("Tag = \"aac\", Content = \"AAC\"", dialog);
         Assert.Contains("SelectedValue = settings.AudioCodec", dialog);
-        Assert.Contains("settings.AudioCodec == \"raw\" && settings.AudioBitrate is < 16_000 or > 512_000", dialog);
         Assert.Contains("Tag = \"raw\", Content = \"PCM\"", dialog);
-        Assert.DoesNotContain("if (settings.AudioCodec == \"raw\")", dialog);
-        Assert.Contains("audioBitrate.Visibility = audioCodec.SelectedValue is \"raw\" ? Visibility.Collapsed : Visibility.Visible", dialog);
+        Assert.DoesNotContain("AudioBitrate", dialog, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("videoGroup.Children.Add(element)", dialog);
         Assert.Contains("audioGroup.Children.Add(element)", dialog);
         Assert.Contains("videoGroup.Visibility = videoEnabled ? Visibility.Visible : Visibility.Collapsed", dialog);
         Assert.Contains("audioGroup.Visibility = audioEnabled ? Visibility.Visible : Visibility.Collapsed", dialog);
         Assert.Contains("var selectedAudioCodec = settings.AudioCodec;", dialog);
-        Assert.Contains("var selectedAudioBitrate = settings.AudioBitrate;", dialog);
         Assert.Contains("if (audioEnabled)", dialog);
-        Assert.Contains("CaptureSettings.TryParseAudioBitrate(audioBitrate.Text, editCulture, out var compressedBitrate)", dialog);
-        Assert.Contains("selectedAudioBitrate = compressedBitrate;", dialog);
-        Assert.Contains("selected != \"raw\" || settings.AudioCodec != \"raw\" || audioBitrate.Text != initialAudioBitrateText", dialog);
         Assert.Contains("throw new UiActionException(\"AudioSettingsValidation\")", dialog);
-        Assert.Contains("AudioCodec = selectedAudioCodec, AudioBitrate = selectedAudioBitrate", dialog);
-        Assert.Contains("new WindowsAudioSource(selectedSettings.AudioCodec, selectedSettings.AudioBitrate)", source);
+        Assert.Contains("AudioCodec = selectedAudioCodec,", dialog);
+        Assert.Contains("new WindowsAudioSource(selectedSettings.AudioCodec)", source);
         var labels = dialog[dialog.IndexOf("void RefreshSettingsLabels()", StringComparison.Ordinal)..
             dialog.IndexOf("remoteLive.Checked +=", StringComparison.Ordinal)];
-        Assert.DoesNotContain("audioBitrate.Text =", labels);
         Assert.DoesNotContain("audioCodec.SelectedValue =", labels);
     }
 

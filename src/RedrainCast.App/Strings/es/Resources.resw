@@ -237,8 +237,7 @@ Omisiones de retención: {2}</value><comment>{0} local failure reason; {1} recei
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Permitir registros de diagnóstico cuando estén disponibles</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Guarda para conservar este permiso. Los registros de diagnóstico aún no están disponibles.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Códec de audio</value></data>
-  <data name="AudioBitrate" xml:space="preserve"><value>Tasa de bits de audio codificado (16-512 kbps)</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>Elige AAC u Opus e introduce una tasa de bits de audio de 16 a 512 kbps (hasta tres decimales).</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Elige PCM, AAC u Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Sincronizar vídeo con audio</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Desactivado de forma predeterminada. Se aplica a la próxima transmisión de pantalla y audio; las pistas individuales siguen siendo independientes.</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: No se ha acordado un perfil de tiempo de origen de Windows. Desactive «Sincronizar vídeo con audio» para enviar pantalla y audio por separado, o envíe una sola pista.</value></data>
