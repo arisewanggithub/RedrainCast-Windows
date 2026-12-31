@@ -64,7 +64,6 @@ public sealed class CodecSettingsWiringTests
         var end = source.IndexOf("private void LoadSettings()", start, StringComparison.Ordinal);
         var dialog = source[start..end];
         Assert.Contains("Tag = \"opus\", Content = \"Opus\"", dialog);
-        Assert.Contains("Tag = \"aac\", Content = \"AAC\"", dialog);
         Assert.Contains("SelectedValue = settings.AudioCodec", dialog);
         Assert.Contains("Tag = \"raw\", Content = \"PCM\"", dialog);
         Assert.DoesNotContain("AudioBitrate", dialog, StringComparison.OrdinalIgnoreCase);

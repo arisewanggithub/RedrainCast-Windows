@@ -239,7 +239,6 @@ public sealed class AudioEncodingTests
     }
 
     [Theory]
-    [InlineData("aac")]
     [InlineData("opus")]
     public void NativeProcessLoopbackTimingUsesReportedPaddingWithoutClaimingAWireProfile(string codec)
     {
@@ -267,24 +266,19 @@ public sealed class AudioEncodingTests
             Assert.InRange(packets[index].PtsUs - expected, -1, 1);
         }
         var config = StrictJson.Parse(JsonData.Bytes(encoder.Configuration));
-        foreach (var field in new[] { "estimatedSourcePcmOriginUs", "sourcePcmOriginUs", "sourcePrimingFrames",
+        foreach (var field in new[] { "estimatedSourcePcmOriginUs", "sourcePcmOriginUs",
                      "sourceClockQualified", "sourceTiming" })
             Assert.False(config.TryGetProperty(field, out _));
-        if (codec == "opus")
-        {
-            var csd = Convert.FromBase64String(config.GetProperty("csd")[0].GetString()!);
-            Assert.Equal(encoder.InitialPadding, BinaryPrimitives.ReadUInt16LittleEndian(csd.AsSpan(10)));
-            Assert.Equal(encoder.InitialPadding * 1_000_000_000L / RecoveryAudio.Rate,
-                config.GetProperty("codecDelayNs").GetInt64());
-        }
+        var csd = Convert.FromBase64String(config.GetProperty("csd")[0].GetString()!);
+        Assert.Equal(encoder.InitialPadding, BinaryPrimitives.ReadUInt16LittleEndian(csd.AsSpan(10)));
+        Assert.Equal(encoder.InitialPadding * 1_000_000_000L / RecoveryAudio.Rate,
+            config.GetProperty("codecDelayNs").GetInt64());
     }
 
-    [Theory]
-    [InlineData("aac", false)]
-    [InlineData("aac", true)]
-    [InlineData("opus", false)]
-    public void EstimatedCodedFixturesValidateNativeDecodeWithKnownOrUnknownPriming(string codec, bool reportedAacDelay)
+    [Fact]
+    public void EstimatedOpusValidatesNativeDecodeWithOpusHeadPriming()
     {
+        const string codec = "opus";
         using var encoder = new FFmpegAudioEncoder(codec, 192000, collectCaptureEvidence: false,
             processLoopbackSampleClock: true);
         const long origin = 5_000_007;
@@ -296,32 +290,27 @@ public sealed class AudioEncodingTests
             }));
         Assert.NotEmpty(packets);
         var config = System.Text.Json.Nodes.JsonNode.Parse(JsonData.Bytes(encoder.Configuration))!.AsObject();
-        var knownPriming = codec == "opus" || reportedAacDelay;
-        var fixtureOrigin = knownPriming ? origin : packets[0].PtsUs;
-        config["estimatedSourcePcmOriginUs"] = fixtureOrigin.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        if (reportedAacDelay) config["sourcePrimingFrames"] = encoder.InitialPadding;
+        config["estimatedSourcePcmOriginUs"] = origin.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var format = RedrainCast.Receive.Core.AudioFormat.Parse(StrictJson.Parse(JsonData.Bytes(config)), codec, true);
-        Assert.Equal(reportedAacDelay ? encoder.InitialPadding : (int?)null, format.SourcePrimingFrames);
+        Assert.Equal(encoder.InitialPadding, format.PreSkip);
         using var decoder = new RedrainCast.Receive.Media.AudioDecoder(format);
         decoder.SetRecoveryBootstrap(true);
         long decodedFrames = 0;
         for (var index = 0; index < packets.Count; index++)
         {
-            var ordinal = index * (long)encoder.FrameSize - (knownPriming ? encoder.InitialPadding : 0);
-            var pts = fixtureOrigin + (long)Math.Floor(ordinal * 1_000_000m / RecoveryAudio.Rate);
+            var ordinal = index * (long)encoder.FrameSize - encoder.InitialPadding;
+            var pts = origin + (long)Math.Floor(ordinal * 1_000_000m / RecoveryAudio.Rate);
             var decoded = decoder.Decode(new(RedrainCast.Receive.Core.PacketType.AudioPacket, 1, 2, 1,
                 pts, 0, packets[index].Data));
             Assert.True(decoder.SourceTimingUsable);
-            if (decoded.Data.Length > 0) Assert.True(decoded.PtsUs >= fixtureOrigin);
+            if (decoded.Data.Length > 0) Assert.True(decoded.PtsUs >= origin);
             decodedFrames += decoded.Data.Length / 4;
         }
-        Assert.Equal(packets.Count * (long)encoder.FrameSize - (knownPriming ? encoder.InitialPadding : 0), decodedFrames);
+        Assert.Equal(packets.Count * (long)encoder.FrameSize - encoder.InitialPadding, decodedFrames);
     }
 
     [Theory]
-    [InlineData("aac", false)]
     [InlineData("opus", false)]
-    [InlineData("aac", true)]
     [InlineData("opus", true)]
     public void NativeEncodingKeepsValidatedPcmAudibleAcrossQpcVariation(string codec, bool flagsChecked)
     {
@@ -366,8 +355,6 @@ public sealed class AudioEncodingTests
     }
 
     [Theory]
-    [InlineData("aac", 16000)]
-    [InlineData("aac", 512000)]
     [InlineData("opus", 16000)]
     [InlineData("opus", 512000)]
     public void NativeEncoderAcceptsBothSelectedBitrateBounds(string codec, int bitrate)
@@ -383,8 +370,6 @@ public sealed class AudioEncodingTests
     }
 
     [Theory]
-    [InlineData("aac", 100)]
-    [InlineData("aac", -100)]
     [InlineData("opus", 100)]
     [InlineData("opus", -100)]
     public void NativePacketDelayMappingFollowsContinuousCaptureClockSkew(string codec, int partsPerMillion)
@@ -409,20 +394,17 @@ public sealed class AudioEncodingTests
                 packets[0].PtsUs, packets[^1].PtsUs));
     }
 
-    [Theory]
-    [InlineData("aac", 1024, 3)]
-    [InlineData("opus", 960, 3)]
-    public void CompressedPacketsAreNeverSplitOrTreatedAsPcm(string codec, int frames, int bytes)
+    [Fact]
+    public void CompressedPacketsAreNeverSplitOrTreatedAsPcm()
     {
-        var format = new AudioPacketFormat(codec);
-        var packet = new AudioPacket(codec == "opus" ? new byte[] { 0xf8, 0xff, 0xfe } : new byte[bytes], 50_000);
+        var format = new AudioPacketFormat("opus");
+        var packet = new AudioPacket([0xf8, 0xff, 0xfe], 50_000);
         Assert.Same(packet, Assert.Single(format.Packets(packet)));
-        Assert.Equal(frames, format.Frames(packet.Data));
+        Assert.Equal(960, format.Frames(packet.Data));
         Assert.Throws<ProtocolException>(() => format.Packets(new([], 0)).ToArray());
     }
 
     [Theory]
-    [InlineData("aac")]
     [InlineData("opus")]
     public void ReceiverBootstrapAppliesOpusPreSkipOnlyForInitialAccessUnit(string codec)
     {
@@ -444,20 +426,19 @@ public sealed class AudioEncodingTests
         var initialFrames = initial.Decode(packet).Data.Length / 4;
         var midstreamFrames = midstream.Decode(packet).Data.Length / 4;
         Assert.True(midstreamFrames > 0);
-        Assert.Equal(codec == "opus" ? format.PreSkip : 0, midstreamFrames - initialFrames);
+        Assert.Equal(format.PreSkip, midstreamFrames - initialFrames);
         Assert.Throws<InvalidOperationException>(() => initial.SetRecoveryBootstrap(false));
     }
 
     [Theory]
-    [InlineData("aac")]
     [InlineData("opus")]
     public unsafe void NativeEncoderRoundTripsStereoSamplesAndDelayMetadataAtFixedSenderBitrates(string codec)
     {
         using var encoder = new FFmpegAudioEncoder(codec, CaptureSettings.AudioBitrateForCodec(codec));
         var json = StrictJson.Parse(JsonData.Bytes(encoder.Configuration));
         var format = AudioPacketFormat.Parse(json, codec);
-        Assert.Throws<ProtocolException>(() => AudioPacketFormat.Parse(json, codec == "aac" ? "opus" : "aac"));
-        var frameSize = codec == "aac" ? 1024 : 960;
+        Assert.Throws<ProtocolException>(() => AudioPacketFormat.Parse(json, "raw"));
+        const int frameSize = 960;
         Assert.Equal(frameSize, encoder.FrameSize);
         Assert.InRange(encoder.InitialPadding, 1, frameSize * 2);
         var packets = new List<AudioPacket>();
@@ -567,7 +548,6 @@ public sealed class AudioEncodingTests
     }
 
     [Theory]
-    [InlineData("aac")]
     [InlineData("opus")]
     public void EarlyReplacementCutoffMapsToRealEncoderInput(string codec)
     {
@@ -598,7 +578,7 @@ public sealed class AudioEncodingTests
         {
             var candidate = encoded[index].PtsUs;
             if (candidate < origin) continue;
-            var start = Math.Max(0, candidate - RecoveryAudio.PrerollUs(codec, encoder.FrameSize));
+            var start = Math.Max(0, candidate - RecoveryAudio.PrerollUs(codec));
             var prefix = encoded.Take(index + 1)
                 .Where(packet => RecoveryAudio.End(packet.PtsUs, packetFormat.Frames(packet.Data)) > start).ToArray();
             if (RecoveryAudio.Coverage(prefix.Select(packet => (packet.PtsUs, packetFormat.Frames(packet.Data))),
@@ -615,11 +595,8 @@ public sealed class AudioEncodingTests
     }
 
     [Theory]
-    [InlineData("aac", false, false)]
     [InlineData("opus", false, false)]
-    [InlineData("aac", true, false)]
     [InlineData("opus", true, false)]
-    [InlineData("aac", true, true)]
     [InlineData("opus", true, true)]
     public void ActualReceiverDecoderKeepsAudibleSourceAlignmentAcrossIndependentRecovery(string codec, bool positioned,
         bool flagsChecked)
@@ -669,14 +646,9 @@ public sealed class AudioEncodingTests
         AssertAligned(source, recovered, firstAudible, end);
         AssertAligned(uninterrupted, recovered, firstAudible, end);
         AssertAligned(source, reappliedSkip, firstAudible, end);
-        if (codec == "opus")
-        {
-            var initial = RedrainCast.Receive.Core.AudioFormat.Parse(json, codec).PreSkip;
-            Assert.Equal(encoder.InitialPadding, initial);
-            Assert.InRange(encoded[0].PtsUs + initial * 1_000_000L / 48000 - origin, 0, positioned ? 21 : 0);
-        }
-        else Assert.InRange(encoded[0].PtsUs - (origin - encoder.InitialPadding * 1_000_000L / 48000),
-            0, positioned ? 21 : 0);
+        var initial = RedrainCast.Receive.Core.AudioFormat.Parse(json, codec).PreSkip;
+        Assert.Equal(encoder.InitialPadding, initial);
+        Assert.InRange(encoded[0].PtsUs + initial * 1_000_000L / 48000 - origin, 0, positioned ? 21 : 0);
     }
 
     private static short[] Receive(IEnumerable<AudioPacket> packets, RedrainCast.Receive.Core.AudioFormat format,

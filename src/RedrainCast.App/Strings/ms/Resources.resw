@@ -237,7 +237,7 @@ Pengguguran pengekalan: {2}</value><comment>{0} local failure reason; {1} receiv
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Benarkan rekod diagnostik apabila tersedia</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Simpan untuk mengekalkan kebenaran ini. Rekod diagnostik belum tersedia.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Kodek audio</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>Pilih PCM, AAC atau Opus.</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Pilih PCM atau Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Segerakkan video kepada audio</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Dimatikan secara lalai. Terpakai pada siaran skrin dan audio seterusnya; siaran satu trek kekal bebas.</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Profil pemasaan sumber Windows belum dipersetujui. Matikan penyegerakan video kepada audio untuk menghantar skrin dan audio secara bebas, atau hantar satu trek sahaja.</value></data>

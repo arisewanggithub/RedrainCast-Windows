@@ -138,7 +138,6 @@ public sealed class AudioCaptureThreadTests
     }
 
     [Theory]
-    [InlineData("aac")]
     [InlineData("opus")]
     public unsafe void RepeatedZeroNativePositionsReachEncoderAndReceiverWithoutFabricatedDeviceClock(string codec)
     {

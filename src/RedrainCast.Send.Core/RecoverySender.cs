@@ -983,7 +983,7 @@ internal sealed class RecoverySender
 
     private bool FailSelectedAudioSetup(uint track, int incarnation, TimeoutException error)
     {
-        if (track != 2 || !WindowsSelectedTiming || settings.AudioCodec is not ("aac" or "opus") ||
+        if (track != 2 || !WindowsSelectedTiming || settings.AudioCodec != "opus" ||
             !videoRecovery.InitialReady || videoRecovery.Failed) return false;
         FailLaneAttempt(track, error, "TIMEOUT", null, incarnation);
         return true;
@@ -1974,7 +1974,7 @@ internal sealed class RecoverySender
         var json = StrictJson.Parse(config);
         var format = AudioPacketFormat.Parse(json, settings.AudioCodec);
         if (WindowsSelectedTiming && format.Codec == "raw" &&
-            new[] { "estimatedSourcePcmOriginUs", "sourcePrimingFrames", "sourceClockQualified",
+            new[] { "estimatedSourcePcmOriginUs", "sourceClockQualified",
                 "sourcePcmOriginUs", "sourceTiming", "audioOrigin", "audioOriginEpoch" }
                 .Any(field => json.TryGetProperty(field, out _)))
             throw new ProtocolException("AUDIO_FAILED: selected RAW must retain native packet anchors without coded origin metadata.");
@@ -2154,7 +2154,7 @@ internal sealed class RecoverySender
         }
         else
         {
-            var warmupUs = RecoveryAudio.PrerollUs(audioFormat.Codec, audioFormat.SamplesPerFrame);
+            var warmupUs = RecoveryAudio.PrerollUs(audioFormat.Codec);
             long bufferedUs = 0;
             var first = packets.Length;
             while (first > 0 && bufferedUs < warmupUs)

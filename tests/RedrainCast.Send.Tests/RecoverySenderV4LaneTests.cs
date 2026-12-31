@@ -1788,11 +1788,8 @@ public sealed class RecoverySenderV4LaneTests
     }
 
     [Theory]
-    [InlineData("aac", "ready-wait")]
     [InlineData("opus", "ready-wait")]
-    [InlineData("aac", "attachment-io")]
     [InlineData("opus", "attachment-io")]
-    [InlineData("aac", "retry")]
     [InlineData("opus", "retry")]
     public async Task SelectedCodedBootstrapNearbyExpiryPreservesReadyVideo(string codec, string path)
     {
@@ -2026,13 +2023,9 @@ public sealed class RecoverySenderV4LaneTests
     }
 
     [Theory]
-    [InlineData("aac", "deadline")]
     [InlineData("opus", "deadline")]
-    [InlineData("aac", "protocol")]
     [InlineData("opus", "protocol")]
-    [InlineData("aac", "write-timeout")]
     [InlineData("opus", "write-timeout")]
-    [InlineData("aac", "write-io")]
     [InlineData("opus", "write-io")]
     public async Task SelectedFirstAudioAdmissionExpiryAfterTimelyCommitPreservesVideo(string codec, string failure)
     {
@@ -2062,13 +2055,11 @@ public sealed class RecoverySenderV4LaneTests
         Set(sender, "audioReadyNonce", new string('a', 32));
         Set(sender, "audioFormat", new AudioPacketFormat(codec));
         Set(sender, "initialAudioCutoffPending", false);
-        for (var index = 0; index < (codec == "opus" ? 4 : 1); index++)
+        for (var index = 0; index < 4; index++)
         {
-            var timing = new CodedAudioTiming(5_000_007, codec == "opus" ? 312 : 2112,
-                (codec == "opus" ? 96_000 : 96_256) + index * (codec == "opus" ? 960 : 1024),
-                codec == "opus" ? 960 : 1024);
+            var timing = new CodedAudioTiming(5_000_007, 312, 96_000 + index * 960, 960);
             EnqueueTracked(sender, new(MessageType.AudioPacket, 19, 2, 1, timing.WirePtsUs, 0,
-                codec == "opus" ? [0xf8, 0xff, 0xfe] : [1])
+                [0xf8, 0xff, 0xfe])
                 { EncoderEpochFirstAccessUnit = false, CodedTiming = timing });
         }
         Invoke(sender, "ReleaseAudio");
@@ -2175,17 +2166,11 @@ public sealed class RecoverySenderV4LaneTests
     }
 
     [Theory]
-    [InlineData("aac", "expired")]
     [InlineData("opus", "expired")]
-    [InlineData("aac", "timely")]
     [InlineData("opus", "timely")]
-    [InlineData("aac", "stale-incarnation")]
     [InlineData("opus", "stale-incarnation")]
-    [InlineData("aac", "stale-generation")]
     [InlineData("opus", "stale-generation")]
-    [InlineData("aac", "write-failure")]
     [InlineData("opus", "write-failure")]
-    [InlineData("aac", "protocol")]
     [InlineData("opus", "protocol")]
     public async Task SelectedDeferredReadyAfterHeldConfigurationUsesCurrentAudioDeadline(string codec, string outcome)
     {
@@ -2211,7 +2196,7 @@ public sealed class RecoverySenderV4LaneTests
         Assert.True(Get<TrackLaneIncarnations>(sender, "incarnations").TryAccept(MediaLaneTrack.Audio, 1));
         Assert.Equal(2, (int)Invoke(sender, "PrepareLaneAttempt", 2u)!);
         Set(recovery, "Cutoff", 7_015_000L);
-        StageSelectedBootstrap(sender, codec);
+        StageSelectedBootstrap(sender);
         Get<RecoveryDeadline>(recovery, "Deadline").Begin(0);
         long now = 9_999;
         Set(sender, "recoveryNow", (Func<long>)(() => Volatile.Read(ref now)));
@@ -2345,7 +2330,7 @@ public sealed class RecoverySenderV4LaneTests
         Set(recovery, "Phase", Enum.Parse(Get<Enum>(recovery, "Phase").GetType(), "WaitSource"));
         Set(sender, "audioReadyNonce", new string('a', 32));
         Set(sender, "audioFormat", new AudioPacketFormat("opus"));
-        StageSelectedBootstrap(sender, "opus");
+        StageSelectedBootstrap(sender);
         Get<RecoveryDeadline>(recovery, "Deadline").Begin(0);
         var reads = 0;
         Set(sender, "recoveryNow", (Func<long>)(() =>
@@ -2499,7 +2484,7 @@ public sealed class RecoverySenderV4LaneTests
         Set(sender, "audioReadyNonce", new string('a', 32));
         Set(sender, "audioFormat", new AudioPacketFormat("opus"));
         Set(sender, "initialAudioCutoffPending", false);
-        StageSelectedBootstrap(sender, "opus");
+        StageSelectedBootstrap(sender);
         Invoke(sender, "ReleaseAudio");
         Assert.Single(Get<Queue<Message>>(sender, "audio"),
             packet => packet.Type == MessageType.AudioRecoveryCommit);
@@ -2612,7 +2597,7 @@ public sealed class RecoverySenderV4LaneTests
         Set(sender, "audioReadyNonce", new string('a', 32));
         Set(sender, "audioFormat", new AudioPacketFormat("opus"));
         Set(sender, "initialAudioCutoffPending", false);
-        StageSelectedBootstrap(sender, "opus");
+        StageSelectedBootstrap(sender);
         Invoke(sender, "ReleaseAudio");
         var attached = InvokeTask(sender, "RunAttachedLaneAsync", 2u, incarnation,
             sockets.LocalClient, sockets.Local, attempt);
@@ -2656,15 +2641,13 @@ public sealed class RecoverySenderV4LaneTests
             new(Input.Task.WaitAsync(token));
     }
 
-    private static void StageSelectedBootstrap(object sender, string codec)
+    private static void StageSelectedBootstrap(object sender)
     {
-        for (var index = 0; index < (codec == "opus" ? 4 : 1); index++)
+        for (var index = 0; index < 4; index++)
         {
-            var timing = new CodedAudioTiming(5_000_007, codec == "opus" ? 312 : 2112,
-                (codec == "opus" ? 96_000 : 96_256) + index * (codec == "opus" ? 960 : 1024),
-                codec == "opus" ? 960 : 1024);
+            var timing = new CodedAudioTiming(5_000_007, 312, 96_000 + index * 960, 960);
             EnqueueTracked(sender, new(MessageType.AudioPacket, 19, 2, Get<uint>(Recovery(sender, 2), "Generation"),
-                timing.WirePtsUs, 0, codec == "opus" ? [0xf8, 0xff, 0xfe] : [1])
+                timing.WirePtsUs, 0, [0xf8, 0xff, 0xfe])
                 { EncoderEpochFirstAccessUnit = false, CodedTiming = timing });
         }
     }
@@ -2673,20 +2656,9 @@ public sealed class RecoverySenderV4LaneTests
     {
         var configuration = JsonData.Object(("codec", codec), ("sampleRate", 48000), ("channels", 2),
             ("estimatedSourcePcmOriginUs", "5000007"));
-        byte[] csd = [0x11, 0x90];
-        if (codec == "aac") configuration["sourcePrimingFrames"] = 2112;
-        else
-        {
-            csd = new byte[19];
-            "OpusHead"u8.CopyTo(csd);
-            csd[8] = 1;
-            csd[9] = 2;
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(csd.AsSpan(10), 312);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(csd.AsSpan(12), 48000);
-            configuration["codecDelayNs"] = 6_500_000;
-            configuration["seekPrerollNs"] = 80_000_000;
-        }
-        configuration["csd"] = JsonData.Value(new[] { Convert.ToBase64String(csd) });
+        configuration["codecDelayNs"] = 6_500_000;
+        configuration["seekPrerollNs"] = 80_000_000;
+        configuration["csd"] = JsonData.Value(new[] { "T3B1c0hlYWQBAjgBgLsAAAAAAA==" });
         return configuration;
     }
 

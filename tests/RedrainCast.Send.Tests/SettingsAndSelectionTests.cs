@@ -162,9 +162,8 @@ public sealed class SettingsAndSelectionTests
     [Theory]
     [InlineData("""{"EnableAudio":true,"MaxFps":30}""", "opus", "libopus", 256_000)]
     [InlineData("""{"EnableAudio":true,"MaxFps":30,"AudioCodec":"opus","AudioBitrate":128000}""", "opus", "libopus", 256_000)]
-    [InlineData("""{"EnableAudio":true,"MaxFps":30,"AudioCodec":"aac","AudioBitrate":0}""", "aac", "aac", 320_000)]
     [InlineData("""{"EnableAudio":true,"MaxFps":30,"AudioCodec":"raw","AudioBitrate":"obsolete"}""", "raw", "", 1_536_000)]
-    public void LegacySettingsIgnoreSavedBitrateAndKeepTheSelectedCodec(
+    public void SavedSettingsIgnoreObsoleteBitrateAndKeepTheSelectedCodec(
         string saved, string codec, string encoder, int bitrate)
     {
         var settings = CaptureSettings.ReadSaved(saved);
@@ -181,7 +180,7 @@ public sealed class SettingsAndSelectionTests
 
     [Theory]
     [InlineData("unknown")]
-    [InlineData("AAC")]
+    [InlineData("OPUS")]
     public void InvalidEnabledAudioFailsEvenWhenVideoIsDisabled(string codec)
     {
         var settings = new CaptureSettings(EnableVideo: false, EnableAudio: true, AudioCodec: codec);
@@ -191,9 +190,18 @@ public sealed class SettingsAndSelectionTests
     }
 
     [Fact]
-    public void DisabledAudioRetainsPreferencesWithoutLeakingThemIntoTheRequest()
+    public void SavedUnsupportedAudioCodecFailsEvenWhenAudioIsDisabled()
     {
-        var settings = new CaptureSettings(AudioCodec: "aac");
+        Assert.Throws<ArgumentException>(() =>
+            CaptureSettings.ReadSaved("""{"EnableAudio":false,"AudioCodec":"unknown"}"""));
+    }
+
+    [Theory]
+    [InlineData("opus", 256_000)]
+    [InlineData("raw", 1_536_000)]
+    public void DisabledAudioRetainsPreferencesWithoutLeakingThemIntoTheRequest(string codec, int bitrate)
+    {
+        var settings = new CaptureSettings(AudioCodec: codec);
         var restored = CaptureSettings.ReadSaved(JsonSerializer.Serialize(settings, CaptureSettingsJsonContext.Default.CaptureSettings));
         Assert.Equal(settings, restored);
         var audio = JsonSerializer.SerializeToElement(restored.Request("hardware")).GetProperty("audio");
@@ -203,8 +211,8 @@ public sealed class SettingsAndSelectionTests
         Assert.Equal(1_536_000, audio.GetProperty("bitrate").GetInt32());
         var enabled = restored with { EnableVideo = false, EnableAudio = true };
         audio = JsonSerializer.SerializeToElement(enabled.Request("")).GetProperty("audio");
-        Assert.Equal("aac", audio.GetProperty("codec").GetString());
-        Assert.Equal(320_000, audio.GetProperty("bitrate").GetInt32());
+        Assert.Equal(codec, audio.GetProperty("codec").GetString());
+        Assert.Equal(bitrate, audio.GetProperty("bitrate").GetInt32());
     }
 
     [Fact]

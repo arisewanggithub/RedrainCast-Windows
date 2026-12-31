@@ -81,10 +81,10 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
   cannot evict an active cast. This app excludes its own listener from discovery.
 - Settings retain maximum dimensions, FPS, video bitrate, codecs, orientation and audio.
   Video and Audio controls are grouped by track. Disabling a track hides its
-  controls without clearing its saved preferences. Audio offers PCM, AAC or Opus,
-  with Opus selected by default. Opus uses a fixed target of 256 kbps and AAC
-  uses 320 kbps. Any previously saved audio bitrate is ignored.
-  Windows encodes AAC/Opus at 48 kHz stereo. An unavailable or incompatible
+  controls without clearing its saved preferences. Audio offers PCM or Opus,
+  with Opus selected by default at a fixed target of 256 kbps. Unsupported
+  saved audio codec selections report a settings load error; the app uses defaults.
+  Windows sends 48 kHz stereo audio. An unavailable or incompatible
   selected encoder fails explicitly; there is no silent codec fallback.
   Maximum capture FPS uses a dropdown with **Uncapped (default)**, 15, 24, 25,
   30, 48, 50, 60, 90 and 120.
@@ -144,6 +144,9 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
 The development protocol is SCPY v4 only. Discovery advertises version 4,
 HELLO offers exactly `[4]`, and control and media packets use v4 framing.
 Older v3 builds are rejected; there is no version negotiation or fallback.
+The receiver closes connections that send no bytes before EOF without a reply.
+It still attempts to reject invalid handshakes; failed replies to peers that
+do not own a session or media lane do not make the listener unavailable.
 Dual-track sessions require negotiated stream-recovery v2 and video-clock v1.
 Independent presentation remains the default. Enabled tracks require negotiated receiver queue limits.
 Single-track sessions do not select the dual-track video-clock mode.
@@ -248,7 +251,7 @@ failures are combined without replacing the original capture failure.
 The WGC worker also owns its capture failure independently of channel reads:
 reporter cancellation cannot hide a later capture error, and joining/disposing
 the worker retains shared causes once without changing normal user Stop.
-WASAPI Process_Loopback output capture retains RAW/Opus/AAC mapping. The WGC
+WASAPI Process_Loopback output capture retains PCM/Opus mapping. The WGC
 AV1 SDR, native HEVC HDR10 and sender-tone-mapped SDR combinations follow the
 matrix and exact live agreement above; AV1 HDR, HDR-source AV1 and
 non-WGC/synthetic profile sources remain unsupported for selected sync.
@@ -267,10 +270,10 @@ Forward anchors do not attest continuity or permit extrapolation through
 unmapped spans. Coded audio uses the first captured QPC origin plus delivered
 PCM count, not subsequent QPC correction or a hidden-loss/long-run drift claim.
 
-Selected Windows coded CONFIG requires a canonical positive decimal
-`estimatedSourcePcmOriginUs`, known AAC priming in `1..8192`, or canonical
-OpusHead v1/family 0 with matching actual pre-skip in `0..9600`, delay and
-80-ms preroll. All coded CONFIGs use `audioRecovery:"deferred-v1"`.
+Selected Windows Opus CONFIG requires a canonical positive decimal
+`estimatedSourcePcmOriginUs` and canonical OpusHead v1/family 0 with matching
+actual pre-skip in `0..9600`, delay and 80-ms preroll. Opus CONFIGs use
+`audioRecovery:"deferred-v1"`.
 Invalid/missing mapping, including an origin/priming combination mapping AU0
 below zero, fails before READY; Android-v2 omission/unknown-delay
 behavior is not inherited. Initial CONFIG waits for validated O/P/first AU
@@ -279,7 +282,7 @@ replacement; audio capture/encoder/source restarts require a new cast. Video
 recovery may advance its generation on the same lane without restarting audio;
 unchanged video CONFIG replay still requires a newer lane incarnation.
 
-For both Windows AAC and Opus, wire PTS is
+For Windows Opus, wire PTS is
 `O + floor((N-P)*1000000/48000)` with checked signed-floor arithmetic.
 The receiver validates the exact sample lattice and AU alignment, encoder AU0
 for initial bootstrap, and cumulative ordinals from actual decoded frame counts
@@ -290,8 +293,8 @@ from selecting a different legitimate start; these checks do not attest capture.
 Recovery freshness instead compares the checked unshifted capture end
 `O + floor((N+F)*1000000/48000)` against the wall-QPC cutoff, where N is the
 valid encoder-start AU ordinal and F its verified frame count.
-Replacement warmup requires genuine contiguous frame coverage (AAC one
-1024-frame AU; Opus 3840 frames), not rounded timestamps or fabricated padding.
+Replacement warmup requires 3840 contiguous Opus frames, not rounded
+timestamps or fabricated padding.
 COMMIT identifies the exact selected first AU's shifted wire PTS.
 Cancellation/expiry wins before incomplete bootstrap or COMMIT admission.
 
@@ -299,16 +302,15 @@ The Windows receiver supports the existing Android sender's
 `estimatedAudioLedPresentationVersion:2`, in addition to `videoClockVersion:1`.
 It accepts the exact selection
 `videoClock:{"version":1,"mode":"audio-led","sourceTiming":"android-projection-estimated-pcm"}`
-for playback/output capture using RAW, Opus or AAC. The interoperability reference
+for playback/output capture using PCM or Opus. The interoperability reference
 is Android release commit `780da99867763988089b376a594a2b63b554e84d`
 ([Android protocol contract](https://github.com/arisewanggithub/RedrainCast-Android/blob/780da99867763988089b376a594a2b63b554e84d/protocol/README.md)).
 This is estimated timing, not capture attestation. Windows neither offers the
 strict qualified profiles nor accepts `sourceClockQualified`.
 
-For Android-v2, RAW uses its first-PCM-frame packet PTS. Coded configurations may supply
-`estimatedSourcePcmOriginUs`; Opus uses its actual OpusHead pre-skip, while AAC
-uses `sourcePrimingFrames` only when explicitly supplied (otherwise its priming
-remains unknown). Native decoder PTS, decoded frame count and lane continuity
+For Android-v2, RAW uses its first-PCM-frame packet PTS. Opus configurations may
+supply `estimatedSourcePcmOriginUs` and use the actual OpusHead pre-skip.
+Native decoder PTS, decoded frame count and lane continuity
 must match the submitted access units. Missing or lost mapping disables sync
 authority without silently changing the selected video mode. Samples before a
 declared origin are removed, including on replacement lanes; recovery warmup
@@ -665,7 +667,7 @@ are `—`. No receiver-option or media wire format changes are involved.
 | Codec / Encoded size / Capture limit / Receiver canvas / Rotation | Actual encoded raster; requested FPS maximum, not observed rate; canvas in physical pixels, not DIP; applied rotation and requested orientation. |
 | Stream range / Profile / depth / Output | Incoming validated HDR10 or SDR, plus actual decoded transfer (e.g. `HDR10 · PQ`); decoder profile and surface bit depth (e.g. `Main 10 · 10-bit`). Output is separately `HDR output`, `SDR (tone-mapped)`, `SDR output`, or N/A before successful presentation. Windows caches the last successful submission/redraw policy and refreshes it after monitor changes, without extra 1-Hz device queries. FP16 scRGB HDR output does not claim the display's physical HDR wire protocol. SDR streams remain SDR on HDR displays; absent metadata remains unknown. |
 | Video bitrate / Audio bitrate / Configured bitrate / Network loss | Received video payload and configured video target in Mbps; received audio payload in kbps. Network loss remains N/A rather than treating renderer skips as lost packets. |
-| Audio format / PCM buffer / target / Device padding | PCM/Opus/AAC/Off; buffer/target and cached padding in ms, without new UI-thread device queries. |
+| Audio format / PCM buffer / target / Device padding | PCM/Opus/Off; buffer/target and cached padding in ms, without new UI-thread device queries. |
 | Inserted silence / Discarded PCM | Total ms plus `(+recent)` one-second delta; these are PCM counters, not acoustic silence or encoded packet loss. |
 | A/V skew / Peak observed skew | Video source PTS minus played-source audio PTS; positive means video ahead, not end-to-end latency. Peak is the absolute maximum of valid 1-Hz overlay samples; reset on session/generation/playback epoch, counter regression or hide/Stop. Native high-frequency diagnostic peaks remain unchanged. |
 | Channel / Queued / Span / Last activity / RTT | Video/audio encoded **waiting** packets and payload bytes (`count · bytes B`), excluding dequeued/in-flight work; waiting PTS range in ms; age since actual received packet, not oldest queue entry. Control has no queue/span; media has no measured RTT. Control RTT requires a locally generated matching nonce. Inclusive diagnostic snapshots and admission bounds are unchanged. |
@@ -785,7 +787,7 @@ identities remain separate cards, and discovery expiry does not remove the manua
 active control.
 
 The receive engine accepts uncapped (0) or 1–240 FPS requests for hardware H.264, HEVC and AV1, with
-optional PCM/AAC/Opus audio. The send engine uses Windows Graphics Capture,
+optional PCM/Opus audio. The send engine uses Windows Graphics Capture,
 hardware Media Foundation H.264/HEVC/AV1, and optional receiver-only audio.
 There is no software video or codec fallback. Hardware support is device/driver
 dependent. Enabled outgoing audio suppresses local playback and restores owned
@@ -956,7 +958,8 @@ The uncapped FPS extension does not affect audio, video bitrate or resolution.
 Updated Android peers implement this extension; the earlier Android inspection
 above describes the legacy baseline, not the updated Android behavior.
 `--sharing-settings-self-test <report.json>` checks the real isolated settings
-dialog, including audio codec choices without a bitrate input, the default FPS
+dialog, including narrow-layout scrollbar clearance in both reading directions,
+audio codec choices without a bitrate input, the default FPS
 label, positive presets and a saved custom cap,
 without injected input, capture, audio or persisted settings changes. It shares
 the assertions used by the full UI self-test.
@@ -1535,8 +1538,10 @@ Use `receiver-stop` with a separate fresh directory for the opposite Stop direct
 An acknowledged receiver Stop may precede shared-file visibility; the sender still
 requires the actual sixty-frame playback report within the existing test deadline.
 
-Custom TCP is the only media transport. Outgoing audio uses PCM, AAC or Opus;
-receiving PCM/AAC/Opus audio remains supported. There is no transport selector,
+Custom TCP is the only media transport. Windows sends and receives PCM (`raw`)
+or Opus (`opus`). Requests specifying unsupported audio codecs are rejected
+with `UNSUPPORTED_CONFIG`; no other codec is substituted.
+There is no transport selector,
 alternate transport backend or MP4 muxer. Old settings selecting an unsupported
 transport report an explicit load error; open Settings and save to replace them.
 Legacy TCP settings retain their existing sharing values.
@@ -2166,7 +2171,9 @@ development policy, or installs a signing certificate.
 The native preparation script downloads immutable `redraincast-ffmpeg-7.1.3-r3`
 ARM64/x64 archives into a user-local cache. `tools\NativePackage.ps1` pins the
 downloaded archive SHA256 and every extracted runtime/notice file. The package
-includes AAC/libopus encoders as well as the existing decoders and swresample.
+includes libopus encoding (statically linked into avcodec), FFmpeg's native
+Opus decoder and swresample. No separate Opus DLL is required. The pinned
+bundle still contains unused AAC components; the Windows app does not use them.
 Its LGPL license, credits, libopus 1.5.2 BSD notice, generated configurations and
 build manifest (including libopus source/license hashes) are retained through
 build, publication and MSIX packaging. Publication and extracted-MSIX validation

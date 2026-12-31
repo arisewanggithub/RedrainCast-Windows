@@ -237,7 +237,7 @@ Bewaarweglatingen: {2}</value><comment>{0} local failure reason; {1} receiver in
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Diagnostische gegevens toestaan zodra beschikbaar</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Sla op om deze toestemming te bewaren. Diagnostische gegevens zijn nog niet beschikbaar.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Audiocodec</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>Kies PCM, AAC of Opus.</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Kies PCM of Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Video met audio synchroniseren</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Standaard uit. Geldt voor de volgende cast met scherm en audio; afzonderlijke sporen blijven onafhankelijk.</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Er is nog geen Windows-brontijdprofiel overeengekomen. Schakel videosynchronisatie met audio uit om scherm en audio onafhankelijk te verzenden, of verzend slechts één spoor.</value></data>

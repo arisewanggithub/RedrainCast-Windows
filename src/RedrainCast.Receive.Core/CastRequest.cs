@@ -102,7 +102,7 @@ public sealed record CastRequest(string VideoCodec, string? AudioCodec, int Fram
         var enabled = JsonObject.Boolean(audio, "enabled");
         JsonObject.Require(videoEnabled || enabled, "At least one track must be enabled.", "UNSUPPORTED_CONFIG");
         var audioCodec = JsonObject.Text(audio, "codec");
-        JsonObject.Require(audioCodec is "raw" or "opus" or "aac", "Unsupported audio codec.", "UNSUPPORTED_CONFIG");
+        JsonObject.Require(audioCodec is "raw" or "opus", "Unsupported audio codec.", "UNSUPPORTED_CONFIG");
         _ = JsonObject.Text(audio, "encoder", 256);
         var source = JsonObject.Text(audio, "source");
         _ = JsonObject.Text(audio, "codecOptions", 8192);

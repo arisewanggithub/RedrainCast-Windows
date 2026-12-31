@@ -237,7 +237,7 @@ Pominięcia przechowywania: {2}</value><comment>{0} local failure reason; {1} re
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Zezwalaj na zapisy diagnostyczne po ich udostępnieniu</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Zapisz, aby zachować to zezwolenie. Zapisy diagnostyczne nie są jeszcze dostępne.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Kodek dźwięku</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>Wybierz PCM, AAC lub Opus.</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Wybierz PCM lub Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Synchronizuj wideo z dźwiękiem</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Domyślnie wyłączone. Dotyczy następnej transmisji ekranu z dźwiękiem; pojedyncze ścieżki pozostają niezależne.</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Nie uzgodniono profilu czasu źródła Windows. Wyłącz synchronizację wideo z dźwiękiem, aby wysyłać ekran i dźwięk niezależnie, lub wysyłaj tylko jedną ścieżkę.</value></data>

@@ -191,7 +191,7 @@ public sealed class AudioLedVideoTimingTests
     [InlineData(993500, 312, 1000000)]
     public void SignedFloorPrimingDoesNotDiscardTheFirstRealSourceSample(long pts, int trimmed, long outputPts)
     {
-        var format = new AudioFormat("aac", 2, [], 0, 0, 1024, true, 1_000_000, 2112);
+        var format = new AudioFormat("opus", 2, [], 312, 0, true, 1_000_000);
         var result = format.TrimEstimatedPriming(pts, 1024);
         Assert.Equal(trimmed, result.Frames);
         Assert.Equal(outputPts, result.PtsUs);
@@ -200,7 +200,6 @@ public sealed class AudioLedVideoTimingTests
     [Theory]
     [InlineData("raw")]
     [InlineData("opus")]
-    [InlineData("aac")]
     public void AndroidEstimatedSelectionRequiresExactMutualCapability(string codec)
     {
         var root = JsonSerializer.SerializeToNode(RequestTests.Settings(audioCodec: codec))!.AsObject();
@@ -258,20 +257,17 @@ public sealed class AudioLedVideoTimingTests
         Assert.True(AudioLedVideoTiming.Due(9_000_000, true, clock, 10_000));
     }
 
-    [Theory]
-    [InlineData("aac", false)]
-    [InlineData("aac", true)]
-    [InlineData("opus", false)]
-    public void CodedMappingCanBeWithdrawnAndAacPrimingIsNeverInvented(string codec, bool priming)
+    [Fact]
+    public void OpusMappingIsOptionalForAndroidAndRejectsRetiredPrimingField()
     {
+        const string codec = "opus";
         var root = JsonSerializer.SerializeToNode(QueueAndTrackTests.Configuration(2, codec: codec).Object())!.AsObject();
         var unmapped = AudioFormat.Parse(JsonSerializer.SerializeToElement(root), codec, true);
         Assert.Null(unmapped.EstimatedSourcePcmOriginUs);
         root["estimatedSourcePcmOriginUs"] = "1000000";
-        if (priming) root["sourcePrimingFrames"] = 2112;
         var format = AudioFormat.Parse(JsonSerializer.SerializeToElement(root), codec, true);
         Assert.Equal(1_000_000, format.EstimatedSourcePcmOriginUs);
-        Assert.Equal(priming ? 2112 : (int?)null, format.SourcePrimingFrames);
+        Assert.Equal(312, format.PreSkip);
         Assert.Throws<ProtocolException>(() => AudioFormat.Parse(JsonSerializer.SerializeToElement(root), codec));
         root["sourceClockQualified"] = true;
         Assert.Throws<ProtocolException>(() => AudioFormat.Parse(JsonSerializer.SerializeToElement(root), codec, true));

@@ -51,7 +51,7 @@ public sealed partial class MainWindow
         {
             await Task.Run(() =>
             {
-                var format = new AudioFormat("opus", 2, Convert.FromBase64String("T3B1c0hlYWQBAjgBgLsAAAAAAA=="), 312, 0, 0);
+                var format = new AudioFormat("opus", 2, Convert.FromBase64String("T3B1c0hlYWQBAjgBgLsAAAAAAA=="), 312, 0);
                 using var initial = new AudioDecoder(format);
                 using var restarted = new AudioDecoder(format with { PreSkip = 0 });
                 var packet = new RedrainCast.Receive.Core.Packet(PacketType.AudioPacket, 1, 2, 1, 0, 0, [248, 255, 254]);

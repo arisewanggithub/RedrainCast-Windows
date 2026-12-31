@@ -601,6 +601,7 @@ public sealed class ReceiverServer : IAsyncDisposable
         private readonly int[] readyIncarnations = new int[2];
         private int expectedTracks;
         private bool accepted;
+        private bool sessionClaimed;
         private bool disposed;
         private int stopping;
         private int failing;
@@ -633,6 +634,7 @@ public sealed class ReceiverServer : IAsyncDisposable
         private int mediaIncarnation;
         private uint mediaTrack;
         private bool mediaConnection;
+        private bool IsUnaffiliated => !sessionClaimed && !accepted && mediaTrack == 0;
         private IPlayback? playbackForMedia;
         public Task Completion { get; set; } = Task.CompletedTask;
         public Task ControlWriteObservationCompletion =>
@@ -797,18 +799,36 @@ public sealed class ReceiverServer : IAsyncDisposable
                         return Task.FromException(error);
                     }
                 }
+                var peerReply = IsUnaffiliated;
                 var sending = TrackControlWriteRoot(() =>
                     SendOwnedAsync(packet, extraCancellation, recovery, admission, terminal));
                 pendingWrites.Add(sending);
-                _ = sending.ContinueWith(completed =>
+                var reported = sending.ContinueWith(completed =>
                 {
                     lock (client) pendingWrites.Remove(completed);
                     if (completed.Exception is { } failure)
-                        NotifyCleanupFailure("control-write", failure.GetBaseException());
+                    {
+                        var error = failure.GetBaseException();
+                        if (peerReply && IsPeerTransportFailure(error))
+                            owner.notify(new("Control reply failed", $"{packet.Type}: {error.GetType().Name}"));
+                        else
+                            NotifyCleanupFailure("control-write", error);
+                    }
                 }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-                return sending;
+                // Setup awaits each reply. Join its report before the caller can retire the connection.
+                return peerReply ? AwaitPeerReplyAsync(sending, reported) : sending;
             }
         }
+
+        private static async Task AwaitPeerReplyAsync(Task sending, Task reported)
+        {
+            try { await sending; }
+            finally { await reported; }
+        }
+
+        private static bool IsPeerTransportFailure(Exception error) =>
+            error is IOException and not ProtocolException or SocketException or ObjectDisposedException or
+                ProtocolException { Code: "TIMEOUT" };
 
         private async Task SendOwnedAsync(Packet packet, CancellationToken extraCancellation, RecoveryPlayback? recovery,
             ReceiverTelemetryWriter.Admission? admission, bool terminal)
@@ -1138,6 +1158,7 @@ public sealed class ReceiverServer : IAsyncDisposable
                     await SendAsync(Packet.Control(PacketType.Reject, session, JsonData.Object(("code", "BUSY"), ("message", "Receiver already in use"))));
                     return;
                 }
+                sessionClaimed = true;
                 CastRequest request;
                 var requestJson = requestPacket.Object();
                 try
@@ -1344,6 +1365,10 @@ public sealed class ReceiverServer : IAsyncDisposable
             }
             catch (ControlWriteRetiredException) { }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+            catch (EndOfStreamException) when (input.BytesRead == 0)
+            {
+                owner.notify(new("Control closed", "Peer disconnected before sending HELLO."));
+            }
             catch (EndOfStreamException error)
             {
                 Volatile.Write(ref controlInputEof, 1);
@@ -1681,6 +1706,8 @@ public sealed class ReceiverServer : IAsyncDisposable
             var detail = error.Message + " " + DiagnosticSnapshot();
             owner.notify(mediaConnection && !accepted
                 ? new("Media connection rejected", $"{code}: {detail}")
+                : IsUnaffiliated && code != "INTERNAL"
+                ? new("Connection rejected", $"{code}: {detail}")
                 : new(code, detail));
             var delivered = false;
             try
@@ -1721,6 +1748,10 @@ public sealed class ReceiverServer : IAsyncDisposable
                 }
             }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested) { }
+            catch (Exception error) when (IsUnaffiliated && IsPeerTransportFailure(error))
+            {
+                owner.notify(new("Control closed", $"Could not drain rejected input: {error.GetType().Name}"));
+            }
             catch (Exception error) when (error is IOException or SocketException or
                 OperationCanceledException or ObjectDisposedException)
             {

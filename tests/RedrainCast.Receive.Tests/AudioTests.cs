@@ -8,7 +8,6 @@ public sealed class AudioTests
 {
     [Theory]
     [InlineData("raw", 0)]
-    [InlineData("aac", 0)]
     [InlineData("opus", 312)]
     public void PairedAudioConfigurationsValidate(string codec, int skip)
     {
@@ -19,8 +18,6 @@ public sealed class AudioTests
     }
 
     [Theory]
-    [InlineData("aac", "EnA=")]
-    [InlineData("aac", "EZA=AA")]
     [InlineData("opus", "")]
     [InlineData("opus", "T3B1c0hlYWQBAjgBgLsAAAAAAAE=")]
     public void InvalidCompressedAudioConfigurationFailsBeforeReadiness(string codec, string csd)
@@ -31,6 +28,14 @@ public sealed class AudioTests
             codecDelayNs = 6500000, seekPrerollNs = 80000000
         }));
         Assert.Throws<ProtocolException>(() => AudioFormat.Parse(body, codec));
+    }
+
+    [Fact]
+    public void UnsupportedAudioConfigurationIsRejected()
+    {
+        var configuration = JsonSerializer.SerializeToElement(new { codec = "unknown", sampleRate = 48000, channels = 2 });
+        Assert.Equal("UNSUPPORTED_CONFIG", Assert.Throws<ProtocolException>(() =>
+            AudioFormat.Parse(configuration, "unknown")).Code);
     }
 
     [Fact]

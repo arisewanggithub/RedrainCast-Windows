@@ -91,7 +91,7 @@ internal sealed class VideoHost : IPlaybackFactory, IDisposable
     public void RecordStatisticsSample(long session, PlaybackStatistics sample, long sampledAtMs, bool baselineReset) =>
         playback?.RecordStatisticsSample(session, sample, sampledAtMs, baselineReset);
     public event Action? StatisticsAvailabilityChanged;
-    public string Description => "Hardware-only H.264, HEVC Main/Main10 HDR10 and AV1 Profile 0 over custom TCP with PCM/AAC-LC/Opus audio. HDR10 availability is hardware-verified; local output uses native scRGB on HDR displays or GPU BT.2390 SDR mapping. Immediate video and adaptive 50-500 ms audio buffering. Automatic, Landscape or Portrait presentation; uncapped or 1 to 240 FPS requests. Actual decode/display performance depends on codec, resolution and hardware. Brief audio gaps remain possible.";
+    public string Description => "Hardware-only H.264, HEVC Main/Main10 HDR10 and AV1 Profile 0 over custom TCP with PCM/Opus audio. HDR10 availability is hardware-verified; local output uses native scRGB on HDR displays or GPU BT.2390 SDR mapping. Immediate video and adaptive 50-500 ms audio buffering. Automatic, Landscape or Portrait presentation; uncapped or 1 to 240 FPS requests. Actual decode/display performance depends on codec, resolution and hardware. Brief audio gaps remain possible.";
 
     public VideoHost(SwapChainPanel panel, Action<string> status)
     {

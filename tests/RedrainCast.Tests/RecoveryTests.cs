@@ -244,8 +244,7 @@ public sealed class RecoveryTests
     {
         Assert.Equal(2880, RecoveryAudio.Frames("opus", [24]));
         Assert.Equal(5760, RecoveryAudio.Frames("opus", [27, 2]));
-        Assert.Equal(1024, RecoveryAudio.Frames("aac", [1]));
-        Assert.Equal(960, RecoveryAudio.Frames("aac", [1], 960));
+        Assert.Throws<FormatException>(() => RecoveryAudio.Frames("unknown", [1]));
         Assert.Equal(480, RecoveryAudio.Frames("raw", new byte[1920]));
         Assert.Equal(21, RecoveryAudio.Skip(0, 421, 480));
         Assert.Equal(60_000, RecoveryAudio.End(0, 2880));
@@ -256,8 +255,7 @@ public sealed class RecoveryTests
         Assert.Equal(960, RecoveryAudio.Frames("opus", [2, 0]));
         Assert.Equal(5760, RecoveryAudio.Frames("raw", new byte[23040]));
         Assert.Throws<FormatException>(() => RecoveryAudio.Frames("raw", new byte[23044]));
-        Assert.Equal(21334, RecoveryAudio.PrerollUs("aac", 1024));
-        Assert.Equal(20000, RecoveryAudio.PrerollUs("aac", 960));
+        Assert.Throws<FormatException>(() => RecoveryAudio.PrerollUs("unknown"));
         Assert.False(RecoveryAudio.Covers(new[] { (1L, 960) }, 0, 10_000));
         Assert.True(RecoveryAudio.Covers(new[] { (0L, 960), (20_021L, 960) }, 0, 30_000));
         Assert.False(RecoveryAudio.Covers(new[] { (0L, 960), (20_022L, 960) }, 0, 30_000));

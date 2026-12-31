@@ -45,8 +45,8 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
     {
         if (!EnableVideo && !EnableAudio)
             throw new ArgumentException("Enable video, audio, or both before sending.");
-        if (EnableAudio && AudioCodec is not ("aac" or "opus" or "raw"))
-            throw new ArgumentException("Choose PCM, AAC or Opus.");
+        if (AudioCodec is not ("opus" or "raw"))
+            throw new ArgumentException("Choose PCM or Opus.");
         if (!EnableVideo) return;
         if (MaxSize is < 64 or > 3840 || MaxFps is < 0 or > 120 || VideoBitrate is < 100_000 or > 100_000_000)
             throw new ArgumentException("Size must be 64-3840, FPS uncapped (0) or 1-120 and bitrate 100000-100000000 bits/s.");
@@ -128,9 +128,8 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
     internal static int AudioBitrateForCodec(string codec) => codec switch
     {
         "opus" => 256_000,
-        "aac" => 320_000,
         "raw" => 1_536_000,
-        _ => throw new ArgumentException("Choose PCM, AAC or Opus.", nameof(codec))
+        _ => throw new ArgumentException("Choose PCM or Opus.", nameof(codec))
     };
 
     public JsonObject Request(string hardwareEncoder, ReceiverOptions? effectiveOptions = null, HdrVideoFormat? color = null)
@@ -147,7 +146,7 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
             ("receiverOrientation", EnableVideo ? ReceiverOrientation : "auto"),
             ("audio", JsonData.Object(
                 ("enabled", EnableAudio), ("codec", EnableAudio ? AudioCodec : "raw"),
-                ("encoder", EnableAudio ? AudioCodec switch { "aac" => "aac", "opus" => "libopus", _ => "" } : ""),
+                ("encoder", EnableAudio && AudioCodec == "opus" ? "libopus" : ""),
                 ("bitrate", AudioBitrateForCodec(EnableAudio ? AudioCodec : "raw")),
                 ("source", "output"), ("codecOptions", ""))));
         var queueOptions = QueueOptions;

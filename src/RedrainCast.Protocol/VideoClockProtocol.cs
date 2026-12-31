@@ -92,7 +92,7 @@ public static class VideoClockProtocol
             !version.TryGetInt32(out var number) || number != TrackNegotiation.Version || version.GetRawText() != "1" ||
             !value.TryGetProperty("sourceTiming", out var timing) || timing.ValueKind != JsonValueKind.String ||
             timing.GetString() != (windows ? WindowsEstimatedProfile : EstimatedProfile) ||
-            codec is not ("raw" or "opus" or "aac") ||
+            codec is not ("raw" or "opus") ||
             (windows ? source != "output" : source is not ("playback" or "output")))
             throw new FormatException("Unsupported audio-led presentation profile.");
         return true;

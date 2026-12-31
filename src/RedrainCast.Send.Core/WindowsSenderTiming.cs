@@ -38,35 +38,21 @@ public sealed record CodedAudioTiming(long OriginUs, int PrimingFrames, long Ord
 
     internal static void ValidateFormat(string codec, int primingFrames, int frames)
     {
-        if (codec is not ("aac" or "opus") || frames != (codec == "aac" ? 1024 : 960) ||
-            (codec == "aac" ? primingFrames is < 1 or > 8192 : primingFrames is < 0 or > 9600))
+        if (codec != "opus" || frames != 960 || primingFrames is < 0 or > 9600)
             throw new ProtocolException("AUDIO_FAILED: unsupported coded frame count or reported encoder priming.");
     }
 
     public static (long Origin, int Priming) Configuration(JsonElement configuration, AudioPacketFormat format)
     {
-        if (format.Codec is not ("aac" or "opus"))
-            throw new ProtocolException("Estimated coded timing requires AAC or Opus.");
+        if (format.Codec != "opus")
+            throw new ProtocolException("Estimated coded timing requires Opus.");
         var text = StrictJson.String(configuration, "estimatedSourcePcmOriginUs", 32);
         if (text.Length == 0 || text[0] is < '1' or > '9' || text.Any(c => c is < '0' or > '9') ||
             !long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var origin))
             throw new ProtocolException("AUDIO_FAILED: estimated PCM origin must be a canonical positive decimal string.");
-        int priming;
-        if (format.Codec == "aac")
-        {
-            var value = StrictJson.Integer(configuration, "sourcePrimingFrames");
-            if (value is < 1 or > 8192 || format.SamplesPerFrame != 1024)
-                throw new ProtocolException("AUDIO_FAILED: unsupported reported AAC priming.");
-            priming = (int)value;
-        }
-        else
-        {
-            if (configuration.TryGetProperty("sourcePrimingFrames", out _))
-                throw new ProtocolException("AUDIO_FAILED: Opus must not carry AAC priming.");
-            var data = Convert.FromBase64String(configuration.GetProperty("csd")[0].GetString()!);
-            priming = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(10));
-        }
-        new CodedAudioTiming(origin, priming, 0, format.Codec == "aac" ? 1024 : 960).Validate(format.Codec);
+        var data = Convert.FromBase64String(configuration.GetProperty("csd")[0].GetString()!);
+        var priming = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(10));
+        new CodedAudioTiming(origin, priming, 0, 960).Validate(format.Codec);
         foreach (var field in new[] { "sourceClockQualified", "sourcePcmOriginUs", "sourceTiming", "audioOrigin", "audioOriginEpoch" })
             if (configuration.TryGetProperty(field, out _))
                 throw new ProtocolException("AUDIO_FAILED: unsupported source timing metadata.");
@@ -76,7 +62,7 @@ public sealed record CodedAudioTiming(long OriginUs, int PrimingFrames, long Ord
     public static int SelectBootstrap(IReadOnlyList<CodedAudioTiming> packets, string codec, long cutoffUs)
     {
         if (packets.Count == 0) return -1;
-        var required = codec == "opus" ? 3840 : 1024;
+        const int required = 3840;
         long count = 0;
         var first = packets.Count;
         while (first > 0 && count < required)

@@ -136,7 +136,6 @@ public sealed class IndependentRecoveryTests
     }
 
     [Theory]
-    [InlineData("aac")]
     [InlineData("opus")]
     public async Task CompressedAudioRecoveryUsesControlCommitAndReplacementLane(string codec)
     {
@@ -145,7 +144,7 @@ public sealed class IndependentRecoveryTests
         await fixture.Ready(1, 1);
         await fixture.Ready(2, 1);
         await fixture.Barrier();
-        var frames = codec == "opus" ? 960 : 1024;
+        const int frames = 960;
         var anchor = NowUs() - 100_000;
         await fixture.SendAudio(anchor);
         var initialCommit = await fixture.ReadAudioCommit();
@@ -160,11 +159,8 @@ public sealed class IndependentRecoveryTests
         Assert.Equal(codec, StrictJson.String(configuration.Json(), "codec", 16));
         Assert.Equal(StrictJson.Parse(JsonData.Bytes(fixture.Sound.Configuration)).GetProperty("csd")[0].GetString(),
             configuration.Json().GetProperty("csd")[0].GetString());
-        if (codec == "opus")
-        {
-            Assert.Equal(6_500_000, StrictJson.Integer(configuration.Json(), "codecDelayNs"));
-            Assert.Equal(80_000_000, StrictJson.Integer(configuration.Json(), "seekPrerollNs"));
-        }
+        Assert.Equal(6_500_000, StrictJson.Integer(configuration.Json(), "codecDelayNs"));
+        Assert.Equal(80_000_000, StrictJson.Integer(configuration.Json(), "seekPrerollNs"));
         Assert.Equal("deferred-v1", StrictJson.String(configuration.Json(), "audioRecovery", 32));
         Assert.False(configuration.Json().TryGetProperty("recoveryPtsUs", out _));
         await fixture.Ready(2, 1);
@@ -199,7 +195,6 @@ public sealed class IndependentRecoveryTests
     }
 
     [Theory]
-    [InlineData("aac")]
     [InlineData("opus")]
     public async Task NativeEncodedAudioTraversesSenderTransportWithoutPcmSplitting(string codec)
     {
@@ -235,7 +230,6 @@ public sealed class IndependentRecoveryTests
     }
 
     [Theory]
-    [InlineData("aac")]
     [InlineData("opus")]
     public async Task PositionedNativeAudioKeepsInitialAndRestartCoverageThroughTransportAndReceiverDecoder(string codec)
     {
@@ -481,7 +475,7 @@ public sealed class IndependentRecoveryTests
     {
         using var fixture = new StateFixture();
         fixture.PrepareAudio();
-        fixture.Set("audioFormat", new AudioPacketFormat("opus", 960));
+        fixture.Set("audioFormat", new AudioPacketFormat("opus"));
         fixture.Set("communicatedAudioCutoff", 1_000_000L);
         fixture.Set("audioReadyNonce", "0123456789abcdef0123456789abcdef");
         var writing = new Message(MessageType.AudioPacket, 73, 2, 2, 1_000_000, 0, [0xf8, 0xff, 0xfe]);
@@ -502,7 +496,7 @@ public sealed class IndependentRecoveryTests
         using var attemptEnded = new CancellationTokenSource();
         using var fixture = new StateFixture();
         fixture.PrepareAudio();
-        fixture.Set("audioFormat", new AudioPacketFormat("opus", 960));
+        fixture.Set("audioFormat", new AudioPacketFormat("opus"));
         fixture.Set("communicatedAudioCutoff", 1_000_000L);
         fixture.Set("audioReadyNonce", "0123456789abcdef0123456789abcdef");
         fixture.SetTrack(2, "ReadyGeneration", 2u);
@@ -530,7 +524,7 @@ public sealed class IndependentRecoveryTests
     {
         using var fixture = new StateFixture();
         fixture.PrepareAudio();
-        fixture.Set("audioFormat", new AudioPacketFormat("opus", 960));
+        fixture.Set("audioFormat", new AudioPacketFormat("opus"));
         fixture.Set("communicatedAudioCutoff", 1_000_000L);
         fixture.Set("audioReadyNonce", "0123456789abcdef0123456789abcdef");
         fixture.SetTrack(2, "Writing", new Message(MessageType.AudioPacket, 73, 2, 2, 1_000_000, 0,
@@ -752,17 +746,15 @@ public sealed class IndependentRecoveryTests
         Assert.Equal("WaitProof", fixture.AudioPhase);
     }
 
-    [Theory]
-    [InlineData("aac", 960)]
-    [InlineData("aac", 1024)]
-    [InlineData("opus", 960)]
-    public void CompressedRecoveryCommitsSelectedWarmupAccessUnit(string codec, int frames)
+    [Fact]
+    public void CompressedRecoveryCommitsSelectedWarmupAccessUnit()
     {
         using var fixture = new StateFixture();
         fixture.PrepareAudio();
-        var format = new AudioPacketFormat(codec, frames);
+        const int frames = 960;
+        var format = new AudioPacketFormat("opus");
         fixture.Set("audioFormat", format);
-        var data = codec == "opus" ? new byte[] { 0xf8, 0xff, 0xfe } : [1, 2, 3];
+        byte[] data = [0xf8, 0xff, 0xfe];
         const string nonce = "0123456789abcdef0123456789abcdef";
         fixture.Set("audioReadyNonce", nonce);
         fixture.Set("initialAudioCutoffPending", false);
@@ -787,11 +779,10 @@ public sealed class IndependentRecoveryTests
         Assert.All(packets, packet => Assert.Equal(MessageType.AudioPacket, packet.Type));
         Assert.Equal(packets[0].PtsUs, marker);
         Assert.True(packets.Sum(packet => format.Frames(packet.Payload) * 1_000_000L / RecoveryAudio.Rate) >=
-            RecoveryAudio.PrerollUs(codec, frames));
+            RecoveryAudio.PrerollUs(format.Codec));
     }
 
     [Theory]
-    [InlineData("aac")]
     [InlineData("opus")]
     public void EncoderFirstAccessUnitSelectsInitialBootstrap(string codec)
     {
@@ -801,7 +792,7 @@ public sealed class IndependentRecoveryTests
         fixture.Set("audioReadyNonce", "0123456789abcdef0123456789abcdef");
         fixture.Set("initialAudioCutoffPending", false);
         fixture.SetTrack(2, "Phase", "WaitSource");
-        var data = codec == "opus" ? new byte[] { 0xf8, 0xff, 0xfe } : [1, 2, 3];
+        byte[] data = [0xf8, 0xff, 0xfe];
         fixture.AudioQueue.Enqueue(new(MessageType.AudioPacket, 73, 2, 2, 4_000_000, 0, data)
             { EncoderEpochFirstAccessUnit = true });
         fixture.Call("ReleaseAudio");
@@ -815,7 +806,7 @@ public sealed class IndependentRecoveryTests
     {
         using var fixture = new StateFixture();
         fixture.PrepareAudio();
-        fixture.Set("audioFormat", new AudioPacketFormat("opus", 960));
+        fixture.Set("audioFormat", new AudioPacketFormat("opus"));
         fixture.Set("audioReadyNonce", "0123456789abcdef0123456789abcdef");
         fixture.Set("initialAudioCutoffPending", false);
         fixture.SetTrack(2, "Phase", "WaitSource");
@@ -1329,7 +1320,6 @@ public sealed class IndependentRecoveryTests
                     json["sampleFormat"] = "s16le";
                     json["csd"] = JsonData.Value(Array.Empty<string>());
                 }
-                else if (codec == "aac") json["csd"] = JsonData.Value(new[] { "EZA=" });
                 else
                 {
                     byte[] head = [.. "OpusHead"u8, 1, 2, 0x38, 1, 0x80, 0xbb, 0, 0, 0, 0, 0];
@@ -1444,7 +1434,7 @@ public sealed class IndependentRecoveryTests
         {
             var timestamp = pts ?? NowUs();
             LastAudio = new(codec == "raw" ? Enumerable.Repeat((byte)0x35, 3840).ToArray() :
-                codec == "opus" ? [0xf8, 0xff, 0xfe] : [1, 2, 3], timestamp)
+                [0xf8, 0xff, 0xfe], timestamp)
                 { EncoderEpochFirstAccessUnit = codec == "raw" ? null : !sentAudio };
             sentAudio = true;
             return Sound.Offer(LastAudio).AsTask();

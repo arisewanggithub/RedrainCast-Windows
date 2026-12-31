@@ -81,6 +81,43 @@ public sealed class ReceiverControlRetirementTests
         }
     }
 
+    [Fact]
+    public async Task FailedUnaffiliatedRejectDoesNotPublishCleanupFailure()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var notices = new ConcurrentQueue<ReceiverNotice>();
+        await using var server = new ReceiverServer("Failed reject", new Factory(), notices.Enqueue,
+            bindAddress: IPAddress.Loopback, port: 0, directTelemetryObserver: new DirectTelemetryObserver());
+        server.Start(false);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var peer = new TcpClient();
+        await peer.ConnectAsync((IPEndPoint)listener.LocalEndpoint, deadline.Token);
+        using var transport = await listener.AcceptTcpClientAsync(deadline.Token);
+        var type = typeof(ReceiverServer).GetNestedType("Connection", BindingFlags.NonPublic)!;
+        var connection = Activator.CreateInstance(type, server, transport)!;
+        using var output = new PausedStream(transport.Client) { Failure = new IOException("peer closed") };
+        type.GetField("stream", Private)!.SetValue(connection, output);
+        var producers = (ReceiverDirectTelemetryOperations)typeof(ReceiverServer)
+            .GetField("controlWriteObservationProducers", Private)!.GetValue(server)!;
+        _ = producers.Track(() => (Task)type.GetProperty("ControlWriteObservationCompletion")!.GetValue(connection)!);
+        var run = (Task)typeof(ReceiverServer).GetMethod("RunConnectionAsync", Private)!.Invoke(server, [connection])!;
+        await Wire.WriteAsync(peer.GetStream(), Packet.Control(PacketType.Ping, 0, new { nonce = 1 }), deadline.Token);
+        await output.Entered.Task.WaitAsync(deadline.Token);
+        output.Release.TrySetResult();
+        await run.WaitAsync(deadline.Token);
+
+        Assert.Contains(notices, notice => notice.State == "Control reply failed" && notice.Detail == "Reject: IOException");
+        Assert.DoesNotContain(notices, notice => notice.State == "Cleanup failed");
+        var state = notices.Aggregate(new ReceiverUiState { AddressesKnown = true, Addresses = ["127.0.0.1"] },
+            (current, notice) => current.Apply(notice));
+        Assert.Equal(ReceiverUiPhase.Ready, state.Phase);
+        Assert.Null(state.ProblemCode);
+        await server.DisposeAsync();
+        await server.ControlWriteObservationCompletion.WaitAsync(deadline.Token);
+        Assert.True(server.ControlWriteObservationFailed);
+    }
+
     [Theory]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]

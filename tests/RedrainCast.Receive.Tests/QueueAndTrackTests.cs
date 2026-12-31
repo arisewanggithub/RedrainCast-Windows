@@ -187,7 +187,7 @@ public sealed class QueueAndTrackTests
             : Packet.Control(PacketType.StreamConfig, 1, new
             {
                 incarnation = 1, codec, sampleRate = 48000, channels = 2,
-                csd = codec switch { "aac" => new[] { "EZA=" }, "opus" => ["T3B1c0hlYWQBAjgBgLsAAAAAAA=="], _ => [] },
+                csd = codec == "opus" ? new[] { "T3B1c0hlYWQBAjgBgLsAAAAAAA==" } : [],
                 sampleFormat = "s16le", codecDelayNs = 6500000, seekPrerollNs = 80000000
             });
         return json with { Track = track, Generation = generation };
@@ -375,7 +375,6 @@ public sealed class QueueAndTrackTests
 
     [Theory]
     [InlineData("raw", false)]
-    [InlineData("aac", false)]
     [InlineData("opus", true)]
     public void OnlyExactOpusCodecPermitsNonnegativeTimestampReversals(string codec, bool allows)
     {

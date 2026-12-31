@@ -427,8 +427,7 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
                     track.FirstCommittedAudioPending = false;
                     if (audioFormat is { } before)
                         JsonObject.Require(format with { Configuration = before.Configuration,
-                            EstimatedSourcePcmOriginUs = before.EstimatedSourcePcmOriginUs,
-                            SourcePrimingFrames = before.SourcePrimingFrames } == before &&
+                            EstimatedSourcePcmOriginUs = before.EstimatedSourcePcmOriginUs } == before &&
                             format.Configuration.AsSpan().SequenceEqual(before.Configuration),
                             "Audio format changes require a new session.", "UNSUPPORTED_CONFIG");
                     audioFormat = format;
@@ -1531,7 +1530,7 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
 
     private int Frames(Packet packet)
     {
-        try { return RecoveryAudio.Frames(request.AudioCodec!, packet.Payload, audioFormat!.SamplesPerFrame); }
+        try { return RecoveryAudio.Frames(request.AudioCodec!, packet.Payload); }
         catch (FormatException error) { throw new ProtocolException(error.Message); }
     }
 

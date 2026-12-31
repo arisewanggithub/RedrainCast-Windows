@@ -46,38 +46,32 @@ public sealed unsafe class FFmpegAudioEncoder : IDisposable
     internal FFmpegAudioEncoder(string codec, int bitrate, bool collectCaptureEvidence,
         bool processLoopbackSampleClock = false)
     {
-        if (codec is not ("aac" or "opus")) throw new ArgumentException("Choose AAC or Opus.", nameof(codec));
+        if (codec != "opus") throw new ArgumentException("Only Opus encoding is supported.", nameof(codec));
         if (bitrate is < 6000 or > 512000) throw new ArgumentOutOfRangeException(nameof(bitrate));
         this.codec = codec;
         processLoopbackClock = processLoopbackSampleClock;
         SenderAudioRuntime.Initialize();
         try
         {
-            var encoder = ffmpeg.avcodec_find_encoder_by_name(codec == "opus" ? "libopus" : "aac");
+            var encoder = ffmpeg.avcodec_find_encoder_by_name("libopus");
             if (encoder == null) throw new NotSupportedException($"Selected {codec} audio encoder is unavailable.");
             context = ffmpeg.avcodec_alloc_context3(encoder);
             if (context == null) throw new OutOfMemoryException();
             context->sample_rate = RecoveryAudio.Rate;
-            context->sample_fmt = codec == "aac" ? AVSampleFormat.AV_SAMPLE_FMT_FLTP : AVSampleFormat.AV_SAMPLE_FMT_FLT;
+            context->sample_fmt = AVSampleFormat.AV_SAMPLE_FMT_FLT;
             RequireSupportedFormat(encoder, context->sample_fmt);
             context->time_base = new() { num = 1, den = RecoveryAudio.Rate };
             context->bit_rate = bitrate;
             context->thread_count = 1;
             context->flags |= ffmpeg.AV_CODEC_FLAG_GLOBAL_HEADER;
             ffmpeg.av_channel_layout_default(&context->ch_layout, 2);
-            if (codec == "aac") context->profile = ffmpeg.FF_PROFILE_AAC_LOW;
-            else
-            {
-                SenderAudioRuntime.Check(ffmpeg.av_opt_set(context->priv_data, "application", "audio", 0), "Set Opus application");
-                SenderAudioRuntime.Check(ffmpeg.av_opt_set(context->priv_data, "frame_duration", "20", 0), "Set Opus frame duration");
-            }
+            SenderAudioRuntime.Check(ffmpeg.av_opt_set(context->priv_data, "application", "audio", 0), "Set Opus application");
+            SenderAudioRuntime.Check(ffmpeg.av_opt_set(context->priv_data, "frame_duration", "20", 0), "Set Opus frame duration");
             SenderAudioRuntime.Check(ffmpeg.avcodec_open2(context, encoder, null), $"Open {codec} audio encoder");
             FrameSize = context->frame_size;
             InitialPadding = context->initial_padding;
             if (context->sample_rate != RecoveryAudio.Rate || context->ch_layout.nb_channels != 2 ||
-                context->sample_fmt != (codec == "aac" ? AVSampleFormat.AV_SAMPLE_FMT_FLTP : AVSampleFormat.AV_SAMPLE_FMT_FLT) ||
-                FrameSize != (codec == "aac" ? 1024 : 960) || InitialPadding < 0 ||
-                codec == "aac" && context->profile != ffmpeg.FF_PROFILE_AAC_LOW)
+                context->sample_fmt != AVSampleFormat.AV_SAMPLE_FMT_FLT || FrameSize != 960 || InitialPadding < 0)
                 throw new IOException("AUDIO_FAILED: encoder changed the requested audio format.");
             Configuration = CreateConfiguration();
             framer = new(FrameSize, collectCaptureEvidence, processLoopbackSampleClock);
@@ -129,22 +123,12 @@ public sealed unsafe class FFmpegAudioEncoder : IDisposable
             throw new IOException("AUDIO_FAILED: encoder supplied no valid codec configuration.");
         var extra = new ReadOnlySpan<byte>(context->extradata, context->extradata_size).ToArray();
         var json = JsonData.Object(("codec", codec), ("sampleRate", RecoveryAudio.Rate), ("channels", 2));
-        if (codec == "aac")
-        {
-            // Native AAC adds a redundant sync extension; the wire contract accepts plain AAC-LC GASpecificConfig.
-            if (extra.Length < 2 || extra[0] != 0x11 || extra[1] != 0x90)
-                throw new IOException("AUDIO_FAILED: encoder did not supply stereo 48 kHz AAC-LC AudioSpecificConfig.");
-            extra = extra[..2];
-        }
-        else
-        {
-            if (extra.Length != 19 || !extra.AsSpan(0, 8).SequenceEqual("OpusHead"u8) ||
-                extra[8] != 1 || extra[9] != 2 || extra[18] != 0 ||
-                BinaryPrimitives.ReadUInt16LittleEndian(extra.AsSpan(10)) != InitialPadding)
-                throw new IOException("AUDIO_FAILED: libopus supplied incompatible OpusHead/delay.");
-            json["codecDelayNs"] = InitialPadding * 1_000_000_000L / RecoveryAudio.Rate;
-            json["seekPrerollNs"] = 80_000_000;
-        }
+        if (extra.Length != 19 || !extra.AsSpan(0, 8).SequenceEqual("OpusHead"u8) ||
+            extra[8] != 1 || extra[9] != 2 || extra[18] != 0 ||
+            BinaryPrimitives.ReadUInt16LittleEndian(extra.AsSpan(10)) != InitialPadding)
+            throw new IOException("AUDIO_FAILED: libopus supplied incompatible OpusHead/delay.");
+        json["codecDelayNs"] = InitialPadding * 1_000_000_000L / RecoveryAudio.Rate;
+        json["seekPrerollNs"] = 80_000_000;
         json["csd"] = JsonData.Value(new[] { Convert.ToBase64String(extra) });
         return json;
     }
@@ -217,7 +201,7 @@ public sealed unsafe class FFmpegAudioEncoder : IDisposable
                     checked(anchor.Pts + (sample - anchor.Sample) * 1_000_000L / RecoveryAudio.Rate);
                 if (pts < 0) throw new IOException("AUDIO_FAILED: encoder priming precedes the source clock origin.");
                 var data = new ReadOnlySpan<byte>(packet->data, packet->size).ToArray();
-                if (RecoveryAudio.Frames(codec, data, FrameSize) != FrameSize)
+                if (RecoveryAudio.Frames(codec, data) != FrameSize)
                     throw new IOException("AUDIO_FAILED: encoded audio duration differs from its timestamp cadence.");
                 output.Add(new(data, pts)
                 {
@@ -225,10 +209,7 @@ public sealed unsafe class FFmpegAudioEncoder : IDisposable
                     CodedTiming = timing
                 });
                 if (timing is not null && !emittedAccessUnit)
-                {
                     Configuration["estimatedSourcePcmOriginUs"] = timing.OriginUs.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    if (codec == "aac") Configuration["sourcePrimingFrames"] = InitialPadding;
-                }
                 if (windowsEstimatedTiming) outputOrdinal = checked(outputOrdinal + FrameSize);
                 emittedAccessUnit = true;
                 ffmpeg.av_packet_unref(packet);
