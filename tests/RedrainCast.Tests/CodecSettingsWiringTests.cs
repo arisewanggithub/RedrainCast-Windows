@@ -111,10 +111,12 @@ public sealed class CodecSettingsWiringTests
         start = media.IndexOf("public static uint ReadCaptureAdapterVendorId()", StringComparison.Ordinal);
         end = media.IndexOf("private readonly CaptureSource source;", start, StringComparison.Ordinal);
         var adapter = media[start..end];
+        Assert.Contains("public static uint ReadCaptureAdapterVendorId() => ReadCaptureAdapterIdentity().VendorId;", adapter);
+        Assert.Contains("public static (uint VendorId, uint DeviceId) ReadCaptureAdapterIdentity()", adapter);
         Assert.Contains("using var device = CreateHardwareDevice();", adapter);
         Assert.Contains("using var dxgi = device.QueryInterface<IDXGIDevice>();", adapter);
         Assert.Contains("using var adapter = dxgi.GetAdapter();", adapter);
-        Assert.Contains("return adapter.Description.VendorId;", adapter);
+        Assert.Contains("return (adapter.Description.VendorId, adapter.Description.DeviceId);", adapter);
         Assert.DoesNotContain("HardwareEncoder", adapter);
         Assert.DoesNotContain("StartCapture", adapter);
         Assert.DoesNotContain("catch", adapter);

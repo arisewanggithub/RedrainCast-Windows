@@ -31,7 +31,7 @@ public sealed class HdrDiagnosticWiringTests
         Assert.Contains("multithread.SetMultithreadProtected(true);", presenter);
         var render = presenter[presenter.IndexOf("private bool RenderSynchronized(", StringComparison.Ordinal)..
             presenter.IndexOf("private bool Render(HardwareFrame", StringComparison.Ordinal)];
-        Assert.Contains("return Render(frame, newFrame, request, inspect);", render);
+        Assert.Contains("return Render(frame, newFrame, request, inspect, admission);", render);
         Assert.Contains("finally", render);
         Assert.Contains("multithread.Leave();", render);
         Assert.True(render.IndexOf("multithread.Enter();", StringComparison.Ordinal) <
@@ -55,15 +55,18 @@ public sealed class HdrDiagnosticWiringTests
         var playback = Source("VideoPlayback");
         Assert.Contains("if (!presenter.SetDisplayPolicy(policy)) return;", playback);
         Assert.Contains("renderWake.Set();", playback);
-        Assert.Contains("else if (presenter.HasPendingRedraw && lastFrame is not null)", playback);
-        Assert.Contains("presenter.Redraw(lastFrame.Surface);", playback);
+        Assert.Contains("else ServicePendingRedraw();", playback);
+        var redraw = playback[playback.IndexOf("private void ServicePendingRedraw()", StringComparison.Ordinal)..
+            playback.IndexOf("private VideoFrame? TakeAudioLedSuccessor(", StringComparison.Ordinal)];
+        Assert.Contains("if (!presenter.HasPendingRedraw || lastFrame is null) return;", redraw);
+        Assert.Contains("presenter.Redraw(lastFrame.Surface);", redraw);
         Assert.DoesNotContain("resizeRequested", playback);
         var presenter = Source("GpuPresenter");
         Assert.Contains("internal bool HasPendingRedraw => requests.HasPending;", presenter);
         Assert.Contains("TryRender(frame, true);", presenter);
         Assert.Contains("TryRender(frame, false);", presenter);
         Assert.Contains("requests.TryRender(frame.ColorFormat, request => RenderSynchronized(frame, newFrame, request,", presenter);
-        Assert.Contains("diagnostic: diagnostic)", presenter);
+        Assert.Contains("diagnostic: diagnostic, admission: admission)", presenter);
         Assert.Contains("Prepare(frame.Width, frame.Height, request);", presenter);
         Assert.Contains("var rotation = request.OutputRotation(frame.RotationDegrees, orientation);", presenter);
         Assert.Contains("hdrRenderer.Draw(frame, buffer, request.Display, rotation);", presenter);
