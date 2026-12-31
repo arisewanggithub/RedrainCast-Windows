@@ -154,7 +154,8 @@ public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSourc
         diagnostic?.Invoke("Capture worker bootstrap: reading source display color.");
         var color = source.ReadColor(diagnostic);
         this.settings = settings;
-        var (width, height) = settings.OutputSize(item.Size.Width, item.Size.Height);
+        var sourceSize = item.Size;
+        var (width, height) = settings.OutputSize(sourceSize.Width, sourceSize.Height);
         outputWidth = width;
         outputHeight = height;
         diagnostic?.Invoke("Capture worker bootstrap: creating hardware D3D11 device.");

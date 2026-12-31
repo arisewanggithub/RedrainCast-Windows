@@ -67,7 +67,9 @@
   <data name="OwnAddress" xml:space="preserve"><value>Voer het adres van een ander apparaat in, niet dat van de ontvanger op deze pc.</value></data>
   <data name="CopiedAddress" xml:space="preserve"><value>{0} gekopieerd</value><comment>{0} invariant IP : Port, never translate.</comment></data>
   <data name="SharingSettings" xml:space="preserve"><value>Instellingen voor delen</value></data>
-  <data name="MaximumDimension" xml:space="preserve"><value>Maximale afmeting (64-3840 pixels)</value></data>
+  <data name="MaximumDimension" xml:space="preserve"><value>Videoformaat</value></data>
+  <data name="OriginalSize" xml:space="preserve"><value>Oorspronkelijk formaat</value></data>
+  <data name="OriginalSizeUnavailable" xml:space="preserve"><value>Het oorspronkelijke formaat is niet beschikbaar voor deze bron. Kies een maximumformaat.</value></data>
   <data name="MaximumFPS" xml:space="preserve"><value>Maximale opname-FPS</value><comment>FPS = frames per second.</comment></data>
   <data name="VideoBitrate" xml:space="preserve"><value>Videobitrate (0.1-100 Mbps)</value><comment>Mbps = megabits per second. Preserve numeric limits.</comment></data>
   <data name="VideoCodec" xml:space="preserve"><value>Videocodec</value></data>
@@ -78,7 +80,7 @@
   <data name="Portrait" xml:space="preserve"><value>Staand</value></data>
   <data name="SendAudio" xml:space="preserve"><value>Audio naar ontvanger verzenden (dempt lokaal afspelen)</value></data>
   <data name="ShowStatistics" xml:space="preserve"><value>Afspeelstatistieken op ontvanger tonen</value></data>
-  <data name="SettingsValidation" xml:space="preserve"><value>Voer een gehele afmeting van 64 tot 3840 pixels, Onbeperkt of een FPS-limiet van 1 tot 120 en een bitrate van {0} tot 100 Mbps in (maximaal zes decimalen). Kies een ondersteunde codec en schermstand.</value><comment>{0} minimum bitrate formatted using the dialog's retained input culture, even after a language change.</comment></data>
+  <data name="SettingsValidation" xml:space="preserve"><value>Kies een ondersteund videoformaat, een ondersteunde beeldsnelheid, bitrate, codec en schermstand.</value></data>
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>De opgeslagen codec is niet beschikbaar in de huidige opnamecontext. Selecteer expliciet een ondersteunde codec voordat u opslaat.</value></data>
   <data name="HelpBody" xml:space="preserve"><value>Open RedrainCast op beide apparaten: Windows-pc's of compatibele Android-apparaten. Zorg dat ze op hetzelfde vertrouwde lokale netwerk zijn aangesloten.
 

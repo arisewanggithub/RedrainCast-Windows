@@ -276,17 +276,21 @@ public sealed class CaptureWorkerHandshakeTests
         Assert.Equal(metadata, CaptureWorkerHandshake.MetadataArguments([CaptureWorkerHandshake.PreparationArgument, .. metadata]));
     }
 
-    [Fact]
-    public async Task ReadyContainsOnlyMetadataAndLeavesInitialCsdForAfterStart()
+    [Theory]
+    [InlineData(640, false)]
+    [InlineData(1280, true)]
+    public async Task ReadyContainsOnlyMetadataAndLeavesInitialCsdForAfterStart(int proposedWidth, bool original)
     {
         using var stream = new MemoryStream();
         await CaptureWorkerHandshake.WriteReadyAsync(stream, 640, 360, "h264", default);
         Assert.Equal(16, stream.Length);
         await new PacketPipeWriter(stream, 640, 360).WriteAsync(new([4, 5], 12345, [1, 2, 3]), default);
         stream.Position = 0;
-        await CaptureWorkerHandshake.ReadReadyAsync(stream, 640, 360, "h264", default);
+        var (width, height) = await CaptureWorkerHandshake.ReadReadyAsync(stream, proposedWidth, 360, "h264", default,
+            allowDifferentDimensions: original);
+        Assert.Equal((640, 360), (width, height));
         Assert.Equal(16, stream.Position);
-        var reader = new FfmpegPacketReader(stream, 640, 360);
+        var reader = new FfmpegPacketReader(stream, width, height);
         await reader.InitializeAsync(default);
         var frame = await reader.ReadAsync(default);
         Assert.Equal(12345, frame.PtsUs);
@@ -305,6 +309,20 @@ public sealed class CaptureWorkerHandshakeTests
         stream.Position = 0;
         await Assert.ThrowsAsync<ProtocolException>(() =>
             CaptureWorkerHandshake.ReadReadyAsync(stream, revision ? 640 : 638, 360, "h264", default));
+    }
+
+    [Theory]
+    [InlineData(639, "h264")]
+    [InlineData(3842, "h264")]
+    [InlineData(640, "h265")]
+    public async Task OriginalReadyCannotChangeCodecOrUseAnInvalidRaster(int width, string codec)
+    {
+        using var stream = new MemoryStream();
+        await CaptureWorkerHandshake.WriteReadyAsync(stream, 640, 360, codec, default);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(stream.GetBuffer().AsSpan(4), width);
+        stream.Position = 0;
+        await Assert.ThrowsAsync<ProtocolException>(() =>
+            CaptureWorkerHandshake.ReadReadyAsync(stream, 1280, 720, "h264", default, allowDifferentDimensions: true));
     }
 
     [Fact]

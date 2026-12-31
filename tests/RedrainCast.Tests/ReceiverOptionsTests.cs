@@ -247,8 +247,6 @@ public sealed class ReceiverOptionsTests
         Assert.Equal(2000, options.GetProperty("videoQueueLimitMs").GetInt32());
         Assert.True(JsonSerializer.SerializeToElement(settings.Request("fake", new(true, VideoQueueLimitMs: 2000)))
             .GetProperty("receiverOptions").GetProperty("playbackStats").GetBoolean());
-        Assert.True(CaptureSettings.ParseInput("1920", "8", 60, "auto",
-            System.Globalization.CultureInfo.InvariantCulture, showPlaybackStatistics: true).Settings!.ShowPlaybackStatistics);
         var cast = new OutgoingCast(new(IPAddress.Loopback, 1, "legacy", false))
             .ApplyStatus("Receiver option unavailable: compatible receiver required").ApplyStatus("Streaming");
         Assert.Equal(OutgoingPhase.Casting, cast.Phase);

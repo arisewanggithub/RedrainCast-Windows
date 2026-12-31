@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -17,7 +16,10 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SyncVideoToAudio = false)
 {
     public const int CurrentRemoteLiveDisclosureRevision = 1;
+    public const int OriginalSize = 0;
+    public const int MaximumOutputDimension = 3840;
     private const int ReceiverQueueLimitMs = 2000;
+    private static readonly int[] SizePresets = [OriginalSize, 1280, 1920, 2560, MaximumOutputDimension];
 
     [JsonIgnore]
     public bool AllowRemoteLiveDiagnostics =>
@@ -32,6 +34,15 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
         };
 
     public static IReadOnlyList<int> FpsPresets { get; } = Array.AsReadOnly<int>([0, 15, 24, 25, 30, 48, 50, 60, 90, 120]);
+
+    public static bool IsOriginalSizeAvailable(int? sourceLongEdge) => sourceLongEdge is null or <= MaximumOutputDimension;
+
+    public static IEnumerable<int> SizeChoices(int saved, int selected, int? sourceLongEdge) =>
+        SizePresets.Append(saved).Append(selected).Distinct()
+            .Where(size => size == selected || (size == saved && !SizePresets.Contains(size)) || (size == OriginalSize
+                ? IsOriginalSizeAvailable(sourceLongEdge) : sourceLongEdge is null || size <= sourceLongEdge))
+            .Order();
+
     public ReceiverOptions SelectReceiverOptions(ReceiverOptionCapabilities capabilities) =>
         capabilities.Select(ShowPlaybackStatistics, EnableVideo, EnableAudio, ReceiverQueueLimitMs, ReceiverQueueLimitMs);
 
@@ -48,8 +59,10 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
         if (AudioCodec is not ("opus" or "raw"))
             throw new ArgumentException("Choose PCM or Opus.");
         if (!EnableVideo) return;
-        if (MaxSize is < 64 or > 3840 || MaxFps is < 0 or > 120 || VideoBitrate is < 100_000 or > 100_000_000)
-            throw new ArgumentException("Size must be 64-3840, FPS uncapped (0) or 1-120 and bitrate 100000-100000000 bits/s.");
+        if (MaxSize != OriginalSize && MaxSize is (< 64 or > MaximumOutputDimension))
+            throw new ArgumentException($"Size must be original (0) or 64-{MaximumOutputDimension}.");
+        if (MaxFps is < 0 or > 120 || VideoBitrate is < 100_000 or > 100_000_000)
+            throw new ArgumentException("FPS must be uncapped (0) or 1-120 and bitrate 100000-100000000 bits/s.");
         if (ReceiverOrientation is not ("auto" or "landscape" or "portrait"))
             throw new ArgumentException("Invalid receiver orientation.");
         if (VideoCodec is not ("h264" or "h265" or "av1")) throw new ArgumentException("Choose H.264, H.265 or AV1.");
@@ -102,29 +115,6 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
         return settings;
     }
 
-    public static CaptureInput ParseInput(string maximumDimension, string bitrateMbps, int? fps,
-        string receiverOrientation, CultureInfo culture, string videoCodec = "h264", bool enableAudio = false,
-        bool showPlaybackStatistics = false)
-    {
-        string? dimensionError = null, bitrateError = null, fpsError = null;
-        if (!int.TryParse(maximumDimension.Trim(), NumberStyles.None, culture, out var size) || size is < 64 or > 3840)
-            dimensionError = "Enter a whole number from 64 to 3840 pixels.";
-        const NumberStyles decimalStyle = NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingWhite |
-                                          NumberStyles.AllowTrailingWhite;
-        if (!decimal.TryParse(bitrateMbps, decimalStyle, culture, out var mbps) || mbps is < 0.1m or > 100m)
-            bitrateError = $"Enter a bitrate from {0.1m.ToString(culture)} to 100 Mbps.";
-        else if (mbps * 1_000_000 != decimal.Truncate(mbps * 1_000_000))
-            bitrateError = "Bitrate must represent a whole number of bits/s (up to six fractional digits in Mbps).";
-        if (fps is null or < 0 or > 120) fpsError = "Choose Uncapped or an FPS cap from 1 to 120.";
-        CaptureSettings? settings = null;
-        if (dimensionError == null && bitrateError == null && fpsError == null)
-        {
-            settings = new(size, fps!.Value, (int)(mbps * 1_000_000), enableAudio, receiverOrientation, videoCodec, showPlaybackStatistics);
-            settings.Validate();
-        }
-        return new(settings, dimensionError, bitrateError, fpsError);
-    }
-
     internal static int AudioBitrateForCodec(string codec) => codec switch
     {
         "opus" => 256_000,
@@ -160,13 +150,14 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
         return request;
     }
 
-    public sealed record CaptureInput(CaptureSettings? Settings, string? DimensionError, string? BitrateError, string? FpsError);
-
     public (int Width, int Height) OutputSize(int width, int height)
     {
         Validate();
         if (width <= 0 || height <= 0) throw new ArgumentException("Invalid capture dimensions.");
-        var scale = Math.Min(1.0, (double)MaxSize / Math.Max(width, height));
+        var sourceLongEdge = Math.Max(width, height);
+        if (MaxSize == OriginalSize && !IsOriginalSizeAvailable(sourceLongEdge))
+            throw new ArgumentException($"Original size exceeds the {MaximumOutputDimension} px limit. Choose a size cap in Sharing settings.");
+        var scale = MaxSize == OriginalSize ? 1.0 : Math.Min(1.0, (double)MaxSize / sourceLongEdge);
         return (Math.Max(2, (int)(width * scale) & ~1), Math.Max(2, (int)(height * scale) & ~1));
     }
 }

@@ -43,19 +43,18 @@ public sealed class LocalizationWiringTests
     }
 
     [Fact]
-    public void OpenDialogsRefreshLabelsWithoutReplacingInputsOrTheirParsingCulture()
+    public void OpenDialogsRefreshLabelsWithoutResettingSelections()
     {
         var main = Source("MainWindow.xaml");
         var begin = main.IndexOf("private async Task ShowSharingSettingsAsync()", StringComparison.Ordinal);
         var end = main.IndexOf("private void LoadSettings()", begin, StringComparison.Ordinal);
         var settings = main[begin..end];
-        Assert.Contains("var editCulture = strings.Culture;", settings);
-        Assert.Contains("receiverOrientation, editCulture, videoCodec", settings);
         Assert.Contains("using var labels = strings.Bind(RefreshSettingsLabels);", settings);
         var refresh = settings[settings.IndexOf("void RefreshSettingsLabels()", StringComparison.Ordinal)..
             settings.IndexOf("using var labels", StringComparison.Ordinal)];
-        Assert.DoesNotContain("size.Text =", refresh);
-        Assert.DoesNotContain("bitrate.Text =", refresh);
+        Assert.Contains("RefreshSizeLabels();", refresh);
+        Assert.DoesNotContain("size.SelectedValue =", refresh);
+        Assert.DoesNotContain("bitrate.SelectedValue =", refresh);
         Assert.Contains("var selectedIndex = orientation.SelectedIndex;", refresh);
         Assert.Contains("orientation.SelectedIndex = selectedIndex;", refresh);
         Assert.DoesNotContain("mode.ItemsSource =", refresh);
@@ -71,7 +70,7 @@ public sealed class LocalizationWiringTests
     {
         var proof = Source("LocalizationSelfTest");
         Assert.Contains("fps.SelectedValue = 120;", proof);
-        Assert.Contains("fps.SelectedValue is not int cap || cap != 120", proof);
+        Assert.Contains("fps.SelectedValue is not 120", proof);
         Assert.DoesNotContain("fps.SelectedItem = 120;", proof);
         Assert.DoesNotContain("fps.SelectedItem is not int cap", proof);
         Assert.Contains("Input<ComboBox>(\"CastingModeInput\")", proof);
