@@ -10,13 +10,14 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
     bool EnableAudio = false, string ReceiverOrientation = "auto", string VideoCodec = "h264",
     bool ShowPlaybackStatistics = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HdrVideoFormat? VideoColor = null,
-    bool EnableVideo = true, int VideoQueueLimitMs = 250, int AudioQueueLimitMs = 250,
+    bool EnableVideo = true,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AllowRemoteLiveTelemetry = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int RemoteLiveDisclosureRevision = 0,
     string AudioCodec = "opus", int AudioBitrate = 192_000,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SyncVideoToAudio = false)
 {
     public const int CurrentRemoteLiveDisclosureRevision = 1;
+    private const int ReceiverQueueLimitMs = 2000;
 
     [JsonIgnore]
     public bool AllowRemoteLiveDiagnostics =>
@@ -31,7 +32,10 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
         };
 
     public static IReadOnlyList<int> FpsPresets { get; } = Array.AsReadOnly<int>([0, 15, 24, 25, 30, 48, 50, 60, 90, 120]);
-    public static IReadOnlyList<int> QueueLimitPresets { get; } = Array.AsReadOnly<int>([250, 500, 750, 1000, 2000]);
+    public ReceiverOptions SelectReceiverOptions(ReceiverOptionCapabilities capabilities) =>
+        capabilities.Select(ShowPlaybackStatistics, EnableVideo, EnableAudio, ReceiverQueueLimitMs, ReceiverQueueLimitMs);
+
+    internal ReceiverOptions QueueOptions => SelectReceiverOptions(ReceiverOptionCapabilities.Implemented with { PlaybackStats = false });
 
     // Positive media-type hint, never a replacement for the uncapped capture limit.
     [JsonIgnore]
@@ -41,8 +45,6 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
     {
         if (!EnableVideo && !EnableAudio)
             throw new ArgumentException("Enable video, audio, or both before sending.");
-        if (!ReceiverOptionProtocol.IsQueueLimit(VideoQueueLimitMs) || !ReceiverOptionProtocol.IsQueueLimit(AudioQueueLimitMs))
-            throw new ArgumentException("Queue limits must be 250, 500, 750, 1000 or 2000 ms.");
         if (EnableAudio && (AudioCodec is not ("aac" or "opus" or "raw") ||
             (AudioCodec == "raw" ? AudioBitrate <= 0 : AudioBitrate is < 16_000 or > 512_000)))
             throw new ArgumentException("Choose PCM, AAC or Opus; AAC and Opus require a bitrate from 16000 to 512000 bits/s, and PCM requires a positive saved bitrate.");
@@ -153,9 +155,10 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
                 ("encoder", EnableAudio ? AudioCodec switch { "aac" => "aac", "opus" => "libopus", _ => "" } : ""),
                 ("bitrate", EnableAudio && AudioCodec != "raw" ? AudioBitrate : 1_536_000),
                 ("source", "output"), ("codecOptions", ""))));
-        var options = effectiveOptions ?? new ReceiverOptions(false,
-            EnableVideo ? VideoQueueLimitMs : null, EnableAudio ? AudioQueueLimitMs : null);
-        ReceiverOptionProtocol.RequireTracks(options, EnableVideo, EnableAudio);
+        var queueOptions = QueueOptions;
+        var options = effectiveOptions ?? queueOptions;
+        if (options.VideoQueueLimitMs != queueOptions.VideoQueueLimitMs || options.AudioQueueLimitMs != queueOptions.AudioQueueLimitMs)
+            throw new FormatException("Windows sender requires a 2000 ms receiver queue limit for each enabled track only.");
         request["receiverOptions"] = ReceiverOptionProtocol.WireValue(options);
         if (EnableVideo && EnableAudio) request["videoClock"] = SyncVideoToAudio
             ? VideoClockProtocol.WindowsEstimatedSelection : TrackNegotiation.IndependentVideoClock;

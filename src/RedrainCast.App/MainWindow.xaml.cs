@@ -966,16 +966,6 @@ public sealed partial class MainWindow : Window
             SelectedValuePath = nameof(ComboBoxItem.Tag), SelectedValue = !settings.EnableVideo ? 1 : settings.EnableAudio ? 2 : 0,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
-        ComboBox QueueLimit(int selected) => new()
-        {
-            ItemsSource = CaptureSettings.QueueLimitPresets.Select(limit => new ComboBoxItem { Tag = limit }).ToArray(),
-            SelectedValuePath = nameof(ComboBoxItem.Tag), SelectedValue = selected,
-            HorizontalAlignment = HorizontalAlignment.Stretch, FlowDirection = FlowDirection.LeftToRight
-        };
-        var videoQueue = QueueLimit(settings.VideoQueueLimitMs);
-        var audioQueue = QueueLimit(settings.AudioQueueLimitMs);
-        videoQueue.Name = "VideoQueueLimitInput";
-        audioQueue.Name = "AudioQueueLimitInput";
         var audioHint = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var playbackStats = new CheckBox { IsChecked = settings.ShowPlaybackStatistics };
         var syncVideoToAudio = new CheckBox { Name = "SyncVideoToAudioInput", IsChecked = settings.SyncVideoToAudio };
@@ -1007,10 +997,10 @@ public sealed partial class MainWindow : Window
             Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
         var videoGroup = new StackPanel { Name = "VideoSettingsGroup", Spacing = 12 };
         var audioGroup = new StackPanel { Name = "AudioSettingsGroup", Spacing = 12 };
-        foreach (var element in new FrameworkElement[] { videoHeading, codec, size, fps, bitrate, orientation, videoQueue,
+        foreach (var element in new FrameworkElement[] { videoHeading, codec, size, fps, bitrate, orientation,
             playbackStats, syncVideoToAudio, syncVideoToAudioHint })
             videoGroup.Children.Add(element);
-        foreach (var element in new FrameworkElement[] { audioHeading, audioCodec, audioBitrate, audioQueue, audioHint })
+        foreach (var element in new FrameworkElement[] { audioHeading, audioCodec, audioBitrate, audioHint })
             audioGroup.Children.Add(element);
         var remoteLive = new CheckBox { Name = "RemoteLiveTelemetryInput", IsChecked = settings.AllowRemoteLiveTelemetry };
         var remoteLiveWarning = new TextBlock { TextWrapping = TextWrapping.Wrap };
@@ -1056,11 +1046,6 @@ public sealed partial class MainWindow : Window
             var selectedIndex = orientation.SelectedIndex;
             orientation.ItemsSource = new[] { L("Auto"), L("Landscape"), L("Portrait") };
             orientation.SelectedIndex = selectedIndex;
-            videoQueue.Header = InputHeader("VideoQueueLimit");
-            audioQueue.Header = InputHeader("AudioQueueLimit");
-            foreach (var queue in new[] { videoQueue, audioQueue })
-                foreach (var item in queue.Items.Cast<ComboBoxItem>())
-                    item.Content = L("QueueLimitValue", ((int)item.Tag).ToString(strings.Culture));
             UpdateAudioHint();
             playbackStats.Content = L("ShowStatistics");
             syncVideoToAudio.Content = L("SyncVideoToAudio");
@@ -1110,14 +1095,13 @@ public sealed partial class MainWindow : Window
         {
             var videoEnabled = mode.SelectedIndex is 0 or 2;
             var audioEnabled = mode.SelectedIndex is 1 or 2;
-            foreach (var element in new Control[] { size, fps, bitrate, codec, orientation, videoQueue })
+            foreach (var element in new Control[] { size, fps, bitrate, codec, orientation })
                 element.IsEnabled = videoEnabled;
             videoGroup.Visibility = videoEnabled ? Visibility.Visible : Visibility.Collapsed;
             audioGroup.Visibility = audioEnabled ? Visibility.Visible : Visibility.Collapsed;
             audioCodec.IsEnabled = audioEnabled;
             audioBitrate.IsEnabled = audioEnabled && audioCodec.SelectedValue is not "raw";
             audioBitrate.Visibility = audioCodec.SelectedValue is "raw" ? Visibility.Collapsed : Visibility.Visible;
-            audioQueue.IsEnabled = audioEnabled;
             playbackStats.IsEnabled = videoEnabled;
             syncVideoToAudio.IsEnabled = videoEnabled && audioEnabled;
             audioHint.Visibility = audioEnabled ? Visibility.Visible : Visibility.Collapsed;
@@ -1224,11 +1208,7 @@ public sealed partial class MainWindow : Window
                 next = next with
                 {
                     AudioCodec = selectedAudioCodec, AudioBitrate = selectedAudioBitrate,
-                    SyncVideoToAudio = syncVideoToAudio.IsChecked == true,
-                    VideoQueueLimitMs = videoEnabled ? videoQueue.SelectedValue is int videoLimit
-                        ? videoLimit : throw new UiActionException("QueueLimitValidation") : settings.VideoQueueLimitMs,
-                    AudioQueueLimitMs = audioEnabled ? audioQueue.SelectedValue is int audioLimit
-                        ? audioLimit : throw new UiActionException("QueueLimitValidation") : settings.AudioQueueLimitMs
+                    SyncVideoToAudio = syncVideoToAudio.IsChecked == true
                 };
                 next = remoteConsent.Apply(next);
                 next.Validate();
@@ -1396,8 +1376,8 @@ public sealed partial class MainWindow : Window
             if (currentDialog?.Content is not ScrollViewer { Content: StackPanel settingsPanel } ||
                 !SharingSettingsInputs(settingsPanel).OfType<ComboBox>().Select(combo => combo.Name)
                     .SequenceEqual(new[] { "CastingModeInput", "VideoCodecInput", "VideoFpsInput", "VideoBitrateInput",
-                        "ReceiverOrientationInput", "VideoQueueLimitInput", "AudioCodecInput", "AudioQueueLimitInput" }))
-                throw new InvalidOperationException("Sharing settings lost the casting mode, FPS, codec, orientation or queue controls, or expose a transport selector.");
+                        "ReceiverOrientationInput", "AudioCodecInput" }))
+                throw new InvalidOperationException("Sharing settings must expose only the expected casting, codec, FPS, bitrate and orientation selectors.");
             var inputs = SharingSettingsInputs(settingsPanel).ToArray();
             var fpsChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "VideoFpsInput");
             var bitrateChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "VideoBitrateInput");
@@ -1407,22 +1387,11 @@ public sealed partial class MainWindow : Window
             var syncChoice = inputs.OfType<CheckBox>().Single(input => input.Name == "SyncVideoToAudioInput");
             if (syncChoice.IsChecked != false || syncChoice.IsEnabled)
                 throw new InvalidOperationException("Video-to-audio sync must default off and be ineligible for a single track.");
-            var videoQueueChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "VideoQueueLimitInput");
-            var audioQueueChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "AudioQueueLimitInput");
             var videoGroup = settingsPanel.Children.OfType<StackPanel>().Single(group => group.Name == "VideoSettingsGroup");
             var audioGroup = settingsPanel.Children.OfType<StackPanel>().Single(group => group.Name == "AudioSettingsGroup");
             if (!videoGroup.Children.OfType<CheckBox>().Any(input => input.Name == "SyncVideoToAudioInput") ||
                 !videoGroup.Children.OfType<TextBlock>().Any(input => input.Name == "SyncVideoToAudioHint"))
                 throw new InvalidOperationException("Video-to-audio sync and its hint must appear inside the Video settings section.");
-            foreach (var queue in new[] { videoQueueChoice, audioQueueChoice })
-            {
-                if (queue.SelectedValue is not 250 ||
-                    !queue.Items.Cast<ComboBoxItem>().Select(item => (int)item.Tag).SequenceEqual(new[] { 250, 500, 750, 1000, 2000 }))
-                    throw new InvalidOperationException("Each queue dropdown must offer the existing presets and 2000 ms, with 250 ms selected by default.");
-                queue.SelectedValue = 2000;
-                if (queue.SelectedValue is not 2000)
-                    throw new InvalidOperationException("The queue dropdown could not select 2000 ms.");
-            }
             if (audioCodecChoice.SelectedValue is not "opus" || audioBitrateInput.Text != 192.ToString(strings.Culture) ||
                 !audioCodecChoice.Items.Cast<ComboBoxItem>().Select(item => (string)item.Tag).SequenceEqual(new[] { "opus", "aac", "raw" }))
                 throw new InvalidOperationException("Audio must offer Opus by default, AAC and PCM, with 192 kbps for encoded audio.");
@@ -1445,7 +1414,6 @@ public sealed partial class MainWindow : Window
                 if (videoGroup.Visibility != (selectedMode is 0 or 2 ? Visibility.Visible : Visibility.Collapsed) ||
                     audioGroup.Visibility != (selectedMode is 1 or 2 ? Visibility.Visible : Visibility.Collapsed) ||
                     audioCodecChoice.SelectedValue is not "aac" || audioBitrateInput.Text != "128" ||
-                    videoQueueChoice.SelectedValue is not 2000 || audioQueueChoice.SelectedValue is not 2000 ||
                     syncChoice.IsChecked != true || syncChoice.IsEnabled != (selectedMode == 2))
                     throw new InvalidOperationException("Disabled track settings must be hidden without losing unsaved audio preferences.");
             }
@@ -1468,7 +1436,7 @@ public sealed partial class MainWindow : Window
             if (settings.SyncVideoToAudio)
                 throw new InvalidOperationException("Closing settings without saving must not apply the video-to-audio sync draft.");
             settings = settings with { MaxFps = 47, VideoBitrate = 1_500_000, AudioCodec = "aac", AudioBitrate = 128_000,
-                VideoQueueLimitMs = 2000, AudioQueueLimitMs = 2000, SyncVideoToAudio = true };
+                SyncVideoToAudio = true };
             await OpenDialogAsync();
             if (currentDialog?.Content is not ScrollViewer { Content: StackPanel legacySettingsPanel } ||
                 SharingSettingsInputs(legacySettingsPanel).OfType<ComboBox>().Single(combo => combo.Name == "VideoFpsInput") is not { IsEditable: false, SelectedValue: int legacyFps } legacyFpsChoice ||
@@ -1478,9 +1446,6 @@ public sealed partial class MainWindow : Window
             var savedInputs = SharingSettingsInputs(legacySettingsPanel).ToArray();
             if (savedInputs.OfType<CheckBox>().Single(input => input.Name == "SyncVideoToAudioInput").IsChecked != true)
                 throw new InvalidOperationException("Opening settings must preserve the saved video-to-audio sync preference.");
-            if (savedInputs.OfType<ComboBox>().Single(combo => combo.Name == "VideoQueueLimitInput").SelectedValue is not 2000 ||
-                savedInputs.OfType<ComboBox>().Single(combo => combo.Name == "AudioQueueLimitInput").SelectedValue is not 2000)
-                throw new InvalidOperationException("Opening settings must preserve both saved 2000 ms queue selections.");
             var legacyBitrate = savedInputs.OfType<ComboBox>().Single(combo => combo.Name == "VideoBitrateInput");
             if (legacyBitrate.SelectedValue is not 1_500_000 ||
                 !legacyBitrate.Items.Cast<ComboBoxItem>().Select(item => (int)item.Tag)
@@ -1504,7 +1469,7 @@ public sealed partial class MainWindow : Window
             if (rawBitrate.Visibility != Visibility.Visible || rawBitrate.Text != 128.ToString(strings.Culture))
                 throw new InvalidOperationException("Switching from PCM must restore the saved compressed bitrate without substituting the PCM wire rate.");
             await CloseDialogAsync();
-            return "Settings group video/audio and hide disabled tracks without losing input; audio defaults to Opus/192 kbps, offers AAC and PCM and retains saved choices; FPS defaults to Uncapped, allows 120 and preserves saved custom caps; both queue dropdowns offer and retain 2000 ms.";
+            return "Settings group video/audio and hide disabled tracks without losing input; audio defaults to Opus/192 kbps, offers AAC and PCM and retains saved choices; FPS defaults to Uncapped, allows 120 and preserves saved custom caps.";
         }
         finally
         {

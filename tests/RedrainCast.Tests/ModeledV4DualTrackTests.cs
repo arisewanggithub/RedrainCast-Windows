@@ -26,7 +26,7 @@ public sealed class ModeledV4DualTrackTests
             receiver.Start(false);
             await using var reports = new TelemetryReportWorker(new(directory.FullName));
             var run = new SenderSession(reports).RunAsync(new(IPAddress.Loopback, receiver.Port, "Modeled telemetry", false),
-                new(MaxSize: 640, MaxFps: 60, EnableAudio: true, VideoQueueLimitMs: 250, AudioQueueLimitMs: 250,
+                new(MaxSize: 640, MaxFps: 60, EnableAudio: true,
                     AudioCodec: "raw"),
                 new ModeledVideo(), _ => { }, stop.Token, new ModeledAudio());
             try
@@ -74,7 +74,7 @@ public sealed class ModeledV4DualTrackTests
         var states = Channel.CreateUnbounded<string>();
         var observedStates = new ConcurrentQueue<string>();
         var run = new SenderSession().RunAsync(new(IPAddress.Loopback, receiver.Port, "Modeled V4", false),
-            new(MaxSize: 640, MaxFps: 60, EnableAudio: true, VideoQueueLimitMs: 250, AudioQueueLimitMs: 250,
+            new(MaxSize: 640, MaxFps: 60, EnableAudio: true,
                 AudioCodec: "raw"),
             video, state => { observedStates.Enqueue(state); states.Writer.TryWrite(state); }, stop.Token, audio);
 
@@ -125,7 +125,7 @@ public sealed class ModeledV4DualTrackTests
             Assert.Equal(60, request.FramesPerSecond);
             Assert.True(request.IndependentVideoClock);
             Assert.Equal(new[] { 1u, 2u }, request.Tracks);
-            Assert.Equal(new ReceiverOptions(false, 250, 250), request.EffectiveOptions);
+            Assert.Equal(new ReceiverOptions(false, 2000, 2000), request.EffectiveOptions);
             Assert.Equal(1, playback.Opens);
             Assert.Equal(1, playback.VideoWorkerEntries);
             Assert.Equal(1, playback.AudioWorkerEntries);

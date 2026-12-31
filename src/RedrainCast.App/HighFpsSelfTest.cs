@@ -63,11 +63,10 @@ public sealed partial class MainWindow
                         throw new IOException("Native recovery support was not negotiated.");
                     if (!JsonObject.Boolean(hello.Object(), "uncappedFps"))
                         throw new IOException("Uncapped FPS support was not advertised.");
-                    var options = ReceiverOptionProtocol.Capabilities(hello.Object())
-                        .Select(false, true, false, 250, 250);
+                    var settings = new RedrainCast.Send.Core.CaptureSettings(MaxSize: 640, MaxFps: sourceFps, EnableAudio: false);
+                    var options = settings.SelectReceiverOptions(ReceiverOptionProtocol.Capabilities(hello.Object()));
                     phase = $"{fps} session request";
-                    var request = new RedrainCast.Send.Core.CaptureSettings(MaxSize: 640, MaxFps: sourceFps, EnableAudio: false)
-                        .Request("Generated H.264 key picture", options);
+                    var request = settings.Request("Generated H.264 key picture", options);
                     request["video"]!["maxFps"] = fps;
                     await protocol.SendAsync(Packet.Control(PacketType.SessionRequest, session,
                         request), deadline.Token);

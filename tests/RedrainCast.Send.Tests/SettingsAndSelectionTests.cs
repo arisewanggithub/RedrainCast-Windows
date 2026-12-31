@@ -308,20 +308,24 @@ public sealed class SettingsAndSelectionTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public void SelectedTracksAndQueueLimitsPersistAndOnlyEnabledTracksHaveReceiverOptions(bool video, bool audio)
+    public void LegacyQueuePreferencesAreIgnoredAndOnlyEnabledTracksRequestTwoSeconds(bool video, bool audio)
     {
-        var settings = new CaptureSettings(EnableVideo: video, EnableAudio: audio,
-            VideoQueueLimitMs: 500, AudioQueueLimitMs: 750);
-        var saved = CaptureSettings.ReadSaved(JsonSerializer.Serialize(settings, CaptureSettingsJsonContext.Default.CaptureSettings));
-        Assert.Equal(settings, saved);
+        var saved = CaptureSettings.ReadSaved(JsonSerializer.Serialize(new
+        {
+            EnableVideo = video, EnableAudio = audio, VideoQueueLimitMs = 500, AudioQueueLimitMs = "obsolete"
+        }));
+        var persisted = JsonSerializer.SerializeToElement(saved, CaptureSettingsJsonContext.Default.CaptureSettings);
+        Assert.False(persisted.TryGetProperty("VideoQueueLimitMs", out _));
+        Assert.False(persisted.TryGetProperty("AudioQueueLimitMs", out _));
         var request = JsonSerializer.SerializeToElement(saved.Request("hardware"));
         Assert.Equal(video, request.GetProperty("video").GetProperty("enabled").GetBoolean());
         Assert.Equal(audio, request.GetProperty("audio").GetProperty("enabled").GetBoolean());
         var options = request.GetProperty("receiverOptions");
+        Assert.Equal(1, options.GetProperty("version").GetInt32());
         Assert.Equal(video, options.TryGetProperty("videoQueueLimitMs", out var videoLimit));
         Assert.Equal(audio, options.TryGetProperty("audioQueueLimitMs", out var audioLimit));
-        if (video) Assert.Equal(500, videoLimit.GetInt32());
-        if (audio) Assert.Equal(750, audioLimit.GetInt32());
+        if (video) Assert.Equal(2000, videoLimit.GetInt32());
+        if (audio) Assert.Equal(2000, audioLimit.GetInt32());
         Assert.Equal(video && audio, request.TryGetProperty("videoClock", out var clock));
         if (video && audio)
         {
@@ -331,25 +335,6 @@ public sealed class SettingsAndSelectionTests
 
         Assert.True(CaptureSettings.ReadSaved("{}").EnableVideo);
         Assert.False(CaptureSettings.ReadSaved("{}").EnableAudio);
-    }
-
-    [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public void TwoSecondSelectionsPersistAndUseExistingWireFields(bool video, bool audio)
-    {
-        Assert.Equal(new[] { 250, 500, 750, 1000, 2000 }, CaptureSettings.QueueLimitPresets);
-        var settings = new CaptureSettings(EnableVideo: video, EnableAudio: audio,
-            VideoQueueLimitMs: 2000, AudioQueueLimitMs: 2000);
-        var saved = CaptureSettings.ReadSaved(JsonSerializer.Serialize(settings, CaptureSettingsJsonContext.Default.CaptureSettings));
-        Assert.Equal(settings, saved);
-        var options = JsonSerializer.SerializeToElement(saved.Request("hardware")).GetProperty("receiverOptions");
-        Assert.Equal(1, options.GetProperty("version").GetInt32());
-        Assert.Equal(video, options.TryGetProperty("videoQueueLimitMs", out var videoLimit));
-        Assert.Equal(audio, options.TryGetProperty("audioQueueLimitMs", out var audioLimit));
-        if (video) Assert.Equal(2000, videoLimit.GetInt32());
-        if (audio) Assert.Equal(2000, audioLimit.GetInt32());
     }
 
     [Fact]
@@ -375,14 +360,13 @@ public sealed class SettingsAndSelectionTests
     }
 
     [Fact]
-    public void EmptyTrackSelectionAndInvalidSavedQueueLimitsFailClosed()
+    public void EmptyTrackSelectionAndLegacyQueueOverridesFailClosed()
     {
         Assert.Throws<ArgumentException>(() => new CaptureSettings(EnableVideo: false, EnableAudio: false).Validate());
         Assert.Throws<ArgumentException>(() => CaptureSettings.ReadSaved("""{"EnableVideo":false,"EnableAudio":false}"""));
-        Assert.Throws<ArgumentException>(() => new CaptureSettings(VideoQueueLimitMs: 249).Validate());
-        Assert.Throws<ArgumentException>(() => new CaptureSettings(EnableVideo: false, EnableAudio: true, AudioQueueLimitMs: 1001).Request(""));
         var settings = new CaptureSettings(EnableVideo: false, EnableAudio: true);
-        Assert.Throws<FormatException>(() => settings.Request("", new(VideoQueueLimitMs: 250, AudioQueueLimitMs: 250)));
+        Assert.Throws<FormatException>(() => settings.Request("", new(AudioQueueLimitMs: 250)));
+        Assert.Throws<FormatException>(() => settings.Request("", new(VideoQueueLimitMs: 2000, AudioQueueLimitMs: 2000)));
     }
 
     [Theory]

@@ -49,9 +49,10 @@ public sealed partial class MainWindow
                 !StreamRecovery.Negotiated(hello.Object(), acknowledgement: true) ||
                 !TrackNegotiation.Capability(hello.Object(), "videoClockVersion", offered: true, acknowledgement: true))
                 throw new IOException("GPU rotation and independent recovery were not negotiated.");
-            var options = ReceiverOptionProtocol.Capabilities(hello.Object()).Select(false, true, false, 250, 250);
+            var settings = new RedrainCast.Send.Core.CaptureSettings(MaxSize: 640, MaxFps: 30);
+            var options = settings.SelectReceiverOptions(ReceiverOptionProtocol.Capabilities(hello.Object()));
             await ReceiverWire.WriteAsync(control.GetStream(), Packet.Control(PacketType.SessionRequest, session,
-                new RedrainCast.Send.Core.CaptureSettings(MaxSize: 640, MaxFps: 30).Request("Synthetic hardware H.264", options)), timeout.Token);
+                settings.Request("Synthetic hardware H.264", options)), timeout.Token);
             var accepted = await ReadControlAsync(PacketType.SessionAccept);
             ReceiverOptionProtocol.RequireAcknowledgement(accepted.Object(), options);
             var token = JsonObject.Text(accepted.Object(), "mediaToken", 64);

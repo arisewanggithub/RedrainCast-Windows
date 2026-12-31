@@ -181,7 +181,7 @@ public sealed class HdrNegotiationTests
         Assert.Equal(MessageType.SessionRequest, request.Type);
         var acceptance = JsonData.Object(("tracks", JsonData.Value(new[] { 1, 2 })),
             ("mediaToken", new string('A', 64)),
-            ("receiverOptions", ReceiverOptionProtocol.WireValue(new(false, 250, 250))));
+            ("receiverOptions", ReceiverOptionProtocol.WireValue(new(false, 2000, 2000))));
         if (combinationAck) acceptance["optionalFeatures"] = VideoClockProtocol.WindowsCombinations.WireValue;
         if (colorAck) HdrVideoProtocol.AddFormat(acceptance, source.ColorFormat);
         await Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, request.Session, acceptance), limit.Token);
@@ -515,7 +515,7 @@ public sealed class HdrNegotiationTests
             if (!modern) Assert.False(request.Json().TryGetProperty("videoColor", out _));
             Assert.False(source.Started);
             var acceptance = JsonData.Object(("tracks", JsonData.Value(new[] { 1 })), ("mediaToken", new string('A', 64)));
-            acceptance["receiverOptions"] = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 250));
+            acceptance["receiverOptions"] = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 2000));
             if (modern) HdrVideoProtocol.AddFormat(acceptance, source.ColorFormat);
             await Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, request.Session, acceptance), timeout.Token);
             using var video = await AcceptMedia("video");
@@ -631,7 +631,7 @@ public sealed class HdrNegotiationTests
         Assert.Equal(MessageType.SessionRequest, request.Type);
         Assert.Equal(HdrVideoFormat.Sdr, HdrVideoProtocol.Format(request.Json()));
         Assert.True(request.Json().TryGetProperty("receiverOptions", out _));
-        Assert.Equal(250, request.Json().GetProperty("receiverOptions").GetProperty("videoQueueLimitMs").GetInt32());
+        Assert.Equal(2000, request.Json().GetProperty("receiverOptions").GetProperty("videoQueueLimitMs").GetInt32());
         if (finalRecovery) Assert.True(request.Json().GetProperty("receiverOptions").GetProperty("playbackStats").GetBoolean());
         await Wire.WriteAsync(finalPeer.GetStream(), Message.Control(MessageType.Reject, request.Session,
             new { code = "BUSY", message = "Final rejection" }), timeout.Token);
@@ -760,7 +760,7 @@ public sealed class HdrNegotiationTests
         var request = await Wire.ReadAsync(stream, timeout.Token);
         await Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, request.Session,
             JsonData.Object(("tracks", JsonData.Value(new[] { 1 })), ("mediaToken", new string('A', 64)),
-                ("receiverOptions", ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 250))))), timeout.Token);
+                ("receiverOptions", ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 2000))))), timeout.Token);
         var failure = await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(timeout.Token));
         Assert.IsType<ProtocolException>(failure.InnerException?.InnerException);
         Assert.False(source.Started);
@@ -790,7 +790,7 @@ public sealed class HdrNegotiationTests
         await Wire.WriteAsync(queued, Message.Control(MessageType.Ping, 0, new { nonce = int.MaxValue }), fixture.Token);
         var acceptance = JsonData.Object(("tracks", JsonData.Value(new[] { 1 })),
             ("mediaToken", new string('A', 64)),
-            ("receiverOptions", ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 250))));
+            ("receiverOptions", ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 2000))));
         HdrVideoProtocol.AddFormat(acceptance, fixture.Source.ColorFormat);
         await Wire.WriteAsync(queued, Message.Control(MessageType.SessionAccept, request.Session, acceptance), fixture.Token);
         await fixture.Stream.WriteAsync(queued.ToArray(), fixture.Token);

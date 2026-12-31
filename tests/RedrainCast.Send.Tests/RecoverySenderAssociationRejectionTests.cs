@@ -250,8 +250,8 @@ public sealed class RecoverySenderAssociationRejectionTests
             await SendAsync(MessageType.SessionAccept, new { tracks = new[] { channel == "video" ? 1 : 2 },
                 mediaToken = new string('A', 64),
                 receiverOptions = ReceiverOptionProtocol.WireValue(new(
-                    VideoQueueLimitMs: channel == "video" ? 250 : null,
-                    AudioQueueLimitMs: channel == "audio" ? 250 : null)) });
+                    VideoQueueLimitMs: channel == "video" ? 2000 : null,
+                    AudioQueueLimitMs: channel == "audio" ? 2000 : null)) });
                 var lane = await listener.AcceptTcpClientAsync(Limit.Token);
                 Lanes.Add(lane);
                 var hello = await Wire.ReadAsync(lane.GetStream(), Limit.Token);

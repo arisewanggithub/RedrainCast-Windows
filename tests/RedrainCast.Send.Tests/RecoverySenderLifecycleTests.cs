@@ -180,7 +180,7 @@ public sealed class RecoverySenderLifecycleTests
 
         public Message Acceptance() => Message.Control(MessageType.SessionAccept, session,
             new { tracks = new[] { 1, 2 }, mediaToken = new string('A', 64),
-                receiverOptions = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 250, AudioQueueLimitMs: 250)) });
+                receiverOptions = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 2000, AudioQueueLimitMs: 2000)) });
         public void CloseControl() => peers[0].Close();
         public void FailVideo(Exception error)
         {

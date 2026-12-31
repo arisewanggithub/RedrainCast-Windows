@@ -458,7 +458,7 @@ public sealed class SenderTelemetryCollectionTests(ITestOutputHelper output)
             Assert.False(request.Json().TryGetProperty("sessionTelemetry", out _));
             await Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, request.Session,
                 new { tracks = new[] { 2 }, mediaToken = new string('A', 64),
-                    receiverOptions = ReceiverOptionProtocol.WireValue(new(false, null, 250)) }), timeout.Token);
+                    receiverOptions = ReceiverOptionProtocol.WireValue(new(false, null, 2000)) }), timeout.Token);
             using var sound = await listener.AcceptTcpClientAsync(timeout.Token);
             await Attach(sound, request.Session, "audio", timeout.Token);
             Assert.Equal(MessageType.StreamConfig, (await Wire.ReadAsync(sound.GetStream(), timeout.Token)).Type);

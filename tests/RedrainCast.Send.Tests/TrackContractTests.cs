@@ -56,8 +56,7 @@ public sealed class TrackContractTests
         listener.Start();
         var audio = new Audio();
         var cast = new SenderSession().RunAsync(new(address, ((IPEndPoint)listener.LocalEndpoint).Port,
-            "Synthetic", false), new(EnableVideo: false, EnableAudio: true, AudioQueueLimitMs: 750,
-                AudioCodec: "raw"),
+            "Synthetic", false), new(EnableVideo: false, EnableAudio: true, AudioCodec: "raw"),
             null, _ => { }, stop.Token, audio);
         using var control = await listener.AcceptTcpClientAsync(limit.Token);
         var stream = control.GetStream();
@@ -98,9 +97,12 @@ public sealed class TrackContractTests
     }
 
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    public async Task AudioOnlyFailsBeforeAttachmentForMissingCapabilityOrChangedQueueEcho(bool audioAck, bool echo)
+    [InlineData(false, true, null, "audioOnlyVersion")]
+    [InlineData(true, false, null, "queue-limit")]
+    [InlineData(true, true, null, "echo")]
+    [InlineData(true, true, 250, "echo")]
+    public async Task AudioOnlyFailsBeforeAttachmentForMissingCapabilityOrInvalidQueueEcho(
+        bool audioAck, bool queueAck, int? echoedMs, string expectedError)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -112,16 +114,21 @@ public sealed class TrackContractTests
         using var control = await listener.AcceptTcpClientAsync(limit.Token);
         var stream = control.GetStream();
         await Wire.ReadAsync(stream, limit.Token);
-        await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0, Hello(true, audioAck)), limit.Token);
-        if (audioAck)
+        var hello = Hello(true, audioAck);
+        if (!queueAck)
+            hello["receiverOptions"] = new ReceiverOptionCapabilities(VideoQueueLimitMs: true).WireValue;
+        await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0, hello), limit.Token);
+        if (audioAck && queueAck)
         {
             var request = await Wire.ReadAsync(stream, limit.Token);
-            await Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, request.Session,
-                new { tracks = new[] { 2 }, mediaToken = new string('A', 64),
-                    receiverOptions = new { version = 1, audioQueueLimitMs = echo ? 250 : 500 } }), limit.Token);
+            Assert.Equal(MessageType.SessionRequest, request.Type);
+            var accept = JsonData.Object(("tracks", JsonData.Value(new[] { 2 })), ("mediaToken", new string('A', 64)));
+            if (echoedMs is int milliseconds)
+                accept["receiverOptions"] = ReceiverOptionProtocol.WireValue(new(AudioQueueLimitMs: milliseconds));
+            await Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, request.Session, accept), limit.Token);
         }
         var error = await Assert.ThrowsAsync<IOException>(() => cast.WaitAsync(limit.Token));
-        Assert.Contains(audioAck ? "echo" : "audioOnlyVersion", error.Message);
+        Assert.Contains(expectedError, error.Message);
         Assert.False(listener.Pending());
         Assert.False(audio.Started.Task.IsCompleted);
         Assert.True(audio.Disposed);

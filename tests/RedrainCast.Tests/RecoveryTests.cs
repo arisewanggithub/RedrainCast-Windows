@@ -876,7 +876,7 @@ public sealed class RecoveryTests
         var token = new string('A', 64);
         await RedrainCast.Send.Core.Wire.WriteAsync(stream, Message.Control(MessageType.SessionAccept, request.Session,
             new { tracks = enabledTracks, mediaToken = token,
-                receiverOptions = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 250)) }), timeout.Token);
+                receiverOptions = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 2000)) }), timeout.Token);
         using var video = await listener.AcceptTcpClientAsync(timeout.Token);
         var videoHello = await RedrainCast.Send.Core.Wire.ReadAsync(video.GetStream(), timeout.Token);
         Assert.Equal(MessageType.Hello, videoHello.Type);
@@ -1134,7 +1134,8 @@ public sealed class RecoveryTests
         public ReceiverOptionCapabilities ReceiverOptions { get; init; } = ReceiverOptionCapabilities.None;
         public bool SupportsStreamRecovery { get; init; } = true;
         public bool SupportsIndependentVideoClock => SupportsStreamRecovery;
-        public int StallMilliseconds { get; init; } = 900;
+        // Overflow the 2-second queue and outlast its bounded admission wait.
+        public int StallMilliseconds { get; init; } = 3000;
         public int KeyDecodeDelayMilliseconds { get; init; }
         public int FirstKeyProofDelayMilliseconds { get; init; }
         public int OpenDelayMilliseconds { get; init; }

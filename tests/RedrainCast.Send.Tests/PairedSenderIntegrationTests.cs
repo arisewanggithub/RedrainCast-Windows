@@ -54,7 +54,7 @@ public sealed class PairedSenderIntegrationTests
             Assert.Equal(offer.Session, request.Session);
             Assert.Equal(pair, request.Json().GetProperty("diagProxy").GetProperty("pairId").GetString());
             var acceptance = JsonData.Object(("tracks", JsonData.Value(new[] { 2 })), ("mediaToken", new string('A', 64)),
-                ("receiverOptions", ReceiverOptionProtocol.WireValue(new(false, null, 250))),
+                ("receiverOptions", ReceiverOptionProtocol.WireValue(new(false, null, 2000))),
                 ("diagProxy", JsonData.Object(("version", 2), ("pairId", pair),
                     ("armGeneration", offer.ArmGeneration.ToString()), ("laneToken", new string('a', 64)),
                     ("captureId", "receiver-capture"), ("clockId", "receiver-clock"))));
@@ -402,7 +402,7 @@ public sealed class PairedSenderIntegrationTests
                     (Action<string>)(_ => { }), 73L, client.GetStream(), null, null]);
             Set("pairedDiagnostics", Collector);
             Set("pairedClaim", Claim);
-            Set("effectiveOptions", new ReceiverOptions(false, withVideo ? 250 : null, 250));
+            Set("effectiveOptions", new ReceiverOptions(false, withVideo ? 2000 : null, 2000));
         }
 
         public void Set(string name, object value) =>

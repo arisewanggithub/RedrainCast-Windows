@@ -30,7 +30,7 @@ public sealed class RecoverySenderSetupCancellationTests
             ? Message.Control(MessageType.Reject, 1, new { code = "BUSY", message = "independent rejection" })
             : Message.Control(MessageType.SessionAccept, 1,
                 new { tracks = new[] { 1 }, mediaToken = new string(boundary == "invalid-acceptance" ? 'X' : 'A', 64),
-                    receiverOptions = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 250)) }),
+                    receiverOptions = ReceiverOptionProtocol.WireValue(new(VideoQueueLimitMs: 2000)) }),
             limit.Token);
         using var control = new BoundaryControlStream(client.Client, reply.ToArray(), boundary, stop);
         var source = new SetupSource();

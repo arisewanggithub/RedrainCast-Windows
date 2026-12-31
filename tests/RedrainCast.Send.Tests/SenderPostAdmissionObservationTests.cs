@@ -353,7 +353,7 @@ public sealed class SenderPostAdmissionObservationTests
             RecoverySender.RunWithIntakeObservationAsync(
                 new(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, "fixture", false),
                 new(), null, null, state ?? (_ => { }), 93, client.GetStream(), stop, null,
-                new ReceiverOptions(false, 250, null), telemetry,
+                new ReceiverOptions(false, 2000, null), telemetry,
                 directObserver: observer, directConnectionOrdinal: 7, intakeObservation: observation);
         internal async Task Accept(bool telemetry)
         {
