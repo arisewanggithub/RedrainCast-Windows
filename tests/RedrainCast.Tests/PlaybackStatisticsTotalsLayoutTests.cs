@@ -8,7 +8,7 @@ public sealed class PlaybackStatisticsTotalsLayoutTests
     private static string Source(string file) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", file + ".cs.txt"));
 
     [Fact]
-    public void PresentationStripUsesThreeBoundedWrappingColumnsWithoutGrowingTheEightRowBody()
+    public void PresentationStripUsesThreeBoundedWrappingColumnsWithTheVideoClockRow()
     {
         var layout = Source("PlaybackStatisticsLayout");
         var begin = layout.IndexOf("var presentation = StatisticsGrid(star, star, star);", StringComparison.Ordinal);
@@ -24,7 +24,7 @@ public sealed class PlaybackStatisticsTotalsLayoutTests
         Assert.DoesNotContain("GridLength.Auto", strip);
         Assert.Contains("group.Cells.Where(c => !PlaybackStatisticsDisplay.VideoPresentationFields.Contains(c.Field))", layout);
         Assert.Equal(3, RedrainCast.Receive.Core.PlaybackStatisticsDisplay.VideoPresentationFields.Length);
-        Assert.Equal(8, RedrainCast.Receive.Core.PlaybackStatisticsDisplay.VideoFields.Length - 3);
+        Assert.Equal(9, RedrainCast.Receive.Core.PlaybackStatisticsDisplay.VideoFields.Length - 3);
     }
 
     [Fact]

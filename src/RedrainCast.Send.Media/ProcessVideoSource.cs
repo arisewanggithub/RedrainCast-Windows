@@ -21,7 +21,8 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
     private Task? stderrTask, monitorTask, shutdownTask;
     private readonly List<Task> keyRequests = [];
     private bool retiring;
-    private Exception? resourceFailure;
+    private readonly CaptureWorkerFailure workerFailure = new();
+    private Exception? resourceFailure => workerFailure.Resource;
     private int started, processId;
     private bool childExited = true;
     private long packets, lastPts, maximumPrivateBytes;
@@ -89,59 +90,82 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
     public async IAsyncEnumerable<EncodedVideo> ReadFramesAsync([EnumeratorCancellation] CancellationToken token)
     {
         if (Interlocked.Exchange(ref started, 1) != 0) throw new InvalidOperationException("Process capture cannot be reused.");
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.Token, SourceClosed);
-        linked.Token.ThrowIfCancellationRequested();
+        Exception? primary = null;
+        var reader = ReadFramesCoreAsync(token).GetAsyncEnumerator(token);
         try
         {
-            if (RequiresStartCommand)
-            {
-                await PrepareAsync(linked.Token);
-                await inputGate.WaitAsync(linked.Token);
-                try
-                {
-                    ValidateSource();
-                    await process!.StandardInput.WriteLineAsync("start".AsMemory(), linked.Token);
-                    await process.StandardInput.FlushAsync(linked.Token);
-                    Interlocked.Exchange(ref captureStartedAt, Environment.TickCount64);
-                    diagnostic($"{Kind} START sent after receiver acceptance.");
-                }
-                finally { inputGate.Release(); }
-            }
-            else
-            {
-                StartProcess();
-                Interlocked.Exchange(ref captureStartedAt, Environment.TickCount64);
-            }
-            var reader = new FfmpegPacketReader(process!.StandardOutput.BaseStream, Width, Height);
-            await InitializeAsync(reader, linked.Token);
-            byte[] configuration = [];
             while (true)
             {
-                var frame = await ReadPacketAsync(reader, linked.Token);
-                if (configuration.Length == 0)
-                {
-                    configuration = VideoBitstream.Configuration(codec, frame.Configuration.Length > 0 ? frame.Configuration : frame.Data);
-                    VideoBitstream.ValidateConfiguration(codec, configuration, Width, Height, ColorFormat);
-                    if (!VideoBitstream.IsKeyFrame(codec, frame.Data, configuration))
-                        throw new ProtocolException($"{Kind} did not start with a real random-access picture.");
-                }
-                VideoBitstream.ValidateFrame(codec, frame.Data, configuration);
-                if (VideoBitstream.HasConfiguration(codec, frame.Data) &&
-                    !VideoBitstream.Configuration(codec, frame.Data).AsSpan().SequenceEqual(configuration))
-                    throw new ProtocolException($"{Kind} changed its fixed-format video configuration.");
-                firstTimestamp.TrySetResult(frame.PtsUs);
-                if (PacketCount < 8)
-                {
-                    var now = (long)((Int128)Stopwatch.GetTimestamp() * 1_000_000 / Stopwatch.Frequency);
-                    diagnostic($"{Kind} packet timing: ptsUs={frame.PtsUs}, readQpcUs={now}, ageUs={now - frame.PtsUs}");
-                }
-                Interlocked.Increment(ref packets);
-                Interlocked.Exchange(ref lastPacketAt, Environment.TickCount64);
-                Interlocked.Exchange(ref lastPts, frame.PtsUs);
-                yield return frame with { Configuration = configuration };
+                bool next;
+                try { next = await reader.MoveNextAsync(); }
+                catch (Exception error) { primary = error; throw; }
+                if (!next) break;
+                yield return reader.Current;
             }
         }
-        finally { await DisposeAsync(); }
+        finally
+        {
+            Exception? cleanup = null;
+            try { await reader.DisposeAsync(); }
+            catch (Exception error) { cleanup = error; }
+            try { await DisposeAsync(); }
+            catch (Exception error) { cleanup = workerFailure.ResolveCleanup(cleanup, error); }
+            var resolved = workerFailure.ResolveRetirement(primary, cleanup);
+            if (resolved is not null && !ReferenceEquals(resolved, primary)) throw resolved;
+        }
+    }
+
+    private async IAsyncEnumerable<EncodedVideo> ReadFramesCoreAsync([EnumeratorCancellation] CancellationToken token)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.Token, SourceClosed);
+        linked.Token.ThrowIfCancellationRequested();
+        if (RequiresStartCommand)
+        {
+            await PrepareAsync(linked.Token);
+            await inputGate.WaitAsync(linked.Token);
+            try
+            {
+                ValidateSource();
+                await process!.StandardInput.WriteLineAsync("start".AsMemory(), linked.Token);
+                await process.StandardInput.FlushAsync(linked.Token);
+                Interlocked.Exchange(ref captureStartedAt, Environment.TickCount64);
+                diagnostic($"{Kind} START sent after receiver acceptance.");
+            }
+            finally { inputGate.Release(); }
+        }
+        else
+        {
+            StartProcess();
+            Interlocked.Exchange(ref captureStartedAt, Environment.TickCount64);
+        }
+        var reader = new FfmpegPacketReader(process!.StandardOutput.BaseStream, Width, Height);
+        await InitializeAsync(reader, linked.Token);
+        byte[] configuration = [];
+        while (true)
+        {
+            var frame = await ReadPacketAsync(reader, linked.Token);
+            if (configuration.Length == 0)
+            {
+                configuration = VideoBitstream.Configuration(codec, frame.Configuration.Length > 0 ? frame.Configuration : frame.Data);
+                VideoBitstream.ValidateConfiguration(codec, configuration, Width, Height, ColorFormat);
+                if (!VideoBitstream.IsKeyFrame(codec, frame.Data, configuration))
+                    throw new ProtocolException($"{Kind} did not start with a real random-access picture.");
+            }
+            VideoBitstream.ValidateFrame(codec, frame.Data, configuration);
+            if (VideoBitstream.HasConfiguration(codec, frame.Data) &&
+                !VideoBitstream.Configuration(codec, frame.Data).AsSpan().SequenceEqual(configuration))
+                throw new ProtocolException($"{Kind} changed its fixed-format video configuration.");
+            firstTimestamp.TrySetResult(frame.PtsUs);
+            if (PacketCount < 8)
+            {
+                var now = (long)((Int128)Stopwatch.GetTimestamp() * 1_000_000 / Stopwatch.Frequency);
+                diagnostic($"{Kind} packet timing: ptsUs={frame.PtsUs}, readQpcUs={now}, ageUs={now - frame.PtsUs}");
+            }
+            Interlocked.Increment(ref packets);
+            Interlocked.Exchange(ref lastPacketAt, Environment.TickCount64);
+            Interlocked.Exchange(ref lastPts, frame.PtsUs);
+            yield return frame with { Configuration = configuration };
+        }
     }
 
     public ValueTask PrepareAsync(CancellationToken token)
@@ -177,17 +201,23 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
             ValidateSource();
             diagnostic($"{Kind} READY received; metadata and encoder initialized, capture has not started.");
         }
-        catch (OperationCanceledException) when (SourceClosed.IsCancellationRequested)
+        catch (OperationCanceledException error) when (SourceClosed.IsCancellationRequested)
         {
-            throw Failure(new IOException("The selected source closed while the capture worker was preparing."));
+            throw await WorkerFailureAsync(new IOException(
+                "The selected source closed while the capture worker was preparing.", error));
+        }
+        catch (OperationCanceledException error) when (workerFailure.HasFailure)
+        {
+            throw await WorkerFailureAsync(error);
         }
         catch (OperationCanceledException error) when (!token.IsCancellationRequested)
         {
-            throw Failure(resourceFailure ?? new TimeoutException("Capture worker preparation exceeded its separate 30-second bound.", error));
+            throw await WorkerFailureAsync(resourceFailure ??
+                new TimeoutException("Capture worker preparation exceeded its separate 30-second bound.", error));
         }
         catch (Exception error) when (error is IOException)
         {
-            throw Failure(error);
+            throw await WorkerFailureAsync(error);
         }
     }
 
@@ -224,8 +254,8 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
         }
         catch (Exception error) when (error is IOException or OperationCanceledException)
         {
-            if (token.IsCancellationRequested && resourceFailure is null) throw;
-            throw Failure(error);
+            if (token.IsCancellationRequested && !workerFailure.HasFailure) throw;
+            throw await WorkerFailureAsync(error);
         }
     }
 
@@ -240,15 +270,30 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
         }
         catch (Exception error) when (error is IOException or OperationCanceledException)
         {
-            if (token.IsCancellationRequested && resourceFailure is null) throw;
-            throw Failure(error);
+            if (token.IsCancellationRequested && !workerFailure.HasFailure) throw;
+            throw await WorkerFailureAsync(error);
         }
     }
 
-    private IOException Failure(Exception error)
+    private async Task<IOException> WorkerFailureAsync(Exception error)
     {
-        lock (gate) return new IOException($"{Kind} failed: {resourceFailure?.Message ?? error.Message}\n" +
-            $"{Statistics}\n{string.Join("\n", errors)}", resourceFailure ?? error);
+        if (RequiresStartCommand && (error is EndOfStreamException or OperationCanceledException ||
+            workerFailure.HasFailure) &&
+            stderrTask is { } diagnostics)
+        {
+            error = await workerFailure.AfterRetirementAsync(error, diagnostics);
+        }
+        return Failure(error);
+    }
+
+    protected virtual IOException Failure(Exception error)
+    {
+        lock (gate)
+        {
+            var resolved = workerFailure.Resolve(error);
+            return new IOException($"{Kind} failed: {resolved.Message}\n" +
+                $"{Statistics}\n{string.Join("\n", errors)}", resolved);
+        }
     }
 
     private async Task ReadStderrAsync(StreamReader stderr)
@@ -271,14 +316,17 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
                     line.Contains("stage=waiting for capture notification,", StringComparison.Ordinal) ? 1 : 0);
                 Interlocked.Exchange(ref lastCaptureReportAt, Environment.TickCount64);
             }
-            if (ForwardDiagnostics) diagnostic(line);
-            else if (line.Contains("MFT name:", StringComparison.Ordinal) ||
-                line.Contains("Error", StringComparison.OrdinalIgnoreCase) ||
-                line.Contains("non monoton", StringComparison.OrdinalIgnoreCase))
-                diagnostic($"{Kind}: {line}");
+            workerFailure.ObserveDiagnostic(line, RequiresStartCommand, () =>
+            {
+                if (ForwardDiagnostics) diagnostic(line);
+                else if (line.Contains("MFT name:", StringComparison.Ordinal) ||
+                    line.Contains("Error", StringComparison.OrdinalIgnoreCase) ||
+                    line.Contains("non monoton", StringComparison.OrdinalIgnoreCase))
+                    diagnostic($"{Kind}: {line}");
+            });
             if (line.Contains("non monoton", StringComparison.OrdinalIgnoreCase))
             {
-                Interlocked.CompareExchange(ref resourceFailure, new IOException($"{Kind} reported a timestamp error: {line}"), null);
+                workerFailure.RecordResource(new IOException($"{Kind} reported a timestamp error: {line}"));
                 lifetime.Cancel();
             }
         }
@@ -301,8 +349,8 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
                     var last = PacketCount == 0 ? captureStart : Interlocked.Read(ref lastPacketAt);
                     if (captureStart != 0 && !idle && now - last > 10_000)
                     {
-                        Interlocked.CompareExchange(ref resourceFailure,
-                            new TimeoutException($"Capture worker stopped producing video without a recent idle capture report. {Statistics}"), null);
+                        workerFailure.RecordResource(
+                            new TimeoutException($"Capture worker stopped producing video without a recent idle capture report. {Statistics}"));
                         lifetime.Cancel();
                         return;
                     }
@@ -310,7 +358,7 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
                 var memory = child.PrivateMemorySize64;
                 Interlocked.Exchange(ref maximumPrivateBytes, Math.Max(Interlocked.Read(ref maximumPrivateBytes), memory));
                 if (memory <= privateMemoryLimit) continue;
-                Interlocked.CompareExchange(ref resourceFailure, new IOException($"{Kind} exceeded its {privateMemoryLimit / 1024 / 1024} MiB private-memory guard."), null);
+                workerFailure.RecordResource(new IOException($"{Kind} exceeded its {privateMemoryLimit / 1024 / 1024} MiB private-memory guard."));
                 lifetime.Cancel();
                 return;
             }
@@ -318,7 +366,7 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            Interlocked.CompareExchange(ref resourceFailure, new IOException($"{Kind} process monitoring failed: {error.Message}", error), null);
+            workerFailure.RecordResource(new IOException($"{Kind} process monitoring failed: {error.Message}", error));
             lifetime.Cancel();
         }
     }
@@ -335,15 +383,11 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
     private async Task ShutdownAsync()
     {
         lifetime.Cancel();
-        if (process is null)
-        {
-            await RetireKeyRequestsAsync();
-            job?.Dispose(); lifetime.Dispose(); return;
-        }
+        Exception? failure = null;
+        var forcedTermination = false;
         try
         {
-            var forcedTermination = false;
-            if (ProcessId != 0 && !process.HasExited)
+            if (process is not null && ProcessId != 0 && !process.HasExited)
             {
                 try
                 {
@@ -357,7 +401,10 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
                     finally { inputGate.Release(); }
                 }
                 catch (Exception error) when (error is IOException or OperationCanceledException)
-                { diagnostic($"{Kind} stop input failed: {error.Message}"); }
+                {
+                    workerFailure.ObserveDiagnostic("", false,
+                        () => diagnostic($"{Kind} stop input failed: {error.Message}"));
+                }
                 using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(2));
                 try { await process.WaitForExitAsync(stop.Token); }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -374,38 +421,54 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
                     using var killed = new CancellationTokenSource(TimeSpan.FromSeconds(2));
                     await process.WaitForExitAsync(killed.Token);
                     if (forcedTermination)
-                        diagnostic($"{Kind} required termination after its bounded Stop grace period.");
+                        workerFailure.ObserveDiagnostic("", false,
+                            () => diagnostic($"{Kind} required termination after its bounded Stop grace period."));
                 }
             }
             if (monitorTask is not null) await monitorTask;
+        }
+        catch (Exception error) { failure = error; }
+        try
+        {
             if (stderrTask is not null) await stderrTask.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        catch (Exception error) { failure = workerFailure.ResolveCleanup(failure, error); }
+        try
+        {
             if (readinessRead is not null)
             {
                 try { await readinessRead.WaitAsync(TimeSpan.FromSeconds(2)); }
                 catch (Exception error) when (lifetime.IsCancellationRequested &&
                     error is IOException or OperationCanceledException)
-                { diagnostic($"{Kind} preparation pipe retired: {error.Message}"); }
+                {
+                    workerFailure.ObserveDiagnostic("", false,
+                        () => diagnostic($"{Kind} preparation pipe retired: {error.Message}"));
+                }
             }
-            if (ProcessId != 0 && !forcedTermination && process.HasExited && process.ExitCode != 0)
+            if (process is not null && ProcessId != 0 && !forcedTermination && process.HasExited && process.ExitCode != 0)
                 throw Failure(new IOException($"{Kind} exited with exit code {process.ExitCode} during shutdown."));
         }
+        catch (Exception error) { failure = workerFailure.ResolveCleanup(failure, error); }
+        try
+        {
+            // Cancellation/child exit must retire real input operations before disposing their handles.
+            await RetireKeyRequestsAsync();
+            childExited = process is null || ProcessId == 0 || process.HasExited;
+            process?.Dispose();
+        }
+        catch (Exception error) { failure = workerFailure.ResolveCleanup(failure, error); }
         finally
         {
-            try
-            {
-                // Cancellation/child exit must retire real input operations before disposing their handles.
-                await RetireKeyRequestsAsync();
-                childExited = ProcessId == 0 || process.HasExited;
-                process.Dispose();
-            }
+            try { job?.Dispose(); }
+            catch (Exception error) { failure = workerFailure.ResolveCleanup(failure, error); }
             finally
             {
-                job?.Dispose();
                 lifetime.Dispose();
-                diagnostic($"{Kind} stopped: {Statistics}");
+                workerFailure.ObserveDiagnostic("", false, () => diagnostic($"{Kind} stopped: {Statistics}"));
             }
         }
-
+        var resolved = workerFailure.ResolveRetirement(failure, null);
+        if (resolved is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(resolved).Throw();
     }
 
     private async Task RetireKeyRequestsAsync()
@@ -413,6 +476,9 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
         Task[] requests;
         lock (gate) requests = keyRequests.ToArray();
         try { await Task.WhenAll(requests); }
-        catch (Exception error) { diagnostic($"{Kind} key input retired: {error.Message}"); }
+        catch (Exception error)
+        {
+            workerFailure.ObserveDiagnostic("", false, () => diagnostic($"{Kind} key input retired: {error.Message}"));
+        }
     }
 }

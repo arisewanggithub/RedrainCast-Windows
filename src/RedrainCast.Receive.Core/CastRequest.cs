@@ -5,13 +5,21 @@ namespace RedrainCast.Receive.Core;
 
 public sealed record CastRequest(string VideoCodec, string? AudioCodec, int FramesPerSecond,
     string ReceiverOrientation, ReceiverOptions? Options = null, int? ConfiguredVideoBitrate = null,
-    HdrVideoFormat? VideoColor = null, bool HasVideo = true, bool IndependentVideoClock = false)
+    HdrVideoFormat? VideoColor = null, bool HasVideo = true, bool IndependentVideoClock = false,
+    bool EstimatedAudioLed = false, bool WindowsEstimatedAudioLed = false)
 {
     public HdrVideoFormat ColorFormat => VideoColor ?? HdrVideoFormat.Sdr;
     public ReceiverOptions EffectiveOptions => Options ?? ReceiverOptions.None;
     public bool HasAudio => AudioCodec is not null;
     public uint[] Tracks => HasVideo ? HasAudio ? [1u, 2u] : [1u] : HasAudio ? [2u] : [];
     public PresentationOrientation Presentation => ParsePresentation(ReceiverOrientation);
+
+    public void ValidateWindowsCombination(OptionalFeatureCapabilities negotiated)
+    {
+        if (!WindowsEstimatedAudioLed) return;
+        try { VideoClockProtocol.RequireWindowsCombination(VideoCodec, ColorFormat, negotiated, negotiated); }
+        catch (FormatException error) { throw new ProtocolException(error.Message, "UNSUPPORTED_CONFIG"); }
+    }
 
     public void ValidatePresentation(bool supportsSdrRotation)
     {
@@ -45,7 +53,9 @@ public sealed record CastRequest(string VideoCodec, string? AudioCodec, int Fram
     }
 
     public static CastRequest Parse(JsonElement root, ReceiverOptionCapabilities? negotiated = null,
-        HdrReceiverCapabilities? hdrCapabilities = null, bool audioOnly = false, bool independentVideoClock = false)
+        HdrReceiverCapabilities? hdrCapabilities = null, bool audioOnly = false, bool independentVideoClock = false,
+        bool estimatedAudioLed = false, bool windowsEstimatedAudioLed = false,
+        OptionalFeatureCapabilities? optionalFeatures = null)
     {
         ReceiverOptions options;
         try { options = ReceiverOptionProtocol.Parse(root, negotiated ?? ReceiverOptionCapabilities.None); }
@@ -94,17 +104,22 @@ public sealed record CastRequest(string VideoCodec, string? AudioCodec, int Fram
         var audioCodec = JsonObject.Text(audio, "codec");
         JsonObject.Require(audioCodec is "raw" or "opus" or "aac", "Unsupported audio codec.", "UNSUPPORTED_CONFIG");
         _ = JsonObject.Text(audio, "encoder", 256);
-        _ = JsonObject.Text(audio, "source");
+        var source = JsonObject.Text(audio, "source");
         _ = JsonObject.Text(audio, "codecOptions", 8192);
         JsonObject.Require(JsonObject.Number(audio, "bitrate") > 0, "Invalid audio bitrate.", "UNSUPPORTED_CONFIG");
-        bool clock;
+        bool clock, estimated;
         try
         {
             ReceiverOptionProtocol.RequireTracks(options, videoEnabled, enabled);
-            clock = TrackNegotiation.VideoClock(root, videoEnabled, enabled, independentVideoClock);
+            estimated = VideoClockProtocol.Selection(root, videoEnabled, enabled, independentVideoClock,
+                estimatedAudioLed, audioCodec, source, windowsEstimatedAudioLed);
+            clock = videoEnabled && enabled && !estimated;
         }
         catch (FormatException error) { throw new ProtocolException(error.Message, "UNSUPPORTED_CONFIG"); }
-        return new(codec, enabled ? audioCodec : null, fps, orientation, options, JsonObject.Number(video, "bitrate"),
-            color.Hdr10 ? color : null, videoEnabled, clock);
+        var windows = estimated && VideoClockProtocol.IsWindowsSelection(root);
+        var request = new CastRequest(codec, enabled ? audioCodec : null, fps, orientation, options, JsonObject.Number(video, "bitrate"),
+            color.Hdr10 ? color : null, videoEnabled, clock, estimated, windows);
+        request.ValidateWindowsCombination(optionalFeatures ?? OptionalFeatureCapabilities.None);
+        return request;
     }
 }

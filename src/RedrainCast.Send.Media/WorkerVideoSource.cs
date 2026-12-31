@@ -4,7 +4,7 @@ using RedrainCast.Send.Core;
 
 namespace RedrainCast.Send.Media;
 
-public sealed class WorkerVideoSource : ProcessVideoSource, IHdrVideoSource
+public sealed class WorkerVideoSource : ProcessVideoSource, IHdrVideoSource, IWindowsSenderTimingSource
 {
     public override bool SupportsStreamRecovery => true;
     private readonly CaptureSource source;
@@ -13,6 +13,13 @@ public sealed class WorkerVideoSource : ProcessVideoSource, IHdrVideoSource
     private readonly Action<string> diagnostic;
     public override RedrainCast.Protocol.HdrVideoFormat ColorFormat => settings.VideoColor ?? RedrainCast.Protocol.HdrVideoFormat.Sdr;
     public bool NativeHdrEligible { get; }
+    public void EnableWindowsEstimatedTiming()
+    {
+        EnsureNotPrepared();
+        EncoderCompatibility.ValidateWindowsTimingCapture(settings.VideoCodec,
+            ColorFormat.Hdr10, source.ReadColor(diagnostic).Hdr);
+        settings = settings with { SyncVideoToAudio = true };
+    }
     public ValueTask ConfigureHdrAsync(bool enabled, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -31,7 +38,14 @@ public sealed class WorkerVideoSource : ProcessVideoSource, IHdrVideoSource
     protected override void ValidateSource()
     {
         source.EnsureAvailable();
-        if (ColorFormat.Hdr10) HdrCaptureFormat.ValidateActive(source, ColorFormat, source.ReadColor(diagnostic));
+        var selectedTiming = settings.SyncVideoToAudio && settings.EnableVideo && settings.EnableAudio;
+        if (ColorFormat.Hdr10 || selectedTiming)
+        {
+            var color = source.ReadColor(diagnostic);
+            HdrCaptureFormat.ValidateActive(source, ColorFormat, color, selectedTiming);
+            if (selectedTiming)
+                EncoderCompatibility.ValidateWindowsTimingCapture(settings.VideoCodec, ColorFormat.Hdr10, color.Hdr);
+        }
     }
 
     public WorkerVideoSource(string executable, CaptureSource source, CaptureSettings settings, Action<string> diagnostic)
@@ -42,6 +56,8 @@ public sealed class WorkerVideoSource : ProcessVideoSource, IHdrVideoSource
         settings.Validate();
         source.EnsureAvailable();
         var color = source.ReadColor(diagnostic);
+        if (settings.SyncVideoToAudio && settings.EnableVideo && settings.EnableAudio)
+            EncoderCompatibility.ValidateWindowsTimingCapture(settings.VideoCodec, settings.VideoColor?.Hdr10 == true, color.Hdr);
         EncoderCompatibility.ValidateCapture(0, color.Hdr, settings.VideoCodec);
         NativeHdrEligible = HdrCaptureFormat.Eligible(source, settings, color, diagnostic);
         this.source = source;

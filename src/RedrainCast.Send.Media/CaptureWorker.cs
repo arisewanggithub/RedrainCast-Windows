@@ -10,6 +10,7 @@ public static class CaptureWorker
     {
         using var stop = new CancellationTokenSource();
         using var input = Console.OpenStandardInput();
+        using var output = Console.OpenStandardOutput();
         Task? control = null;
         WindowsVideoSource? active = null;
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -37,22 +38,24 @@ public static class CaptureWorker
                 using var source = new CaptureTarget("Selected capture source", new nint(handle), arguments[1] == "window")
                     { ProcessId = process, ThreadId = thread }.Open();
                 Console.Error.WriteLine("Capture worker bootstrap: source opened; constructing hardware video source.");
-                await using var video = new WindowsVideoSource(source, settings, Console.Error.WriteLine);
-                await video.ConfigureHdrAsync(settings.VideoColor?.Hdr10 == true, stop.Token);
-                await video.PrepareAsync(stop.Token);
-                active = video;
-                if (video.Width != width || video.Height != height)
-                    throw new IOException("Capture source dimensions changed before the worker started. Select the source again.");
-                Console.Error.WriteLine($"Capture worker encoder: {video.EncoderName}");
-                using var output = Console.OpenStandardOutput();
-                stop.Token.ThrowIfCancellationRequested();
-                await CaptureWorkerHandshake.WriteReadyAsync(output, width, height, settings.VideoCodec, stop.Token);
-                Console.Error.WriteLine("Capture worker bootstrap: READY; capture is disabled until START.");
-                await start.Task.WaitAsync(stop.Token);
-                Console.Error.WriteLine("Capture worker bootstrap: START received; beginning capture.");
-                var writer = new PacketPipeWriter(output, width, height);
-                await foreach (var frame in video.ReadFramesAsync(stop.Token))
-                    await writer.WriteAsync(frame, stop.Token);
+                var video = new WindowsVideoSource(source, settings, Console.Error.WriteLine);
+                await CaptureWorkerFailure.RunWithRetirementAsync(async () =>
+                {
+                    await video.ConfigureHdrAsync(settings.VideoColor?.Hdr10 == true, stop.Token);
+                    await video.PrepareAsync(stop.Token);
+                    active = video;
+                    if (video.Width != width || video.Height != height)
+                        throw new IOException("Capture source dimensions changed before the worker started. Select the source again.");
+                    Console.Error.WriteLine($"Capture worker encoder: {video.EncoderName}");
+                    stop.Token.ThrowIfCancellationRequested();
+                    await CaptureWorkerHandshake.WriteReadyAsync(output, width, height, settings.VideoCodec, stop.Token);
+                    Console.Error.WriteLine("Capture worker bootstrap: READY; capture is disabled until START.");
+                    await start.Task.WaitAsync(stop.Token);
+                    Console.Error.WriteLine("Capture worker bootstrap: START received; beginning capture.");
+                    var writer = new PacketPipeWriter(output, width, height);
+                    await foreach (var frame in video.ReadFramesAsync(stop.Token))
+                        await writer.WriteAsync(frame, stop.Token);
+                }, video.DisposeAsync, Console.Error.WriteLine);
             });
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -60,12 +63,14 @@ public static class CaptureWorker
             if (control?.IsFaulted == true)
             {
                 Environment.ExitCode = 1;
+                if (CaptureWorkerHandshake.FailureReason(control.Exception!) is { } reason) Console.Error.WriteLine(reason);
                 Console.Error.WriteLine($"Capture worker control failure: {control.Exception}");
             }
         }
         catch (Exception error)
         {
             Environment.ExitCode = 1;
+            if (CaptureWorkerHandshake.FailureReason(error) is { } reason) Console.Error.WriteLine(reason);
             Console.Error.WriteLine($"Capture worker failed: {error}");
         }
         finally

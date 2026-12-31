@@ -37,6 +37,9 @@ public sealed class HardwareEncoder : IDisposable
     private Guid InputSubtype => color.Hdr10 ? P010 : VideoFormatGuids.NV12;
     private readonly Action<string>? diagnostic;
     private readonly EncoderSampleAccounting? samples;
+    private readonly EncoderTimestampIdentity? timingIdentity;
+    private readonly Action<long>? retireIdentity;
+    private long verifiedIdentityOutputs;
     private readonly EncoderInputFlow inputFlow = new();
     private int outputRequests;
     private int needInputEvents;
@@ -56,12 +59,17 @@ public sealed class HardwareEncoder : IDisposable
     public int Width { get; }
     public int Height { get; }
     public uint VendorId { get; }
+    public uint DeviceId { get; }
+    public Guid? TransformId { get; }
+    internal long VerifiedIdentityOutputs => Interlocked.Read(ref verifiedIdentityOutputs);
     public int DroppedFrames => Volatile.Read(ref droppedFrames);
     public int EmptyOutputSamples => Volatile.Read(ref emptyOutputSamples);
     internal event Action<long, long>? OutputTiming;
     internal (int Before, int Current, int Maximum) InputBufferLengths => (
         Volatile.Read(ref inputBufferLengthBefore), Volatile.Read(ref inputBufferLength), Volatile.Read(ref inputBufferMaximum));
     public string Diagnostics => $"encoder={Name}; maxFps={settings.MaxFps}, nominalFps={settings.NominalFramesPerSecond}; gpuVendor=0x{VendorId:X4}, " +
+        $"deviceId=0x{DeviceId:X4}, transformClsid={TransformId?.ToString() ?? "not queried"}, " +
+        $"verifiedSelectedTimestampOutputs={VerifiedIdentityOutputs}; " +
         $"requestedCompatibility={(EncoderCompatibility.ForVendor(VendorId).Count == 0 ? "default" : "CameraRecord/BFrames=0")}; " +
         $"needInputEvents={Volatile.Read(ref needInputEvents)}, " +
         $"haveOutputEvents={Volatile.Read(ref haveOutputEvents)}, inputRequests={inputFlow.InputRequests}, " +
@@ -104,8 +112,14 @@ public sealed class HardwareEncoder : IDisposable
         Height = height;
         using (var dxgi = device.QueryInterface<IDXGIDevice>())
         using (var adapter = dxgi.GetAdapter())
+        {
             VendorId = adapter.Description.VendorId;
+            DeviceId = adapter.Description.DeviceId;
+        }
         EncoderCompatibility.ValidateCapture(VendorId, false, settings.VideoCodec);
+        var selectedTiming = settings.SyncVideoToAudio && settings.EnableVideo && settings.EnableAudio;
+        if (selectedTiming)
+            EncoderCompatibility.ValidateWindowsTimingOutput(settings.VideoCodec, color.Hdr10);
         if (EncoderSampleAccounting.Supports(VendorId, settings.VideoCodec))
             samples = new EncoderSampleAccounting();
         diagnostic?.Invoke("Capture worker bootstrap: starting Media Foundation.");
@@ -173,6 +187,17 @@ public sealed class HardwareEncoder : IDisposable
                 throw new NotSupportedException($"No native asynchronous D3D11 hardware {settings.VideoCodec} encoder accepts " +
                     $"{(color.Hdr10 ? "P010 Main10 HDR10" : "NV12 SDR")} with required low-latency controls. " +
                     "Software encoding and automatic codec/color substitution are not allowed.", new AggregateException(rejected));
+            if (selectedTiming)
+            {
+                var identityResult = selectedActivation.GetGUID(TransformAttributeKeys.MftTransformClsidAttribute, out var transformId);
+                if (identityResult.Success) TransformId = transformId;
+                else diagnostic?.Invoke($"Encoder CLSID metadata unavailable (HRESULT=0x{unchecked((uint)identityResult.Code):X8}); " +
+                    "runtime timestamp verification is still required.");
+                timingIdentity = EncoderCompatibility.BeginWindowsTimingVerification(settings.VideoCodec, color.Hdr10,
+                    Name, VendorId, DeviceId, TransformId);
+                retireIdentity = timingIdentity.Complete;
+                diagnostic?.Invoke("Selected encoder timing: bounded exact submitted/output timestamp identity is required for every picture.");
+            }
             activations = candidates;
             activation = selectedActivation;
             transform = selected;
@@ -314,8 +339,13 @@ public sealed class HardwareEncoder : IDisposable
         var description = texture.Description;
         if (description.Format != (color.Hdr10 ? Format.P010 : Format.NV12) ||
             description.Width != Width || description.Height != Height)
-            throw new NotSupportedException("Hardware encoder input surface format/raster differs from the negotiated format.");
+        {
+            const string detail = "Hardware encoder input surface format/raster differs from the negotiated format.";
+            if (timingIdentity is not null) throw new VideoSyncEncoderException(detail);
+            throw new NotSupportedException(detail);
+        }
         samples?.ValidateSubmission(pts100ns);
+        timingIdentity?.ValidateSubmission(pts100ns);
         using var buffer = MFCreateDXGISurfaceBuffer(typeof(ID3D11Texture2D).GUID, texture, 0, false);
         inputBufferLengthBefore = buffer.CurrentLength;
         inputBufferMaximum = buffer.MaxLength;
@@ -335,9 +365,19 @@ public sealed class HardwareEncoder : IDisposable
         Interlocked.Exchange(ref lastInputTime, pts100ns);
         inputFlow.InputSubmitted();
         samples?.Submitted(pts100ns);
+        timingIdentity?.Submitted(pts100ns);
     }
 
     public IReadOnlyList<EncodedVideo> TakeOutput()
+    {
+        try { return TakeOutputCore(); }
+        catch (Exception error) when (timingIdentity is not null && !VideoSyncEncoderException.Contains(error))
+        {
+            throw new VideoSyncEncoderException($"{Name}: encoded output could not be verified. {error.Message}", error);
+        }
+    }
+
+    private IReadOnlyList<EncodedVideo> TakeOutputCore()
     {
         PollEvents();
         var output = new List<EncodedVideo>();
@@ -365,16 +405,19 @@ public sealed class HardwareEncoder : IDisposable
                 using var buffer = data.Sample.ConvertToContiguousBuffer();
                 buffer.Lock(out var pointer, out var maximumLength, out var length);
                 byte[] bytes;
+                long outputTime;
                 try
                 {
                     if (length == 0 && samples is not null)
                     {
                         var flags = (OutputStreamInfoFlags)info.Flags;
+                        var timestamp = ReadOutputTimestamp(data.Sample);
+                        timingIdentity?.ObserveOutput(timestamp);
                         var completion = samples.CompleteEmpty(VendorId, settings.VideoCodec,
                             new(length, maximumLength, (int)data.Status, (int)outputStatus, result.Code,
                                 provides, flags.HasFlag(OutputStreamInfoFlags.OutputStreamWholeSamples),
                                 flags.HasFlag(OutputStreamInfoFlags.OutputStreamSingleSamplePerBuffer),
-                                CallerAllocated: !provides, Timestamp100ns: ReadOutputTimestamp(data.Sample)));
+                                CallerAllocated: !provides, Timestamp100ns: timestamp), retireIdentity);
                         RecordCompletion(completion, empty: true);
                         continue;
                     }
@@ -383,11 +426,13 @@ public sealed class HardwareEncoder : IDisposable
                             $"codec={settings.VideoCodec}, result=0x{unchecked((uint)result.Code):X8}, sampleStatus={data.Status}, transformStatus={outputStatus}, " +
                             $"streamFlags={(OutputStreamInfoFlags)info.Flags}, allocatedByCaller={!provides}, " +
                             $"outputTime100ns={DescribeOutputTime(data.Sample)}, lastInputTime100ns={Interlocked.Read(ref lastInputTime)}.");
-                    CompleteSample(ReadOutputTimestamp(data.Sample));
+                    outputTime = ReadOutputTimestamp(data.Sample);
+                    CompleteSample(outputTime);
                     bytes = new byte[length];
                     Marshal.Copy(pointer, bytes, 0, length);
                 }
                 finally { buffer.Unlock(); }
+                var initialOutput = configuration.Length == 0;
                 if (configuration.Length == 0)
                 {
                     // Some MFTs expose a different PPS in the media type than in their actual first picture.
@@ -398,10 +443,14 @@ public sealed class HardwareEncoder : IDisposable
                         using var actualType = transform.GetOutputCurrentType(0);
                         if (!actualType.GetBlobSize(MediaTypeAttributeKeys.MpegSequenceHeader, out var size).Success || size <= 0)
                             throw new ProtocolException("Hardware encoder did not provide an initial video configuration.");
-                        configuration = VideoBitstream.Configuration(settings.VideoCodec, actualType.GetBlob(MediaTypeAttributeKeys.MpegSequenceHeader));
+                        var header = actualType.GetBlob(MediaTypeAttributeKeys.MpegSequenceHeader);
+                        configuration = timingIdentity is not null && settings.VideoCodec == "av1"
+                            ? Av1Bitstream.Configuration(header) : VideoBitstream.Configuration(settings.VideoCodec, header);
                     }
                     VideoBitstream.ValidateConfiguration(settings.VideoCodec, configuration, Width, Height, color);
                 }
+                if (timingIdentity is not null && settings.VideoCodec == "av1")
+                    VideoBitstream.ValidateSelectedAv1Output(bytes, configuration, Width, Height, initialOutput);
                 VideoBitstream.ValidateFrame(settings.VideoCodec, bytes, configuration);
                 if (VideoBitstream.HasConfiguration(settings.VideoCodec, bytes))
                 {
@@ -410,7 +459,6 @@ public sealed class HardwareEncoder : IDisposable
                     if (!current.AsSpan().SequenceEqual(configuration))
                         throw new ProtocolException("Hardware encoder changed configuration during the fixed-format session.");
                 }
-                var outputTime = ReadOutputTimestamp(data.Sample);
                 OutputTiming?.Invoke(outputTime, data.Sample.SampleDuration);
                 output.Add(new(bytes, outputTime / 10, configuration));
             }
@@ -442,7 +490,14 @@ public sealed class HardwareEncoder : IDisposable
     private void CompleteSample(long timestamp)
     {
         if (timestamp < 0) throw new IOException("Hardware encoder produced a negative output timestamp.");
-        var completion = samples?.Complete(timestamp, empty: false) ?? (Completed: 1, Dropped: 0);
+        timingIdentity?.ObserveOutput(timestamp);
+        // Only the established Qualcomm classifier can explicitly retire skipped FIFO inputs.
+        var completion = samples?.Complete(timestamp, empty: false, retireIdentity) ?? (Completed: 1, Dropped: 0);
+        if (samples is null) timingIdentity?.Complete(timestamp);
+        if (timingIdentity is not null)
+        {
+            Interlocked.Increment(ref verifiedIdentityOutputs);
+        }
         RecordCompletion(completion, empty: false);
     }
 

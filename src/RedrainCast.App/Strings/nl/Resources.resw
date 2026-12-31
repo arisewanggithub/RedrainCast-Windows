@@ -133,14 +133,15 @@ Livevoorbeelden blijven lokaal en zijn alleen actief zolang dit keuzevenster ope
   <data name="StatisticsVideo" xml:space="preserve"><value>VIDEOSTREAM</value></data>
   <data name="StatisticsAudioSync" xml:space="preserve"><value>AUDIO &amp; SYNCHRONISATIE</value></data>
   <data name="StatisticsColumnChannel" xml:space="preserve"><value>Kanaal</value></data>
-  <data name="StatisticsColumnQueued" xml:space="preserve"><value>In wachtrij</value></data>
-  <data name="StatisticsColumnSpan" xml:space="preserve"><value>Tijdspanne</value></data>
+  <data name="StatisticsColumnPackets" xml:space="preserve"><value>Pakketten</value></data>
+  <data name="StatisticsColumnSpan" xml:space="preserve"><value>Tijdspanne ms</value></data>
+  <data name="StatisticsColumnSize" xml:space="preserve"><value>Grootte KiB</value></data>
   <data name="StatisticsColumnLastActivity" xml:space="preserve"><value>Laatste activiteit</value></data>
   <data name="StatisticsColumnRTT" xml:space="preserve"><value>RTT</value><comment>Round-trip time.</comment></data>
   <data name="StatisticsClockNote" xml:space="preserve"><value>Positief tijdsverschil = video loopt voor · Waargenomen piekverschil op basis van 1-Hz-metingen.</value></data>
   <data name="StatisticsCompactClockNote" xml:space="preserve"><value>Bron-PTS: + = video loopt voor; piek bij 1 Hz; geen end-to-endlatentie</value><comment>PTS = presentation timestamp. Keep timing semantics and + sign.</comment></data>
   <data name="StatisticsLatencyNote" xml:space="preserve"><value>Brontijdstempels · geen end-to-endlatentie</value></data>
-  <data name="StatisticsQueueNote" xml:space="preserve"><value>Gecodeerde wachtrijen: wachtende pakketten · totalen: epoch/generatie</value></data>
+  <data name="StatisticsQueueNote" xml:space="preserve"><value>Gecodeerde wachtrijen: wachtende pakketten; huidig (piek) / limiet · totalen: epoch/generatie</value></data>
   <data name="Statistics_receivedFps" xml:space="preserve"><value>Ontvangen FPS</value></data>
   <data name="Statistics_decodedFps" xml:space="preserve"><value>Gedecodeerde FPS</value></data>
   <data name="Statistics_presentedFps" xml:space="preserve"><value>Gepresenteerde FPS</value></data>
@@ -242,4 +243,13 @@ Bewaarweglatingen: {2}</value><comment>{0} local failure reason; {1} receiver in
   <data name="AudioCodec" xml:space="preserve"><value>Audiocodec</value></data>
   <data name="AudioBitrate" xml:space="preserve"><value>Gecodeerde audiobitrate (16-512 kbps)</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Kies AAC of Opus en voer een audiobitrate van 16 tot 512 kbps in (maximaal drie decimalen).</value></data>
+  <data name="SyncVideoToAudio" xml:space="preserve"><value>Video met audio synchroniseren</value></data>
+  <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Standaard uit. Geldt voor de volgende cast met scherm en audio; afzonderlijke sporen blijven onafhankelijk.</value></data>
+  <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Er is nog geen Windows-brontijdprofiel overeengekomen. Schakel videosynchronisatie met audio uit om scherm en audio onafhankelijk te verzenden, of verzend slechts één spoor.</value></data>
+  <data name="Statistics_videoClock" xml:space="preserve"><value>Videoklok</value></data>
+  <data name="VideoClockFollowingAudio" xml:space="preserve"><value>Volgt audio</value></data>
+  <data name="VideoClockWaitingForAudio" xml:space="preserve"><value>Wacht op audio</value></data>
+  <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>Tijdgegevens niet beschikbaar</value></data>
+  <data name="VideoClockAudioLost" xml:space="preserve"><value>Audio verloren</value></data>
+  <data name="VideoClockIndependent" xml:space="preserve"><value>Onafhankelijk</value></data>
 </root>

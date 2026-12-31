@@ -17,11 +17,28 @@ public sealed unsafe class FFmpegAudioEncoder : IDisposable
     private AVFrame* frame;
     private long submitted;
     private bool emittedAccessUnit;
+    private bool windowsEstimatedTiming;
+    private long? sourceOriginUs;
+    private long outputOrdinal;
     private readonly Queue<(long Sample, long Pts)> timestamps = [];
     private bool disposed;
     public JsonNode Configuration { get; }
     public int FrameSize { get; }
     public int InitialPadding { get; }
+    public void EnableWindowsEstimatedTiming()
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (submitted != 0 || sourceOriginUs.HasValue)
+                throw new InvalidOperationException("Selected timing must be enabled before capture.");
+            if (!processLoopbackClock)
+                throw new NotSupportedException("Windows selected timing requires Process_Loopback capture.");
+            CodedAudioTiming.ValidateFormat(codec, InitialPadding, FrameSize);
+            windowsEstimatedTiming = true;
+        }
+    }
+    private readonly bool processLoopbackClock;
     internal Action<CaptureAudioEvidence>? CaptureFrameObserved { get; set; }
 
     public FFmpegAudioEncoder(string codec, int bitrate) : this(codec, bitrate, false) { }
@@ -32,6 +49,7 @@ public sealed unsafe class FFmpegAudioEncoder : IDisposable
         if (codec is not ("aac" or "opus")) throw new ArgumentException("Choose AAC or Opus.", nameof(codec));
         if (bitrate is < 6000 or > 512000) throw new ArgumentOutOfRangeException(nameof(bitrate));
         this.codec = codec;
+        processLoopbackClock = processLoopbackSampleClock;
         SenderAudioRuntime.Initialize();
         try
         {
@@ -136,6 +154,11 @@ public sealed unsafe class FFmpegAudioEncoder : IDisposable
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
+            if (windowsEstimatedTiming && !sourceOriginUs.HasValue)
+            {
+                new CodedAudioTiming(pcm.PtsUs, InitialPadding, 0, FrameSize).Validate(codec);
+                sourceOriginUs = pcm.PtsUs;
+            }
             var output = new List<AudioPacket>();
             foreach (var input in framer.Push(pcm))
             {
@@ -176,17 +199,37 @@ public sealed unsafe class FFmpegAudioEncoder : IDisposable
                     packet->duration != FrameSize || context->time_base.num != 1 || context->time_base.den != RecoveryAudio.Rate)
                     throw new IOException("AUDIO_FAILED: encoder supplied an invalid packet or timestamp.");
                 var sample = packet->pts;
-                while (timestamps.Count > 1 && timestamps.ElementAt(1).Sample <= sample) timestamps.Dequeue();
+                var sourceSample = windowsEstimatedTiming ? outputOrdinal : sample;
+                while (timestamps.Count > 1 && timestamps.ElementAt(1).Sample <= sourceSample) timestamps.Dequeue();
                 var anchor = timestamps.Peek();
-                var pts = checked(anchor.Pts + (sample - anchor.Sample) * 1_000_000L / RecoveryAudio.Rate);
+                CodedAudioTiming? timing = null;
+                if (windowsEstimatedTiming)
+                {
+                    timing = new(sourceOriginUs!.Value, InitialPadding, outputOrdinal, FrameSize);
+                    timing.Validate(codec);
+                    if (sample != checked(outputOrdinal - InitialPadding) ||
+                        checked(outputOrdinal + FrameSize) > submitted || anchor.Sample != outputOrdinal ||
+                        anchor.Pts != CodedAudioTiming.Map(timing.OriginUs, outputOrdinal) ||
+                        context->initial_padding != InitialPadding)
+                        throw new IOException("AUDIO_FAILED: native encoder output does not match submitted source coverage.");
+                }
+                var pts = timing?.WirePtsUs ??
+                    checked(anchor.Pts + (sample - anchor.Sample) * 1_000_000L / RecoveryAudio.Rate);
                 if (pts < 0) throw new IOException("AUDIO_FAILED: encoder priming precedes the source clock origin.");
                 var data = new ReadOnlySpan<byte>(packet->data, packet->size).ToArray();
                 if (RecoveryAudio.Frames(codec, data, FrameSize) != FrameSize)
                     throw new IOException("AUDIO_FAILED: encoded audio duration differs from its timestamp cadence.");
                 output.Add(new(data, pts)
                 {
-                    EncoderEpochFirstAccessUnit = !emittedAccessUnit
+                    EncoderEpochFirstAccessUnit = !emittedAccessUnit,
+                    CodedTiming = timing
                 });
+                if (timing is not null && !emittedAccessUnit)
+                {
+                    Configuration["estimatedSourcePcmOriginUs"] = timing.OriginUs.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    if (codec == "aac") Configuration["sourcePrimingFrames"] = InitialPadding;
+                }
+                if (windowsEstimatedTiming) outputOrdinal = checked(outputOrdinal + FrameSize);
                 emittedAccessUnit = true;
                 ffmpeg.av_packet_unref(packet);
             }

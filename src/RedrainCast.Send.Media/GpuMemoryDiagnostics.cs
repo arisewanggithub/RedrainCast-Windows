@@ -11,6 +11,7 @@ internal sealed class GpuMemoryDiagnostics : IDisposable
     private readonly string adapterStatus;
     private readonly Process process = Process.GetCurrentProcess();
     public uint VendorId { get; }
+    public uint DeviceId { get; }
 
     public GpuMemoryDiagnostics(ID3D11Device device)
     {
@@ -19,6 +20,7 @@ internal sealed class GpuMemoryDiagnostics : IDisposable
             using var dxgi = device.QueryInterface<IDXGIDevice>();
             using var source = dxgi.GetAdapter();
             VendorId = source.Description.VendorId;
+            DeviceId = source.Description.DeviceId;
             adapter = source.QueryInterface<IDXGIAdapter3>();
             adapterStatus = $"adapter={source.Description.Description}";
         }

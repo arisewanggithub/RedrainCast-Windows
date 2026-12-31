@@ -133,14 +133,15 @@ Les aperçus en direct restent locaux et ne fonctionnent que lorsque ce sélecte
   <data name="StatisticsVideo" xml:space="preserve"><value>FLUX VIDÉO</value></data>
   <data name="StatisticsAudioSync" xml:space="preserve"><value>AUDIO ET SYNCHRONISATION</value></data>
   <data name="StatisticsColumnChannel" xml:space="preserve"><value>Canal</value></data>
-  <data name="StatisticsColumnQueued" xml:space="preserve"><value>En attente</value></data>
-  <data name="StatisticsColumnSpan" xml:space="preserve"><value>Durée</value></data>
+  <data name="StatisticsColumnPackets" xml:space="preserve"><value>Paquets</value></data>
+  <data name="StatisticsColumnSpan" xml:space="preserve"><value>Plage ms</value></data>
+  <data name="StatisticsColumnSize" xml:space="preserve"><value>Taille KiB</value></data>
   <data name="StatisticsColumnLastActivity" xml:space="preserve"><value>Dernière activité</value></data>
   <data name="StatisticsColumnRTT" xml:space="preserve"><value>RTT</value><comment>Round-trip time.</comment></data>
   <data name="StatisticsClockNote" xml:space="preserve"><value>Décalage positif = vidéo en avance · Pic de décalage observé sur des échantillons à 1 Hz.</value></data>
   <data name="StatisticsCompactClockNote" xml:space="preserve"><value>PTS source : + = vidéo en avance ; pic à 1 Hz ; pas une latence de bout en bout</value><comment>PTS = presentation timestamp. Keep timing semantics and + sign.</comment></data>
   <data name="StatisticsLatencyNote" xml:space="preserve"><value>Horodatages source · pas une latence de bout en bout</value></data>
-  <data name="StatisticsQueueNote" xml:space="preserve"><value>Files de paquets encodés : paquets en attente · totaux : époque/génération</value></data>
+  <data name="StatisticsQueueNote" xml:space="preserve"><value>Files de paquets encodés : paquets en attente ; actuel (pic) / limite · totaux : époque/génération</value></data>
   <data name="Statistics_receivedFps" xml:space="preserve"><value>Images reçues/s</value></data>
   <data name="Statistics_decodedFps" xml:space="preserve"><value>Images décodées/s</value></data>
   <data name="Statistics_presentedFps" xml:space="preserve"><value>Images présentées/s</value></data>
@@ -242,4 +243,13 @@ Omissions de conservation : {2}</value><comment>{0} local failure reason; {1} re
   <data name="AudioCodec" xml:space="preserve"><value>Codec audio</value></data>
   <data name="AudioBitrate" xml:space="preserve"><value>Débit audio encodé (16-512 kbps)</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Choisissez AAC ou Opus et saisissez un débit audio de 16 à 512 kbps (trois décimales maximum).</value></data>
+  <data name="SyncVideoToAudio" xml:space="preserve"><value>Synchroniser la vidéo sur l’audio</value></data>
+  <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Désactivé par défaut. S’applique à la prochaine diffusion écran et audio ; les pistes seules restent indépendantes.</value></data>
+  <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG : Aucun profil temporel source Windows n’a été convenu. Désactivez « Synchroniser la vidéo sur l’audio » pour envoyer l’écran et l’audio indépendamment, ou envoyez une seule piste.</value></data>
+  <data name="Statistics_videoClock" xml:space="preserve"><value>Horloge vidéo</value></data>
+  <data name="VideoClockFollowingAudio" xml:space="preserve"><value>Suit l’audio</value></data>
+  <data name="VideoClockWaitingForAudio" xml:space="preserve"><value>En attente de l’audio</value></data>
+  <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>Données temporelles indisponibles</value></data>
+  <data name="VideoClockAudioLost" xml:space="preserve"><value>Audio perdu</value></data>
+  <data name="VideoClockIndependent" xml:space="preserve"><value>Indépendante</value></data>
 </root>

@@ -133,14 +133,15 @@
   <data name="StatisticsVideo" xml:space="preserve"><value>映像ストリーム</value></data>
   <data name="StatisticsAudioSync" xml:space="preserve"><value>音声と同期</value></data>
   <data name="StatisticsColumnChannel" xml:space="preserve"><value>チャネル</value></data>
-  <data name="StatisticsColumnQueued" xml:space="preserve"><value>待機中</value></data>
-  <data name="StatisticsColumnSpan" xml:space="preserve"><value>時間幅</value></data>
+  <data name="StatisticsColumnPackets" xml:space="preserve"><value>パケット</value></data>
+  <data name="StatisticsColumnSpan" xml:space="preserve"><value>時間幅 ms</value></data>
+  <data name="StatisticsColumnSize" xml:space="preserve"><value>サイズ KiB</value></data>
   <data name="StatisticsColumnLastActivity" xml:space="preserve"><value>最終通信</value></data>
   <data name="StatisticsColumnRTT" xml:space="preserve"><value>RTT</value><comment>Round-trip time.</comment></data>
   <data name="StatisticsClockNote" xml:space="preserve"><value>ずれが正の場合は映像が先行 · 観測最大ずれは 1 Hz で採取した標本値に基づきます。</value></data>
   <data name="StatisticsCompactClockNote" xml:space="preserve"><value>送信元PTS: + = 映像先行; 1 Hz標本の最大値; 端から端までの遅延ではない</value><comment>PTS = presentation timestamp. Keep timing semantics and + sign.</comment></data>
   <data name="StatisticsLatencyNote" xml:space="preserve"><value>送信元のタイムスタンプ · 端から端までの遅延ではありません</value></data>
-  <data name="StatisticsQueueNote" xml:space="preserve"><value>符号化データのキュー: 待機中のパケットのみ · 累計: 再生エポック/世代ごと</value></data>
+  <data name="StatisticsQueueNote" xml:space="preserve"><value>符号化データのキュー: 待機中のパケットのみ、現在値 (ピーク) / 上限 · 累計: 再生エポック/世代ごと</value></data>
   <data name="Statistics_receivedFps" xml:space="preserve"><value>受信 FPS</value></data>
   <data name="Statistics_decodedFps" xml:space="preserve"><value>復号 FPS</value></data>
   <data name="Statistics_presentedFps" xml:space="preserve"><value>描画 FPS</value></data>
@@ -242,4 +243,13 @@
   <data name="AudioCodec" xml:space="preserve"><value>音声コーデック</value></data>
   <data name="AudioBitrate" xml:space="preserve"><value>エンコード音声ビットレート (16-512 kbps)</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>AAC または Opus を選択し、音声ビットレートを 16～512 kbps（小数点以下3桁まで）で入力してください。</value></data>
+  <data name="SyncVideoToAudio" xml:space="preserve"><value>映像を音声に同期</value></data>
+  <data name="SyncVideoToAudioHint" xml:space="preserve"><value>初期設定はオフです。次回の画面と音声のキャストに適用され、単独トラックのキャストは独立したままです。</value></data>
+  <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Windows のソース時刻プロファイルが未合意です。「映像を音声に同期」をオフにして画面と音声を独立して送信するか、片方のトラックのみ送信してください。</value></data>
+  <data name="Statistics_videoClock" xml:space="preserve"><value>映像クロック</value></data>
+  <data name="VideoClockFollowingAudio" xml:space="preserve"><value>音声に追従</value></data>
+  <data name="VideoClockWaitingForAudio" xml:space="preserve"><value>音声を待機中</value></data>
+  <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>時刻情報を利用できません</value></data>
+  <data name="VideoClockAudioLost" xml:space="preserve"><value>音声が途絶えました</value></data>
+  <data name="VideoClockIndependent" xml:space="preserve"><value>独立</value></data>
 </root>

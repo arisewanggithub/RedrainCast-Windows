@@ -131,6 +131,94 @@ public sealed class VideoFrameMailboxTests
         Assert.All(frames, frame => Assert.Equal(1, frame.Releases));
     }
 
+    [Fact]
+    public async Task ManualProtectedOcclusionUnblocksOnlyDueOrdinaryPublicationWithoutReplacingProof()
+    {
+        var mailbox = Create();
+        var epoch = new AudioClockEpoch();
+        var clock = new PlayedAudioClock(2_000_000, 10_000, epoch);
+        bool DueOrdinary(Frame frame) =>
+            !frame.Protected && AudioLedVideoTiming.Due(frame.PtsUs, false, clock, 10_000);
+        var heldProof = new Frame { Protected = true };
+        var first = new Frame { PtsUs = 1_000_000 };
+        var second = new Frame { PtsUs = 1_016_667 };
+        var revision = mailbox.Revision;
+        Assert.True(await mailbox.PublishAsync(heldProof, revision, default));
+        Assert.Same(heldProof, mailbox.Take());
+        Assert.True(await mailbox.PublishAsync(first, revision, default));
+        var blocked = mailbox.PublishAsync(second, revision, default).AsTask();
+        Assert.False(blocked.IsCompleted); // The prior selected/occluded branch never enabled coalescing.
+
+        mailbox.SetCoalescing(true, (pending, incoming) => DueOrdinary(pending) && DueOrdinary(incoming));
+        Assert.True(await blocked.WaitAsync(timeout));
+        Assert.Equal("decoded_catchup", first.Reason);
+        var latest = second;
+        for (var index = 2; index < 60; index++)
+        {
+            var next = new Frame { PtsUs = 1_000_000 + index * 16_667L };
+            var publication = mailbox.PublishAsync(next, revision, default);
+            Assert.True(publication.IsCompletedSuccessfully);
+            Assert.True(await publication);
+            Assert.Equal("decoded_catchup", latest.Reason);
+            latest = next;
+        }
+        Assert.Equal(0, heldProof.Releases);
+        Assert.Same(latest, mailbox.Take());
+        latest.Release("presented");
+        heldProof.Release("presented");
+    }
+
+    [Theory]
+    [InlineData(2_000_001, 2_000_002, false, false, 10_000)]
+    [InlineData(1_000_000, 2_000_001, false, false, 10_000)]
+    [InlineData(1_000_000, 1_016_667, true, false, 10_000)]
+    [InlineData(1_000_000, 1_016_667, false, true, 10_000)]
+    [InlineData(1_000_000, 1_016_667, false, false, 110_001)]
+    public async Task ManualOcclusionCannotCoalesceFutureProtectedOrStaleClockPictures(
+        long pendingPts, long incomingPts, bool protectedPending, bool protectedIncoming, long nowUs)
+    {
+        var mailbox = Create();
+        var clock = new PlayedAudioClock(2_000_000, 10_000, new AudioClockEpoch());
+        mailbox.SetCoalescing(true, (left, right) =>
+            !left.Protected && !right.Protected &&
+            AudioLedVideoTiming.Due(Math.Max(left.PtsUs, right.PtsUs), false, clock, nowUs));
+        var pending = new Frame { PtsUs = pendingPts, Protected = protectedPending };
+        var incoming = new Frame { PtsUs = incomingPts, Protected = protectedIncoming };
+        var revision = mailbox.Revision;
+        Assert.True(await mailbox.PublishAsync(pending, revision, default));
+        var blocked = mailbox.PublishAsync(incoming, revision, default).AsTask();
+        Assert.False(blocked.IsCompleted);
+        Assert.Equal(0, pending.Releases);
+        Assert.Same(pending, mailbox.Take());
+        pending.Release("presented");
+        Assert.True(await blocked.WaitAsync(timeout));
+        Assert.Same(incoming, mailbox.Take());
+        incoming.Release("presented");
+    }
+
+    [Fact]
+    public async Task ProtectedOccludedRenderRechecksDuePublicationWhenCachedAudioAdvances()
+    {
+        var mailbox = Create();
+        var clock = new PlayedAudioClock(1_000_000, 10_000, new AudioClockEpoch());
+        bool DueOrdinary(Frame frame) =>
+            !frame.Protected && AudioLedVideoTiming.Due(frame.PtsUs, false, clock, 10_000);
+        Func<Frame, Frame, bool> eligible = (left, right) => DueOrdinary(left) && DueOrdinary(right);
+        mailbox.SetCoalescing(true, eligible);
+        var pending = new Frame { PtsUs = 1_010_000 };
+        var incoming = new Frame { PtsUs = 1_020_000 };
+        var revision = mailbox.Revision;
+        Assert.True(await mailbox.PublishAsync(pending, revision, default));
+        var blocked = mailbox.PublishAsync(incoming, revision, default).AsTask();
+        Assert.False(blocked.IsCompleted);
+        clock = clock with { PtsUs = 1_020_000 };
+        mailbox.SetCoalescing(true, eligible);
+        Assert.True(await blocked.WaitAsync(timeout));
+        Assert.Equal("decoded_catchup", pending.Reason);
+        Assert.Same(incoming, mailbox.Take());
+        incoming.Release("presented");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -377,6 +465,68 @@ public sealed class VideoFrameMailboxTests
     }
 
     [Fact]
+    public void HeldFuturePictureServicesRetainedRedrawWithoutAdmittingOrReplayingTheHeldPicture()
+    {
+        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "VideoPlayback.cs.txt"));
+        foreach (var marker in new[] { "if (!IsAudioLedFrameDue(frame))", "else if (deadline > observedAt)" })
+        {
+            var waiting = Block(source, marker);
+            Assert.Contains("ServicePendingRedraw();", waiting);
+            Assert.True(waiting.IndexOf("ServicePendingRedraw();", StringComparison.Ordinal) <
+                waiting.IndexOf("continue;", StringComparison.Ordinal));
+        }
+        var redraw = Block(source, "private void ServicePendingRedraw()");
+        Assert.Contains("presenter.Redraw(lastFrame.Surface)", redraw);
+        Assert.DoesNotContain("PresentAdmitted", redraw);
+        Assert.DoesNotContain("heldFrame", redraw);
+        Assert.DoesNotContain("presentedRecoveryKey", redraw);
+        Assert.DoesNotContain("presentedFrame", redraw);
+        Assert.DoesNotContain("RecordAudioLedPresentation", redraw);
+        var declined = Block(source, "if (!presented)");
+        Assert.Contains("continue;", declined);
+        Assert.DoesNotContain("RecordAudioLedPresentation", declined);
+        Assert.True(source.IndexOf("RecordAudioLedPresentation(frame.AdmissionOwner, admittedClock, frame.Protected);",
+            StringComparison.Ordinal) > source.IndexOf(declined, StringComparison.Ordinal) + declined.Length);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RetainedViewportOrHdrRedrawPreservesHeldFutureOwnership(bool hdrChange)
+    {
+        var mailbox = Create();
+        var displayed = new Frame { PtsUs = 900_000, Protected = true };
+        var held = new Frame { PtsUs = 1_000_001 };
+        var clock = new PlayedAudioClock(1_000_000, 10_000, new AudioClockEpoch());
+        mailbox.Publish(displayed, mailbox.Revision);
+        Assert.Same(displayed, mailbox.Take());
+        mailbox.Publish(held, mailbox.Revision);
+        Assert.Same(held, mailbox.Take());
+        Assert.False(AudioLedVideoTiming.Due(held.PtsUs, held.Protected, clock, 10_000));
+        var requests = new PresentationRequestState();
+        var format = new HdrVideoFormat(true);
+        Assert.True(requests.TryRender(format, _ => true));
+        if (hdrChange) requests.SetDisplayPolicy(HdrDisplayPolicy.FromMonitor(true, 250));
+        else requests.SetViewport(1280, 720, 1, 1);
+        Assert.True(requests.HasPending);
+        Assert.True(requests.TryRender(format, request =>
+        {
+            if (hdrChange) Assert.True(request.Display.NativeHdr);
+            else Assert.Equal((1280, 720), (request.Width, request.Height));
+            Assert.Equal(0, held.Releases);
+            Assert.False(mailbox.HasPending);
+            return true;
+        }));
+        Assert.False(requests.HasPending);
+        Assert.Equal(0, displayed.Releases);
+        Assert.Equal(0, held.Releases);
+        mailbox.Return(held, mailbox.Revision);
+        Assert.Same(held, mailbox.Take());
+        displayed.Release("disposed");
+        held.Release("disposed");
+    }
+
+    [Fact]
     public void ProductionRendererDoesNotAcquireDecoderGateOrUseTryEnterFallback()
     {
         var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "VideoPlayback.cs.txt"));
@@ -389,12 +539,14 @@ public sealed class VideoFrameMailboxTests
         Assert.Contains("heldFrame is { Protected: false }", render);
         Assert.Contains("replacements < 8", render);
         Assert.Contains("mailbox.TakeIf(", render);
+        Assert.Contains("TakeAudioLedSuccessor(obsolete, out var nextRevision)", render);
         Assert.Contains("candidate => videoTimeline.IsPast(candidate.PtsUs, observedAt)", render);
-        Assert.Contains("if (deadline > observedAt) continue;", render);
+        Assert.Contains("else if (deadline > observedAt)", render);
         Assert.Contains("presenter.Present(frame.Surface)", render);
-        Assert.Contains("mailbox.SetCoalescing(presenter.IsOccluded)", render);
+        Assert.Contains("mailbox.SetCoalescing(presenter.IsOccluded && (!estimatedAudioLed || frame.Protected)", render);
+        Assert.Contains("estimatedAudioLed ? CanCoalesceAudioLed : null", render);
         Assert.Contains("presenter.Redraw(lastFrame.Surface)", render);
-        Assert.Contains("WaitForRender(token, delay, hasWork && !occluded && !videoSuspended && !sessionStopped)", render);
+        Assert.Contains("WaitForRender(token, delay, hasWork && !occluded && !videoSuspended && !sessionStopped &&", render);
         Assert.Contains("presenter.WaitForRender(renderWake, token.WaitHandle, delay, readinessEligible,", render);
         Assert.Contains("wake == 2 ? \"readiness\"", render);
         Assert.DoesNotContain("trace.ReadinessActive\n                ? Wait", render);
@@ -439,6 +591,7 @@ public sealed class VideoFrameMailboxTests
     private sealed class Frame
     {
         public long PtsUs { get; init; }
+        public bool Protected { get; init; }
         public int Releases { get; private set; }
         public string? Reason { get; private set; }
         public void Release(string reason)

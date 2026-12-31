@@ -11,6 +11,10 @@ public sealed unsafe class AudioDecoder : IDisposable
     private AVSampleFormat? inputFormat;
     private int skip;
     private bool decoded;
+    private bool initialBootstrap = true;
+    private long? nextSourceOrdinal;
+    public bool SourceTimingUsable { get; private set; }
+    private long? expectedPtsUs;
     public int PreSkip => format.PreSkip;
 
     public static void ValidateCodec(string codec)
@@ -24,7 +28,9 @@ public sealed unsafe class AudioDecoder : IDisposable
     public AudioDecoder(AudioFormat format)
     {
         this.format = format;
-        skip = format.PreSkip;
+        skip = format.EstimatedAudioLed && format.EstimatedSourcePcmOriginUs is not null ? 0 : format.PreSkip;
+        SourceTimingUsable = format.EstimatedAudioLed &&
+            (format.Codec == "raw" || format.EstimatedSourcePcmOriginUs is not null);
         if (format.Codec == "raw") return;
         ValidateCodec(format.Codec);
         try
@@ -35,7 +41,7 @@ public sealed unsafe class AudioDecoder : IDisposable
             context->sample_rate = AudioFormat.Rate;
             context->thread_count = 1;
             context->flags2 |= 1 << 29; // AV_CODEC_FLAG2_SKIP_MANUAL: apply protocol pre-skip exactly once.
-            context->pkt_timebase = new() { num = 1, den = AudioFormat.Rate };
+            context->pkt_timebase = new() { num = 1, den = format.EstimatedAudioLed ? 1_000_000 : AudioFormat.Rate };
             ffmpeg.av_channel_layout_default(&context->ch_layout, format.Channels);
             context->extradata = (byte*)ffmpeg.av_mallocz((ulong)(format.Configuration.Length + ffmpeg.AV_INPUT_BUFFER_PADDING_SIZE));
             if (context->extradata == null) throw new OutOfMemoryException();
@@ -52,7 +58,8 @@ public sealed unsafe class AudioDecoder : IDisposable
             throw new InvalidOperationException("PCM does not use compressed recovery bootstrap.");
         if (decoded)
             throw new InvalidOperationException("Audio bootstrap must precede decoder input.");
-        skip = initial ? format.PreSkip : 0;
+        skip = initial && (!format.EstimatedAudioLed || format.EstimatedSourcePcmOriginUs is null) ? format.PreSkip : 0;
+        initialBootstrap = initial;
     }
 
     public DecodedAudio Decode(Packet packet)
@@ -64,6 +71,11 @@ public sealed unsafe class AudioDecoder : IDisposable
                 "PCM packet exceeds the 250 ms decoded-audio bound.", "CONGESTION");
             return new(packet.Payload, packet.PtsUs);
         }
+        if (format.WindowsEstimatedAudioLed)
+        {
+            JsonObject.Require(SourceTimingUsable, "Windows coded timing is no longer usable.", "AUDIO_FAILED");
+            SourceTimingUsable = false;
+        }
         var input = ffmpeg.av_packet_alloc();
         var frame = ffmpeg.av_frame_alloc();
         if (input == null || frame == null) { ffmpeg.av_packet_free(&input); ffmpeg.av_frame_free(&frame); throw new OutOfMemoryException(); }
@@ -71,9 +83,14 @@ public sealed unsafe class AudioDecoder : IDisposable
         {
             NativeRuntime.Check(ffmpeg.av_new_packet(input, packet.Payload.Length), "Allocate audio packet");
             packet.Payload.CopyTo(new Span<byte>(input->data, packet.Payload.Length));
+            if (format.EstimatedAudioLed) input->pts = packet.PtsUs;
             NativeRuntime.Check(ffmpeg.avcodec_send_packet(context, input), "Decode audio access unit");
             var result = ffmpeg.avcodec_receive_frame(context, frame);
-            if (result == ffmpeg.AVERROR(ffmpeg.EAGAIN)) return new([], packet.PtsUs);
+            if (result == ffmpeg.AVERROR(ffmpeg.EAGAIN))
+            {
+                SourceTimingUsable = false;
+                return new([], packet.PtsUs);
+            }
             NativeRuntime.Check(result, "Receive decoded audio");
             JsonObject.Require(frame->sample_rate == AudioFormat.Rate && frame->ch_layout.nb_channels == format.Channels,
                 "Audio decoder changed the accepted sample rate/channels.", "AUDIO_FAILED");
@@ -105,14 +122,39 @@ public sealed unsafe class AudioDecoder : IDisposable
                 converted = ffmpeg.swr_convert(converter, &destination, capacity, frame->extended_data, frame->nb_samples);
             }
             NativeRuntime.Check(converted, "Convert decoded audio");
+            if (SourceTimingUsable || format.WindowsEstimatedAudioLed)
+            {
+                int expectedFrames;
+                try { expectedFrames = RedrainCast.Protocol.RecoveryAudio.Frames(format.Codec, packet.Payload, format.SamplesPerFrame); }
+                catch (FormatException error) { throw new ProtocolException(error.Message, "AUDIO_FAILED"); }
+                var nativeMatches = frame->pts == packet.PtsUs && converted == expectedFrames &&
+                    frame->nb_samples == expectedFrames;
+                if (format.WindowsEstimatedAudioLed)
+                {
+                    JsonObject.Require(nativeMatches, "Windows decoded audio differs from its access unit.", "AUDIO_FAILED");
+                    var ordinal = format.ValidateWindowsCodedPts(packet.PtsUs, expectedFrames,
+                        nextSourceOrdinal, initialBootstrap);
+                    nextSourceOrdinal = checked(ordinal + expectedFrames);
+                }
+                else
+                {
+                    SourceTimingUsable = nativeMatches &&
+                        (expectedPtsUs is null || Math.Abs(packet.PtsUs - expectedPtsUs.Value) <= 1);
+                    expectedPtsUs = checked(packet.PtsUs + expectedFrames * 1_000_000L / AudioFormat.Rate);
+                }
+            }
             var trimmed = Math.Min(skip, converted);
             skip -= trimmed;
+            var priming = format.TrimEstimatedPriming(packet.PtsUs, converted);
+            trimmed = Math.Max(trimmed, priming.Frames);
             var audible = data.AsSpan(trimmed * 4, (converted - trimmed) * 4).ToArray();
             ffmpeg.av_frame_unref(frame);
             var extra = ffmpeg.avcodec_receive_frame(context, frame);
             JsonObject.Require(extra == ffmpeg.AVERROR(ffmpeg.EAGAIN), "An audio packet produced unexpected additional frames.", "AUDIO_FAILED");
+            if (format.WindowsEstimatedAudioLed) SourceTimingUsable = true;
             // FFmpeg's native Opus decoder applies OpusHead gain; manual skip prevents double trimming.
-            return new(audible, checked(packet.PtsUs + trimmed * 1_000_000L / AudioFormat.Rate));
+            return new(audible, priming.Frames > 0 ? priming.PtsUs :
+                checked(packet.PtsUs + trimmed * 1_000_000L / AudioFormat.Rate));
         }
         finally { ffmpeg.av_packet_free(&input); ffmpeg.av_frame_free(&frame); }
     }

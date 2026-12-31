@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using RedrainCast.Send.Core;
 using RedrainCast.Media;
+using SharpGen.Runtime;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
@@ -13,16 +14,18 @@ using static Vortice.Direct3D11.D3D11;
 
 namespace RedrainCast.Send.Media;
 
-public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSource
+public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSource, IWindowsSenderTimingSource
 {
     public static CaptureSource SelectDefaultDisplay() => CaptureInterop.DefaultDisplay();
 
-    public static uint ReadCaptureAdapterVendorId()
+    public static uint ReadCaptureAdapterVendorId() => ReadCaptureAdapterIdentity().VendorId;
+
+    public static (uint VendorId, uint DeviceId) ReadCaptureAdapterIdentity()
     {
         using var device = CreateHardwareDevice();
         using var dxgi = device.QueryInterface<IDXGIDevice>();
         using var adapter = dxgi.GetAdapter();
-        return adapter.Description.VendorId;
+        return (adapter.Description.VendorId, adapter.Description.DeviceId);
     }
 
     private readonly CaptureSource source;
@@ -38,6 +41,43 @@ public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSourc
     private readonly int outputWidth, outputHeight;
     public RedrainCast.Protocol.HdrVideoFormat ColorFormat => settings.VideoColor ?? RedrainCast.Protocol.HdrVideoFormat.Sdr;
     public bool NativeHdrEligible { get; }
+    private bool SelectedTiming => settings.SyncVideoToAudio && settings.EnableVideo && settings.EnableAudio;
+    public void EnableWindowsEstimatedTiming()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (preparationStarted || started)
+            throw new InvalidOperationException("Selected timing must be enabled before preparation.");
+        EncoderCompatibility.ValidateWindowsTimingCapture(settings.VideoCodec,
+            ColorFormat.Hdr10, source.ReadColor(diagnostic).Hdr);
+        settings = settings with { SyncVideoToAudio = true };
+    }
+    private void ValidateSelectedTiming(CaptureColor color)
+    {
+        if (SelectedTiming)
+            EncoderCompatibility.ValidateWindowsTimingCapture(settings.VideoCodec, ColorFormat.Hdr10, color.Hdr);
+    }
+
+    private VideoSyncEncoderException? ColorConversionFailure(Exception error) =>
+        VideoSyncEncoderException.ColorConversionFailure(error, SelectedTiming,
+            nativeFailure: error is SharpGenException or IOException { InnerException: SharpGenException });
+
+    private GpuProcessor CreateColorProcessor(int inputWidth, int inputHeight, CaptureColor color)
+    {
+        try
+        {
+            return new GpuProcessor(device, inputWidth, inputHeight, Width, Height,
+                settings.NominalFramesPerSecond, color.Hdr, ColorFormat.Hdr10);
+        }
+        catch (Exception error) when (ColorConversionFailure(error) is { } failure) { throw failure; }
+    }
+
+    private void ConvertColorFrame(GpuProcessor processor, ID3D11Texture2D input, int sourceWidth, int sourceHeight,
+        ID3D11Texture2D output, CaptureColor color)
+    {
+        try { processor.ConvertInto(input, sourceWidth, sourceHeight, output, color); }
+        catch (Exception error) when (ColorConversionFailure(error) is { } failure) { throw failure; }
+    }
+
     public ValueTask ConfigureHdrAsync(bool enabled, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -56,8 +96,15 @@ public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSourc
         ObjectDisposedException.ThrowIf(disposed, this);
         preparationStarted = true;
         source.EnsureAvailable();
-        HdrCaptureFormat.ValidateActive(source, ColorFormat, source.ReadColor(diagnostic));
-        preparedEncoder ??= new HardwareEncoder(device, outputWidth, outputHeight, settings, diagnostic);
+        var color = source.ReadColor(diagnostic);
+        HdrCaptureFormat.ValidateActive(source, ColorFormat, color, SelectedTiming);
+        ValidateSelectedTiming(color);
+        try { preparedEncoder ??= new HardwareEncoder(device, outputWidth, outputHeight, settings, diagnostic); }
+        catch (Exception error) when (settings.SyncVideoToAudio && settings.EnableVideo && settings.EnableAudio &&
+            !VideoSyncEncoderException.Contains(error))
+        {
+            throw new VideoSyncEncoderException($"Hardware encoder preparation failed. {error.Message}", error);
+        }
         return ValueTask.CompletedTask;
     }
     private readonly GpuMemoryDiagnostics memory;
@@ -118,6 +165,7 @@ public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSourc
             captureDevice = CaptureInterop.CreateDevice(device);
             diagnostic?.Invoke("Capture worker bootstrap: checking GPU memory budget.");
             memory = new GpuMemoryDiagnostics(device);
+            ValidateSelectedTiming(color);
             EncoderCompatibility.ValidateCapture(memory.VendorId, color.Hdr, settings.VideoCodec);
             memory.CheckBudget();
             NativeHdrEligible = HdrCaptureFormat.Eligible(source, settings, color, diagnostic);
@@ -162,21 +210,31 @@ public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSourc
         worker = Task.Factory.StartNew(() => Capture(queue, signals.Writer, linked.Token),
             CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         var reporter = ReportProgressAsync(linked);
+        Exception? primary = null;
+        await using var notifications = signals.Reader.ReadAllAsync(linked.Token).GetAsyncEnumerator();
         try
         {
-            await foreach (var _ in signals.Reader.ReadAllAsync(linked.Token))
+            while (true)
             {
-                if (!queue.TryDequeue(out var frame)) throw new InvalidOperationException("Capture queue signal mismatch.");
+                EncodedVideo? frame;
+                try
+                {
+                    if (!await notifications.MoveNextAsync()) break;
+                    if (!queue.TryDequeue(out frame)) throw new InvalidOperationException("Capture queue signal mismatch.");
+                }
+                catch (Exception error) { primary = error; throw; }
                 yield return frame!;
             }
-            await worker;
+            try { await worker; }
+            catch (Exception error) { primary = error; throw; }
         }
         finally
         {
             linked.Cancel();
-            await Task.WhenAll(worker, reporter);
-            diagnostic?.Invoke($"Sender video final: {Statistics}");
-            diagnostic?.Invoke($"Sender memory final: {memory.Snapshot()}");
+            var failure = await CaptureWorkerFailure.FinishCaptureAsync(primary, Task.WhenAll(worker, reporter),
+                () => diagnostic?.Invoke($"Sender video final: {Statistics}"),
+                () => diagnostic?.Invoke($"Sender memory final: {memory.Snapshot()}"));
+            if (failure is not null && !ReferenceEquals(failure, primary)) throw failure;
         }
     }
 
@@ -216,9 +274,10 @@ public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSourc
             Stage("reading display color");
             var size = item.Size;
             var color = source.ReadColor(diagnostic);
-            HdrCaptureFormat.ValidateActive(source, ColorFormat, color);
+            HdrCaptureFormat.ValidateActive(source, ColorFormat, color, SelectedTiming);
+            ValidateSelectedTiming(color);
             EncoderCompatibility.ValidateCapture(memory.VendorId, color.Hdr, settings.VideoCodec);
-            surfaces = new GpuSurfacePool(device, Width, Height, detail => diagnostic?.Invoke(detail), ColorFormat.Hdr10);
+            surfaces = new GpuSurfacePool(device, Width, Height, detail => diagnostic?.Invoke(detail), ColorFormat.Hdr10, SelectedTiming);
             diagnostic?.Invoke($"Capture color: {(ColorFormat.Hdr10 ? "native HDR scRGB -> BT.2020/PQ limited P010 Main10" : color.Hdr ? "HDR scRGB -> content-adaptive BT.2390 SDR" : "SDR direct")}; {color.LuminanceDescription}.");
             var pixelFormat = color.Hdr ? DirectXPixelFormat.R16G16B16A16Float : DirectXPixelFormat.B8G8R8A8UIntNormalized;
             Stage("creating capture frame pool");
@@ -234,10 +293,11 @@ public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSourc
             ID3D11Texture2D? latest = null;
             void Closed(GraphicsCaptureItem sender, object args) => progress.Closed();
             item.Closed += Closed;
+            Exception? captureFailure = null;
             try
             {
                 Stage("creating GPU converter");
-                processor = new GpuProcessor(device, size.Width, size.Height, Width, Height, settings.NominalFramesPerSecond, color.Hdr, ColorFormat.Hdr10);
+                processor = CreateColorProcessor(size.Width, size.Height, color);
                 token.ThrowIfCancellationRequested();
                 Stage("starting hardware encoder");
                 encoder.Start();
@@ -265,7 +325,8 @@ public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSourc
                     {
                         nextColorCheck = clock.Elapsed + TimeSpan.FromMilliseconds(500);
                         var nextColor = source.ReadColor(diagnostic);
-                        HdrCaptureFormat.ValidateActive(source, ColorFormat, nextColor);
+                        HdrCaptureFormat.ValidateActive(source, ColorFormat, nextColor, SelectedTiming);
+                        ValidateSelectedTiming(nextColor);
                         EncoderCompatibility.ValidateCapture(memory.VendorId, nextColor.Hdr, settings.VideoCodec);
                         if (nextColor != color)
                         {
@@ -287,7 +348,7 @@ public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSourc
                         processor.Dispose();
                         processor = null;
                         frames.Recreate(pixelFormat, resized, rearmSession);
-                        processor = new GpuProcessor(device, resized.Width, resized.Height, Width, Height, settings.NominalFramesPerSecond, color.Hdr, ColorFormat.Hdr10);
+                        processor = CreateColorProcessor(resized.Width, resized.Height, color);
                         size = resized;
                         pendingSize = null;
                         if (rearmSession)
@@ -331,7 +392,7 @@ public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSourc
                             if (pacer.TryTake(now, out var sourceTimestamp))
                             {
                                 Stage("converting captured frame");
-                                processor.ConvertInto(latest!, size.Width, size.Height, surface.Texture, color);
+                                ConvertColorFrame(processor, latest!, size.Width, size.Height, surface.Texture, color);
                                 Interlocked.Increment(ref convertedFrames);
                                 Stage("submitting encoder input");
                                 encoder.Submit(surface, sourceTimestamp);
@@ -350,7 +411,8 @@ public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSourc
                             {
                                 // An encoder key request cannot create input for an unchanged WGC source.
                                 var observedColor = source.ReadColor(diagnostic);
-                                HdrCaptureFormat.ValidateActive(source, ColorFormat, observedColor);
+                                HdrCaptureFormat.ValidateActive(source, ColorFormat, observedColor, SelectedTiming);
+                                ValidateSelectedTiming(observedColor);
                                 EncoderCompatibility.ValidateCapture(memory.VendorId, observedColor.Hdr, settings.VideoCodec);
                                 var observedSize = item.Size;
                                 if (observedSize.Width <= 0 || observedSize.Height <= 0)
@@ -386,7 +448,11 @@ public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSourc
                     using var captured = CaptureInterop.Texture(frame.Surface);
                     var expectedFormat = color.Hdr ? Format.R16G16B16A16_Float : Format.B8G8R8A8_UNorm;
                     if (captured.Description.Format != expectedFormat)
-                        throw new IOException($"Capture surface format changed from {expectedFormat} to {captured.Description.Format}. Restart sharing; color reinterpretation is forbidden.");
+                    {
+                        var detail = $"Capture surface format changed from {expectedFormat} to {captured.Description.Format}. Restart sharing; color reinterpretation is forbidden.";
+                        if (SelectedTiming) throw new VideoSyncEncoderException(detail);
+                        throw new IOException(detail);
+                    }
                     if (latest is null)
                     {
                         var description = captured.Description;
@@ -402,7 +468,7 @@ public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSourc
                     if (pacer.TryTake(currentTime, out var pendingTimestamp))
                     {
                         Stage("converting captured frame");
-                        processor.ConvertInto(latest, size.Width, size.Height, surface.Texture, color);
+                        ConvertColorFrame(processor, latest, size.Width, size.Height, surface.Texture, color);
                         Interlocked.Increment(ref convertedFrames);
                         Stage("submitting encoder input");
                         encoder.Submit(surface, pendingTimestamp);
@@ -412,20 +478,27 @@ public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSourc
                     }
                 }
             }
+            catch (Exception error) { captureFailure = error; throw; }
             finally
             {
-                item.Closed -= Closed;
-                progress.Complete();
-                latest?.Dispose();
-                processor?.Dispose();
+                try
+                {
+                    item.Closed -= Closed;
+                    progress.Complete();
+                    latest?.Dispose();
+                    processor?.Dispose();
+                }
+                catch (Exception cleanup) when (captureFailure is not null)
+                {
+                    throw new AggregateException(captureFailure, cleanup);
+                }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error)
         {
-            failure = error;
-            try { diagnostic?.Invoke($"Sender capture failure: {error}\n{Statistics}\n{memory.Snapshot()}"); }
-            catch (Exception observerError) { failure = new AggregateException(error, observerError); }
+            failure = CaptureWorkerFailure.ObserveCaptureFailure(error,
+                () => diagnostic?.Invoke($"Sender capture failure: {error}\n{Statistics}\n{memory.Snapshot()}"));
         }
         finally
         {
@@ -433,9 +506,8 @@ public sealed class WindowsVideoSource : IRecoverableVideoSource, IHdrVideoSourc
             catch (Exception cleanupError)
             {
                 failure = failure is null ? cleanupError : new AggregateException(failure, cleanupError);
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
             }
-            finally { progress.Complete(); signals.TryComplete(failure); }
+            finally { progress.Complete(); CaptureWorkerFailure.CompleteCapture(signals, failure); }
         }
     }
 

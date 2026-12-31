@@ -1,0 +1,33 @@
+{
+  "sourceTiming": "windows-wgc-process-loopback-estimated-pcm-v1",
+  "firstPacketQpc100ns": "50000079",
+  "originUs": "5000007",
+  "cases": [
+    {
+      "codec": "aac",
+      "primingFrames": 2112,
+      "framesPerAu": 1024,
+      "ordinals": [0, 1024, 2048, 3072],
+      "wirePtsUs": ["4956007", "4977340", "4998673", "5020007"],
+      "captureEndUs": ["5021340", "5042673", "5064007", "5085340"],
+      "cutoffUs": "5050000",
+      "selectedOrdinals": [2048],
+      "commitPtsUs": "4998673",
+      "equalCutoffUs": "5064007",
+      "originTrimFrames": 64,
+      "remainingSourceFrames": 960
+    },
+    {
+      "codec": "opus",
+      "primingFrames": 312,
+      "framesPerAu": 960,
+      "ordinals": [0, 960, 1920, 2880, 96000, 96960, 97920, 98880],
+      "wirePtsUs": ["4993507", "5013507", "5033507", "5053507", "6993507", "7013507", "7033507", "7053507"],
+      "captureEndUs": ["5020007", "5040007", "5060007", "5080007", "7020007", "7040007", "7060007", "7080007"],
+      "cutoffUs": "7015000",
+      "selectedOrdinals": [96000, 96960, 97920, 98880],
+      "commitPtsUs": "6993507",
+      "equalCutoffUs": "7020007"
+    }
+  ]
+}

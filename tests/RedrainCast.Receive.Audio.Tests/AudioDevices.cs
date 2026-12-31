@@ -12,7 +12,13 @@ public sealed class AudioDecoder : IDisposable
     public int Disposals;
     private bool decoding;
     public static void ValidateCodec(string codec) { }
-    public AudioDecoder(AudioFormat format) => Instances.Add(this);
+    public bool SourceTimingUsable { get; set; }
+    public AudioDecoder(AudioFormat format)
+    {
+        SourceTimingUsable = format.EstimatedAudioLed &&
+            (format.Codec == "raw" || format.EstimatedSourcePcmOriginUs is not null);
+        Instances.Add(this);
+    }
     public void SetRecoveryBootstrap(bool initial) { }
     public DecodedAudio Decode(Packet packet)
     {
@@ -121,6 +127,42 @@ public sealed class WasapiOutput : IDisposable
         }
     }
     public (uint Padding, long Played)? CachedStatistics { get { lock (gate) return (padding, played); } }
+    private NativeAudioClockSnapshot nativeSnapshot = new(null);
+    public Action? NativeSnapshotRead;
+    private NativeAudioClockSnapshot ReadNativeSnapshot()
+    {
+        var snapshot = Volatile.Read(ref nativeSnapshot);
+        NativeSnapshotRead?.Invoke();
+        return snapshot;
+    }
+    internal NativeAudioClockSnapshot NativeSnapshot
+    {
+        get => ReadNativeSnapshot();
+        set => Volatile.Write(ref nativeSnapshot, value);
+    }
+    public NativeAudioClock? NativeClock
+    {
+        get => ReadNativeSnapshot().Clock;
+        set
+        {
+            NativeAudioClockSnapshot current;
+            do { current = Volatile.Read(ref nativeSnapshot); }
+            while (!ReferenceEquals(Interlocked.CompareExchange(ref nativeSnapshot,
+                current with { Clock = value }, current), current));
+        }
+    }
+    internal bool ClockTestEnabled { get; set; }
+    internal NativeClockTestObservation? ClockTestObservation
+    {
+        get => Volatile.Read(ref nativeSnapshot).Evidence;
+        set
+        {
+            NativeAudioClockSnapshot current;
+            do { current = Volatile.Read(ref nativeSnapshot); }
+            while (!ReferenceEquals(Interlocked.CompareExchange(ref nativeSnapshot,
+                current with { Evidence = value }, current), current));
+        }
+    }
     public WasapiOutput() => Instances.Add(this);
     public static IDisposable AudioThread() => new Lease();
     private sealed class Lease : IDisposable { public void Dispose() { } }

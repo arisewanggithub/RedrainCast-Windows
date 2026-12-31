@@ -18,6 +18,8 @@ public interface IPlaybackFactory
     bool SupportsStreamRecovery => false;
     bool SupportsAudioOnly => false;
     bool SupportsIndependentVideoClock => false;
+    bool SupportsEstimatedAudioLed => false;
+    bool SupportsWindowsEstimatedAudioLed => false;
     RedrainCast.Protocol.OptionalFeatureCapabilities OptionalFeatures =>
         RedrainCast.Protocol.OptionalFeatureCapabilities.None;
     RedrainCast.Protocol.ReceiverOptionCapabilities ReceiverOptions => RedrainCast.Protocol.ReceiverOptionCapabilities.None;
@@ -27,6 +29,12 @@ public interface IPlaybackFactory
 
 public interface IStreamRecoveryPlayback : IPlayback
 {
+    bool IsVideoWaitingForAudio => false;
+    // Nonblocking fences: callers may hold recovery admission ownership.
+    void FenceVideoAdmission() { }
+    void FenceAudioPresentation() { }
+    // Terminal loss is sticky for this playback session; recoverable epoch fences do not imply it.
+    void MarkAudioLost() { }
     long? SourcePositionUs => null;
     // Played-audio source floor only; never video timing or detached-clock extrapolation.
     long? AudioRecoveryPositionUs => null;

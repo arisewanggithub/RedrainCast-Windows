@@ -5,6 +5,37 @@ namespace RedrainCast.Receive.Tests;
 
 public sealed class QueueAndTrackTests
 {
+    [Theory]
+    [InlineData(false, null, null)]
+    [InlineData(true, 4096, 2048)]
+    public async Task WaitingStatisticsTrackExactPeaksAndOnlyExposeIndependentByteCaps(bool independent,
+        int? videoByteCap, int? audioByteCap)
+    {
+        using var queue = new ReceiveQueue(6144, 2048, independent, videoQueueLimitMs: 750, audioQueueLimitMs: 500);
+        var audio = Media(200_000, 2, size: 400);
+        queue.Add(Configuration(2));
+        queue.Add(audio);
+        queue.Add(Media(25_000, 2, size: 500));
+        queue.Add(Media(25_000, 2, size: 300));
+        Assert.Throws<ProtocolException>(() => queue.Add(Media(900_000, 2, size: 600)));
+
+        var configuration = await queue.TakeAsync(2, default);
+        queue.Complete(configuration);
+        Assert.Same(audio, await queue.TakeAsync(2, default));
+        queue.HoldMedia(audio);
+        queue.Complete(audio);
+        var remaining = queue.WaitingStatistics(2);
+        Assert.Equal(new WaitingQueueStatistics(2, 800, 0, 3, 1200, 175_000, 512, 500_000, audioByteCap), remaining);
+        Assert.Equal(3, queue.Snapshot(2).Entries);
+        Assert.Equal(175_000, queue.Snapshot(2).PtsSpanUs);
+        queue.DiscardQueuedMedia(2);
+        Assert.Equal(remaining with { Entries = 0, Bytes = 0 },
+            queue.WaitingStatistics(2));
+        Assert.Equal(new WaitingQueueStatistics(0, 0, 0, 0, 0, 0, 512, 750_000, videoByteCap),
+            queue.WaitingStatistics(1));
+        queue.ReleaseHeld(audio);
+    }
+
     [Fact]
     public async Task HeldVideoSynchronizationCannotBlockAudioQueueLifecycle()
     {

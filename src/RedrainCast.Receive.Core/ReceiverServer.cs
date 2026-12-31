@@ -35,6 +35,7 @@ public sealed class ReceiverServer : IAsyncDisposable
     private readonly bool enableSessionTelemetry;
     private readonly int protocolVersion;
     private readonly DirectTelemetryObserver? directTelemetryObserver;
+    private readonly ReceiverClockTestDiagnostics? clockTestDiagnostics;
     private readonly ReceiverDirectTelemetryProjection? directTelemetryProjection;
     private readonly ReceiverDirectTelemetryProjection? directControlWriteProjection;
     private readonly ReceiverDirectTelemetryOperations? controlWriteObservationProducers;
@@ -54,9 +55,11 @@ public sealed class ReceiverServer : IAsyncDisposable
     public ReceiverServer(string name, IPlaybackFactory factory, Action<ReceiverNotice> notify,
         int port = 0, IPAddress? bindAddress = null, Func<IDisposable?>? acquireSession = null, string? instanceId = null,
         ILiveSummaryReceiverListener? liveSummaryListener = null, bool enableSessionTelemetry = true,
-        DirectTelemetryObserver? directTelemetryObserver = null, bool preferDefaultPort = false)
+        DirectTelemetryObserver? directTelemetryObserver = null, bool preferDefaultPort = false,
+        ReceiverClockTestDiagnostics? clockTestDiagnostics = null)
         : this(Wire.Version, name, factory, notify, port, bindAddress, acquireSession, instanceId,
-            liveSummaryListener, enableSessionTelemetry, directTelemetryObserver, preferDefaultPort)
+            liveSummaryListener, enableSessionTelemetry, directTelemetryObserver, preferDefaultPort,
+            clockTestDiagnostics: clockTestDiagnostics)
     {
     }
 
@@ -64,7 +67,7 @@ public sealed class ReceiverServer : IAsyncDisposable
         int port = 0, IPAddress? bindAddress = null, Func<IDisposable?>? acquireSession = null, string? instanceId = null,
         ILiveSummaryReceiverListener? liveSummaryListener = null, bool enableSessionTelemetry = true,
         DirectTelemetryObserver? directTelemetryObserver = null, bool preferDefaultPort = false,
-        int preferredPort = PreferredPort)
+        int preferredPort = PreferredPort, ReceiverClockTestDiagnostics? clockTestDiagnostics = null)
     {
         if (protocolVersion != Wire.Version)
             throw new ArgumentOutOfRangeException(nameof(protocolVersion));
@@ -85,6 +88,7 @@ public sealed class ReceiverServer : IAsyncDisposable
         this.liveSummaryListener = liveSummaryListener;
         this.enableSessionTelemetry = enableSessionTelemetry;
         this.directTelemetryObserver = directTelemetryObserver;
+        this.clockTestDiagnostics = clockTestDiagnostics;
         if (directTelemetryObserver is not null)
         {
             directTelemetryProjection = new(directTelemetryObserver);
@@ -530,7 +534,7 @@ public sealed class ReceiverServer : IAsyncDisposable
         public IDisposable? SessionLease { get; set; }
         private bool videoRotation;
         private bool streamRecovery;
-        private bool audioOnly, independentVideoClock, hasVideo;
+        private bool audioOnly, independentVideoClock, estimatedAudioLed, windowsEstimatedAudioLed, hasVideo;
         private uint[] enabledTracks = [];
         private OptionalFeatureCapabilities optionalFeatures = OptionalFeatureCapabilities.None;
         private ReceiverOptionCapabilities receiverOptions = ReceiverOptionCapabilities.None;
@@ -877,6 +881,15 @@ public sealed class ReceiverServer : IAsyncDisposable
             {
                 throw new ControlWriteRetiredException();
             }
+            catch (OperationCanceledException) when (!started && recovery is not null &&
+                !cancellation.IsCancellationRequested && !playbackCancellation.IsCancellationRequested &&
+                Volatile.Read(ref stopping) == 0)
+            {
+                if (recovery.TryExpireQueuedControlWrite(packet) && !cancellation.IsCancellationRequested &&
+                    !playbackCancellation.IsCancellationRequested && Volatile.Read(ref stopping) == 0)
+                    throw new ControlWriteRetiredException();
+                throw;
+            }
             finally { if (acquired) telemetryWriter.Release(); }
         }
 
@@ -1052,10 +1065,18 @@ public sealed class ReceiverServer : IAsyncDisposable
                     audioOnly = TrackNegotiation.Capability(json, "audioOnlyVersion") && owner.factory.SupportsAudioOnly;
                     independentVideoClock = TrackNegotiation.Capability(json, "videoClockVersion") &&
                         streamRecovery && owner.factory.SupportsIndependentVideoClock;
+                    estimatedAudioLed = VideoClockProtocol.EstimatedCapability(json) &&
+                        independentVideoClock && owner.factory.SupportsEstimatedAudioLed;
+                    windowsEstimatedAudioLed = VideoClockProtocol.WindowsEstimatedCapability(json) &&
+                        independentVideoClock && owner.factory.SupportsWindowsEstimatedAudioLed;
                 }
                 catch (FormatException error) { throw new ProtocolException(error.Message); }
                 if (audioOnly) response["audioOnlyVersion"] = TrackNegotiation.Version;
                 if (independentVideoClock) response["videoClockVersion"] = TrackNegotiation.Version;
+                if (estimatedAudioLed)
+                    response["estimatedAudioLedPresentationVersion"] = VideoClockProtocol.EstimatedVersion;
+                if (windowsEstimatedAudioLed)
+                    response["windowsEstimatedAudioLedPresentationVersion"] = VideoClockProtocol.WindowsEstimatedVersion;
                 bool telemetryOffered;
                 try { telemetryOffered = SessionTelemetryV2.Negotiated(json); }
                 catch (FormatException error) { throw new ProtocolException(error.Message); }
@@ -1130,7 +1151,9 @@ public sealed class ReceiverServer : IAsyncDisposable
                     var currentHdr = owner.factory.HdrCapabilities;
                     var usableHdr = hdrCapabilities.CanReceiveHdr10 && currentHdr.CanReceiveHdr10
                         ? currentHdr : HdrReceiverCapabilities.None;
-                    request = CastRequest.Parse(requestJson, receiverOptions, usableHdr, audioOnly, independentVideoClock);
+                    request = CastRequest.Parse(requestJson, receiverOptions, usableHdr, audioOnly, independentVideoClock,
+                        estimatedAudioLed, windowsEstimatedAudioLed,
+                        optionalFeatures.Intersect(owner.factory.OptionalFeatures));
                 }
                 catch (ProtocolException error)
                 {
@@ -1156,11 +1179,13 @@ public sealed class ReceiverServer : IAsyncDisposable
                 AttachTelemetry(queue);
                 playback = await owner.factory.OpenAsync(request, setup.Token);
                 playbackForMedia = playback;
+                request.ValidateWindowsCombination(optionalFeatures.Intersect(playback.OptionalFeatures));
                 if (streamRecovery)
                     playback = new RecoveryPlayback(owner.factory, request, playback, queue, session,
                         (packet, token) => SendAsync(packet, token,
                             packet.Type == PacketType.Error ? null : playbackForMedia as RecoveryPlayback),
-                        detail => owner.notify(new("Recovery", detail)), playbackCancellation.Token);
+                        detail => owner.notify(new("Recovery", detail)), playbackCancellation.Token,
+                        clockTestDiagnostics: owner.clockTestDiagnostics);
                 playbackForMedia = playback;
                 retirePlayback = () => RetirePlaybackAsync(playbackForMedia);
                 AttachTelemetry(playback);
@@ -1184,6 +1209,8 @@ public sealed class ReceiverServer : IAsyncDisposable
                     directAcceptance = acceptanceProjection.Project(() =>
                         ReceiverDirectTelemetryProjection.GeneratedCapability(telemetryNegotiated, telemetryNegotiated));
                 await SendAsync(Packet.Control(PacketType.SessionAccept, session, acceptance), setup.Token);
+                owner.clockTestDiagnostics?.Negotiated(request, independentVideoClock, estimatedAudioLed, streamRecovery,
+                    windowsEstimatedAudioLed);
                 if (Volatile.Read(ref stopping) != 0) return;
                 if (telemetryNegotiated) telemetryPublication.Start();
                 if (playback is RecoveryPlayback preparing) preparing.BeginSetup();
@@ -1217,8 +1244,8 @@ public sealed class ReceiverServer : IAsyncDisposable
                             var commitIncarnation = JsonObject.Number(packet.Object(), "incarnation");
                             JsonObject.Require(commitIncarnation > 0, "Invalid audio commit incarnation.");
                             var commitPlayback = (RecoveryPlayback)playback;
-                            await commitPlayback.WaitForReadyPublicationAsync(packet, commitIncarnation, cancellation.Token);
-                            _ = commitPlayback.AdmitAudioControlCommit(packet, commitIncarnation);
+                            _ = await commitPlayback.AdmitAudioControlCommitAsync(packet, commitIncarnation, cancellation.Token);
+                            AbortRetiredLane(2, commitPlayback.RetiredLaneIncarnation(2));
                             break;
                         case PacketType.Ping:
                             controlLatency.Valid(Environment.TickCount64);
@@ -1494,6 +1521,12 @@ public sealed class ReceiverServer : IAsyncDisposable
                 if (!cancellation.IsCancellationRequested && Volatile.Read(ref stopping) == 0 &&
                     IsCurrentMediaLane(channel))
                 {
+                    if (error is ProtocolException audioWait && playbackForMedia is RecoveryPlayback admissionOwner &&
+                        admissionOwner.IsAudioWaitAdmissionFailure(audioWait))
+                    {
+                        await FailAudioWaitAdmissionAsync(admissionOwner, audioWait, channel);
+                        return;
+                    }
                     if (error is TimeoutException && playbackForMedia is RecoveryPlayback timedOut)
                     {
                         try { timedOut.CheckRecoveryHealth(channel.mediaTrack); }
@@ -1585,14 +1618,27 @@ public sealed class ReceiverServer : IAsyncDisposable
                     video?.receive.Snapshot(1) ?? new(0, 0, null),
                     audio?.receive.Snapshot(2) ?? new(0, 0, null),
                     queue.Snapshot(1), queue.Snapshot(2), latency.RttMs, latency.AgeMs, RecoveryState, queue.MediaByteBudget,
-                    queue.WaitingSnapshot(1), queue.WaitingSnapshot(2));
+                    queue.WaitingStatistics(1), queue.WaitingStatistics(2));
                 return Volatile.Read(ref stopping) != 0 || disposed ? null : result;
             }
         }
 
-        private async Task<bool> FailAsync(Exception error, IPlayback? playback = null)
+        private Task<bool> FailAudioWaitAdmissionAsync(RecoveryPlayback recovery, ProtocolException error, Connection channel)
         {
-            if (Interlocked.Exchange(ref failing, 1) != 0) return false;
+            if (!recovery.TryClaimAudioWaitAdmissionFailure(error, channel.mediaIncarnation, TryClaimFailure, out var selectedFailure))
+                return Task.FromResult(false);
+            return FailClaimedAsync(RecoveryPlayback.IsCanonicalVideoRecoveryTimeout(selectedFailure) ? selectedFailure :
+                new ProtocolException($"Video connection failed: {selectedFailure.Message}", selectedFailure.Code),
+                playbackForMedia);
+        }
+
+        private bool TryClaimFailure() => Interlocked.CompareExchange(ref failing, 1, 0) == 0;
+
+        private Task<bool> FailAsync(Exception error, IPlayback? playback = null) =>
+            TryClaimFailure() ? FailClaimedAsync(error, playback) : Task.FromResult(false);
+
+        private async Task<bool> FailClaimedAsync(Exception error, IPlayback? playback)
+        {
             if (!telemetryNegotiated) error = Volatile.Read(ref mediaEof) ?? error;
             var code = error is ProtocolException protocol ? protocol.Code :
                 error is OperationCanceledException ? "TIMEOUT" : "PROTOCOL";
@@ -1876,7 +1922,11 @@ public sealed class ReceiverServer : IAsyncDisposable
                         }
                         if (playback is RecoveryPlayback recovering && !recovering.IsCurrentConfiguration(packet)) continue;
                         if (playback is not RecoveryPlayback) state.MarkReady(packet.Track);
-                        if (playback is RecoveryPlayback recovered) recovered.MarkReady(packet);
+                        if (playback is RecoveryPlayback recovered && !recovered.TryMarkReady(packet))
+                        {
+                            AbortRetiredLane(track, recovered.RetiredLaneIncarnation(track));
+                            continue;
+                        }
                         try
                         {
                             var readyPacket = playback is RecoveryPlayback lane
@@ -1892,7 +1942,11 @@ public sealed class ReceiverServer : IAsyncDisposable
                             continue;
                         }
                         if (playback is RecoveryPlayback configured && !configured.IsCurrentConfiguration(packet)) continue;
-                        if (playback is RecoveryPlayback initialized) initialized.ReadyWritten(packet);
+                        if (playback is RecoveryPlayback initialized && !initialized.TryReadyWritten(packet))
+                        {
+                            AbortRetiredLane(track, initialized.RetiredLaneIncarnation(track));
+                            continue;
+                        }
                         if (playback is RecoveryPlayback readyRecovery) MarkLaneReady(readyRecovery, packet);
                         else
                         {

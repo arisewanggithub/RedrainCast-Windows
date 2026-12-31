@@ -62,6 +62,7 @@ public sealed class AudioOnlyPlayback : IStreamRecoveryPlayback, IReceiverTeleme
     public void CheckTrackHealth(uint track) { RequireAudio(track); audio.CheckHealth(); }
     public void BeginTrackRecovery(uint track) { RequireAudio(track); audio.SuspendForRecovery(); }
     public void BeginSessionStop() => audio.StopSession();
+    public void MarkAudioLost() => audio.MarkAudioLost();
     public void SetAudioRecoveryBootstrap(bool initial) => audio.SetRecoveryBootstrap(initial);
     public void SetAudioRecoveryCutoff(long cutoffPtsUs) => audio.SetRecoveryCutoff(cutoffPtsUs);
     public void UpdateEncodedQueueDepth(uint track, int packets) { RequireAudio(track); audio.SetEncodedQueueDepth(packets); }

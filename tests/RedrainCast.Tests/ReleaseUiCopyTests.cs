@@ -10,6 +10,13 @@ public sealed class ReleaseUiCopyTests
         Path.Combine(AppContext.BaseDirectory, "fixtures", "MainWindow.xaml.cs.txt"));
 
     [Fact]
+    public void SelectedTimingNegotiationUsesLocalizedUnavailableActionRatherThanNetworkHelp()
+    {
+        Assert.Contains("VideoSyncNegotiationException.Contains(error) ? \"SyncVideoToAudioUnavailable\"", WindowSource);
+        Assert.Contains("Turn off Sync video to audio", EnglishCatalog.Get("SyncVideoToAudioUnavailable"));
+    }
+
+    [Fact]
     public void ConnectionHelpCoversCompatiblePlatformsAndPublicSupport()
     {
         var source = WindowSource;

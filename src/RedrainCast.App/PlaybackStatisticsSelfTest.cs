@@ -40,7 +40,8 @@ public sealed partial class MainWindow
                 VideoPresentationStatistics.ForStream(new(true), false));
             var receive = new ReceiveStatistics(7, new(123456789, 1234567890123, 12345), new(123456789, 123456789012, 12345),
                 new(512, 8388608, 500000), new(512, 8388608, 500000), 1234.5, 12345, new(7, uint.MaxValue, uint.MaxValue, false),
-                VideoWaitingQueue: new(511, 8388508, 500000), AudioWaitingQueue: new(511, 8388508, 500000));
+                VideoWaitingQueue: new(511, 8388508, 500000, 512, 67108864, 2000000, 512, 2000000, 67108864),
+                AudioWaitingQueue: new(511, 1048508, 500000, 512, 1048576, 500000, 512, 500000, 1048576));
             var samples = 0;
             isolatedStatisticsProvider = () => { samples++; return new(request, playback, receive); };
             string Value(string id) => statisticsValues[id].Text;

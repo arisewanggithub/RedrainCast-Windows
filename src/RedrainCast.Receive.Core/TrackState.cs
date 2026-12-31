@@ -37,7 +37,7 @@ public sealed class TrackState(CastRequest request)
         }
         else
         {
-            _ = AudioFormat.Parse(json, request.AudioCodec!);
+            _ = AudioFormat.Parse(json, request.AudioCodec!, request.EstimatedAudioLed, request.WindowsEstimatedAudioLed);
         }
         generations[packet.Track] = packet.Generation;
         timestamps.Remove(packet.Track);

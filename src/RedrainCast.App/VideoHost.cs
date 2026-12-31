@@ -37,6 +37,8 @@ internal sealed class VideoHost : IPlaybackFactory, IDisposable
     public int ProcessorOutputFramesPerSecond => active?.ProcessorOutputFramesPerSecond ?? 0;
     public int ProcessorConfigurations => active?.ProcessorConfigurations ?? 0;
     internal bool CollectPresentationSamples { get; set; }
+    internal ReceiverClockTestDiagnostics? ClockTestDiagnostics { get; set; }
+    internal VideoClockStatus? TestVideoClock => playback?.VideoClock;
     internal PresentationDiagnosticSnapshot PresentationSnapshot() =>
         (active ?? throw new InvalidOperationException("No diagnostic presenter is attached.")).PresentationSnapshot();
     internal void CheckDiagnosticGpuBudget() => RedrainCast.Send.Media.MediaDiagnostics.CheckGpuBudget(
@@ -73,9 +75,14 @@ internal sealed class VideoHost : IPlaybackFactory, IDisposable
     public bool SupportsStreamRecovery => true;
     public bool SupportsAudioOnly => true;
     public bool SupportsIndependentVideoClock => true;
-#if DEBUG
+    public bool SupportsEstimatedAudioLed => true;
+    public bool SupportsWindowsEstimatedAudioLed => true;
     public RedrainCast.Protocol.OptionalFeatureCapabilities OptionalFeatures =>
-        RedrainCast.Protocol.DiagnosticFeatureIds.VideoDropPoints;
+#if DEBUG
+        new(RedrainCast.Protocol.VideoClockProtocol.WindowsCombinations.Names.Concat(
+            RedrainCast.Protocol.DiagnosticFeatureIds.VideoDropPoints.Names).ToArray());
+#else
+        RedrainCast.Protocol.VideoClockProtocol.WindowsCombinations;
 #endif
     public RedrainCast.Protocol.ReceiverOptionCapabilities ReceiverOptions => RedrainCast.Protocol.ReceiverOptionCapabilities.Implemented;
     public CastRequest? StatisticsRequest { get; private set; }
@@ -212,9 +219,10 @@ internal sealed class VideoHost : IPlaybackFactory, IDisposable
 
     public async ValueTask<IPlayback> OpenAsync(CastRequest request, CancellationToken cancellationToken)
     {
+        request.ValidateWindowsCombination(OptionalFeatures);
         if (!request.HasVideo) return await OpenAudioOnlyAsync(request, cancellationToken);
-        JsonObject.Require(!request.HasAudio || request.IndependentVideoClock,
-            "Dual-track playback requires independent video timing.", "UNSUPPORTED_CONFIG");
+        JsonObject.Require(!request.HasAudio || request.IndependentVideoClock || request.EstimatedAudioLed,
+            "Dual-track playback requires negotiated video timing.", "UNSUPPORTED_CONFIG");
         VideoPlayback.Validate(request);
         GpuPresenter? presenter = null;
         HardwareDecoder? decoder = null;
@@ -233,7 +241,8 @@ internal sealed class VideoHost : IPlaybackFactory, IDisposable
             if (CollectPresentationSamples) presenter.EnablePresentationDiagnostics();
             decoder = new HardwareDecoder(presenter.Device, request.VideoCodec, request.ColorFormat);
             var clock = new PlaybackClock(audioExpected: request.AudioCodec is not null);
-            if (request.AudioCodec is not null) audio = new AudioPlayback(request.AudioCodec, clock);
+            if (request.AudioCodec is not null) audio = new AudioPlayback(request.AudioCodec, clock, request.EstimatedAudioLed,
+                ClockTestDiagnostics, windowsEstimatedAudioLed: request.WindowsEstimatedAudioLed);
             var ownedPresenter = presenter;
             await OnUiAsync(() =>
             {
@@ -271,8 +280,9 @@ internal sealed class VideoHost : IPlaybackFactory, IDisposable
                 detail => PostDiagnosticStatus(() =>
                 {
                     if (active == ownedPresenter) status(detail);
-                }));
+                }), estimatedAudioLed: request.EstimatedAudioLed, clockTestDiagnostics: ClockTestDiagnostics);
             preparedPlayback = ownedPlayback;
+            ClockTestDiagnostics?.ObserveClock(ownedPlayback.VideoClock);
             await OnUiAsync(() =>
             {
                 playback = ownedPlayback;

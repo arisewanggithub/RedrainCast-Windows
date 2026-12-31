@@ -133,14 +133,15 @@
   <data name="StatisticsVideo" xml:space="preserve"><value>สตรีมวิดีโอ</value></data>
   <data name="StatisticsAudioSync" xml:space="preserve"><value>เสียงและการซิงค์</value></data>
   <data name="StatisticsColumnChannel" xml:space="preserve"><value>ช่องสัญญาณ</value></data>
-  <data name="StatisticsColumnQueued" xml:space="preserve"><value>รอในคิว</value></data>
-  <data name="StatisticsColumnSpan" xml:space="preserve"><value>ช่วงเวลา</value></data>
+  <data name="StatisticsColumnPackets" xml:space="preserve"><value>แพ็กเก็ต</value></data>
+  <data name="StatisticsColumnSpan" xml:space="preserve"><value>ช่วงเวลา ms</value></data>
+  <data name="StatisticsColumnSize" xml:space="preserve"><value>ขนาด KiB</value></data>
   <data name="StatisticsColumnLastActivity" xml:space="preserve"><value>กิจกรรมล่าสุด</value></data>
   <data name="StatisticsColumnRTT" xml:space="preserve"><value>RTT</value><comment>Round-trip time.</comment></data>
   <data name="StatisticsClockNote" xml:space="preserve"><value>ความคลาดเคลื่อนเป็นบวก = วิดีโอนำหน้า · ค่าสูงสุดที่สังเกตได้ใช้ตัวอย่างที่เก็บด้วยความถี่ 1 Hz</value></data>
   <data name="StatisticsCompactClockNote" xml:space="preserve"><value>PTS ต้นทาง: + = วิดีโอนำหน้า; ค่าสูงสุดจากตัวอย่าง 1 Hz; ไม่ใช่ความหน่วงจากต้นทางถึงปลายทาง</value><comment>PTS = presentation timestamp. Keep timing semantics and + sign.</comment></data>
   <data name="StatisticsLatencyNote" xml:space="preserve"><value>เวลาประทับต้นทาง · ไม่ใช่ความหน่วงจากต้นทางถึงปลายทาง</value></data>
-  <data name="StatisticsQueueNote" xml:space="preserve"><value>คิวข้อมูลเข้ารหัส: แพ็กเก็ตที่รอ · ยอดรวม: รอบการเล่น/รุ่นข้อมูล</value></data>
+  <data name="StatisticsQueueNote" xml:space="preserve"><value>คิวข้อมูลเข้ารหัส: แพ็กเก็ตที่รอ; ปัจจุบัน (สูงสุด) / ขีดจำกัด · ยอดรวม: รอบการเล่น/รุ่นข้อมูล</value></data>
   <data name="Statistics_receivedFps" xml:space="preserve"><value>FPS ที่รับ</value></data>
   <data name="Statistics_decodedFps" xml:space="preserve"><value>FPS ที่ถอดรหัส</value></data>
   <data name="Statistics_presentedFps" xml:space="preserve"><value>FPS ที่นำเสนอ</value></data>
@@ -242,4 +243,13 @@
   <data name="AudioCodec" xml:space="preserve"><value>ตัวแปลงสัญญาณเสียง</value></data>
   <data name="AudioBitrate" xml:space="preserve"><value>บิตเรตเสียงที่เข้ารหัส (16-512 kbps)</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>เลือก AAC หรือ Opus และป้อนบิตเรตเสียงตั้งแต่ 16 ถึง 512 kbps (ทศนิยมไม่เกินสามตำแหน่ง)</value></data>
+  <data name="SyncVideoToAudio" xml:space="preserve"><value>ซิงค์วิดีโอกับเสียง</value></data>
+  <data name="SyncVideoToAudioHint" xml:space="preserve"><value>ปิดโดยค่าเริ่มต้น ใช้กับการแคสต์หน้าจอพร้อมเสียงครั้งถัดไป การแคสต์แทร็กเดียวยังคงเป็นอิสระ</value></data>
+  <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: ยังไม่มีข้อตกลงเรื่องโปรไฟล์เวลาต้นทางของ Windows ปิดการซิงค์วิดีโอกับเสียงเพื่อส่งหน้าจอและเสียงแยกกัน หรือส่งเพียงแทร็กเดียว</value></data>
+  <data name="Statistics_videoClock" xml:space="preserve"><value>นาฬิกาวิดีโอ</value></data>
+  <data name="VideoClockFollowingAudio" xml:space="preserve"><value>ตามเสียง</value></data>
+  <data name="VideoClockWaitingForAudio" xml:space="preserve"><value>กำลังรอเสียง</value></data>
+  <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>ไม่มีข้อมูลเวลา</value></data>
+  <data name="VideoClockAudioLost" xml:space="preserve"><value>เสียงขาดหาย</value></data>
+  <data name="VideoClockIndependent" xml:space="preserve"><value>อิสระ</value></data>
 </root>

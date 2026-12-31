@@ -322,7 +322,7 @@ public sealed partial class MainWindow : Window
         {
             candidate = new(Environment.MachineName, video, notice => OnReceiverNotice(notice, generation),
                 port, bindAddress ?? (isolated ? IPAddress.Loopback : null), AcquireReceiving, instanceId,
-                preferDefaultPort: !isolated);
+                preferDefaultPort: !isolated, clockTestDiagnostics: receiverClockTestDiagnostics);
             candidate.Start(advertise: !isolated);
             receiver = candidate;
             if (isolated)
@@ -712,9 +712,9 @@ public sealed partial class MainWindow : Window
             Problem.IsOpen = false;
             Render();
             ReceiverList.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
-            await StopReceiverAsync();
             var selectedSettings = settings.EnableVideo ? settings : settings with { ShowPlaybackStatistics = false };
             selectedSettings.Validate();
+            await StopReceiverAsync();
             var selected = selectedSettings.EnableVideo
                 ? source ?? throw new InvalidOperationException("Choose a display or window first.") : null;
             Diagnostic($"Sender starting: target={endpoint.Key}; source={(selected is null ? "audio output" : selected.IsWindow ? "window" : "display")}; " +
@@ -799,7 +799,9 @@ public sealed partial class MainWindow : Window
         {
             RetireLiveCast(liveCast);
             ReportAction(error, error is UncappedFpsUnavailableException ||
-                error.InnerException is UncappedFpsUnavailableException ? "UncappedFpsUnavailable" : "SendingFailed");
+                error.InnerException is UncappedFpsUnavailableException ? "UncappedFpsUnavailable" :
+                VideoSyncNegotiationException.Contains(error) ? "SyncVideoToAudioUnavailable" :
+                VideoSyncEncoderException.Contains(error) ? "RetryAction" : "SendingFailed");
         }
         finally
         {
@@ -976,6 +978,8 @@ public sealed partial class MainWindow : Window
         audioQueue.Name = "AudioQueueLimitInput";
         var audioHint = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var playbackStats = new CheckBox { IsChecked = settings.ShowPlaybackStatistics };
+        var syncVideoToAudio = new CheckBox { Name = "SyncVideoToAudioInput", IsChecked = settings.SyncVideoToAudio };
+        var syncVideoToAudioHint = new TextBlock { Name = "SyncVideoToAudioHint", TextWrapping = TextWrapping.Wrap };
         var audioCodecChoices = new List<ComboBoxItem>
         {
             new() { Tag = "opus", Content = "Opus" }, new() { Tag = "aac", Content = "AAC" },
@@ -1003,7 +1007,8 @@ public sealed partial class MainWindow : Window
             Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
         var videoGroup = new StackPanel { Name = "VideoSettingsGroup", Spacing = 12 };
         var audioGroup = new StackPanel { Name = "AudioSettingsGroup", Spacing = 12 };
-        foreach (var element in new FrameworkElement[] { videoHeading, codec, size, fps, bitrate, orientation, videoQueue, playbackStats })
+        foreach (var element in new FrameworkElement[] { videoHeading, codec, size, fps, bitrate, orientation, videoQueue,
+            playbackStats, syncVideoToAudio, syncVideoToAudioHint })
             videoGroup.Children.Add(element);
         foreach (var element in new FrameworkElement[] { audioHeading, audioCodec, audioBitrate, audioQueue, audioHint })
             audioGroup.Children.Add(element);
@@ -1058,6 +1063,8 @@ public sealed partial class MainWindow : Window
                     item.Content = L("QueueLimitValue", ((int)item.Tag).ToString(strings.Culture));
             UpdateAudioHint();
             playbackStats.Content = L("ShowStatistics");
+            syncVideoToAudio.Content = L("SyncVideoToAudio");
+            syncVideoToAudioHint.Text = L("SyncVideoToAudioHint");
             remoteLive.Content = L(remoteConsent.DiagnosticRecordsAccepted ? "RemoteLiveDiagnosticsConsent" : "RemoteLiveConsent");
             remoteLiveWarning.Text = L("RemoteLiveWarning");
             remoteRecordNotice.Text = L("RemoteLiveRecordNotice");
@@ -1112,6 +1119,7 @@ public sealed partial class MainWindow : Window
             audioBitrate.Visibility = audioCodec.SelectedValue is "raw" ? Visibility.Collapsed : Visibility.Visible;
             audioQueue.IsEnabled = audioEnabled;
             playbackStats.IsEnabled = videoEnabled;
+            syncVideoToAudio.IsEnabled = videoEnabled && audioEnabled;
             audioHint.Visibility = audioEnabled ? Visibility.Visible : Visibility.Collapsed;
             UpdateAudioHint();
             if (!videoEnabled && settingsErrorKey is ("SavedCodecUnavailable" or "SettingsUnavailable"))
@@ -1216,6 +1224,7 @@ public sealed partial class MainWindow : Window
                 next = next with
                 {
                     AudioCodec = selectedAudioCodec, AudioBitrate = selectedAudioBitrate,
+                    SyncVideoToAudio = syncVideoToAudio.IsChecked == true,
                     VideoQueueLimitMs = videoEnabled ? videoQueue.SelectedValue is int videoLimit
                         ? videoLimit : throw new UiActionException("QueueLimitValidation") : settings.VideoQueueLimitMs,
                     AudioQueueLimitMs = audioEnabled ? audioQueue.SelectedValue is int audioLimit
@@ -1395,10 +1404,16 @@ public sealed partial class MainWindow : Window
             var audioCodecChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "AudioCodecInput");
             var audioBitrateInput = inputs.OfType<TextBox>().Single(input => input.Name == "AudioBitrateInput");
             var modeChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "CastingModeInput");
+            var syncChoice = inputs.OfType<CheckBox>().Single(input => input.Name == "SyncVideoToAudioInput");
+            if (syncChoice.IsChecked != false || syncChoice.IsEnabled)
+                throw new InvalidOperationException("Video-to-audio sync must default off and be ineligible for a single track.");
             var videoQueueChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "VideoQueueLimitInput");
             var audioQueueChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "AudioQueueLimitInput");
             var videoGroup = settingsPanel.Children.OfType<StackPanel>().Single(group => group.Name == "VideoSettingsGroup");
             var audioGroup = settingsPanel.Children.OfType<StackPanel>().Single(group => group.Name == "AudioSettingsGroup");
+            if (!videoGroup.Children.OfType<CheckBox>().Any(input => input.Name == "SyncVideoToAudioInput") ||
+                !videoGroup.Children.OfType<TextBlock>().Any(input => input.Name == "SyncVideoToAudioHint"))
+                throw new InvalidOperationException("Video-to-audio sync and its hint must appear inside the Video settings section.");
             foreach (var queue in new[] { videoQueueChoice, audioQueueChoice })
             {
                 if (queue.SelectedValue is not 250 ||
@@ -1422,13 +1437,16 @@ public sealed partial class MainWindow : Window
             if (audioBitrateInput.Visibility != Visibility.Visible || audioBitrateInput.Text != "128")
                 throw new InvalidOperationException("Switching from PCM must restore the encoded bitrate input and its value.");
             audioCodecChoice.SelectedValue = "aac";
+            modeChoice.SelectedValue = 2;
+            syncChoice.IsChecked = true;
             foreach (var selectedMode in new[] { 0, 1, 2 })
             {
                 modeChoice.SelectedValue = selectedMode;
                 if (videoGroup.Visibility != (selectedMode is 0 or 2 ? Visibility.Visible : Visibility.Collapsed) ||
                     audioGroup.Visibility != (selectedMode is 1 or 2 ? Visibility.Visible : Visibility.Collapsed) ||
                     audioCodecChoice.SelectedValue is not "aac" || audioBitrateInput.Text != "128" ||
-                    videoQueueChoice.SelectedValue is not 2000 || audioQueueChoice.SelectedValue is not 2000)
+                    videoQueueChoice.SelectedValue is not 2000 || audioQueueChoice.SelectedValue is not 2000 ||
+                    syncChoice.IsChecked != true || syncChoice.IsEnabled != (selectedMode == 2))
                     throw new InvalidOperationException("Disabled track settings must be hidden without losing unsaved audio preferences.");
             }
             if (fpsChoice.IsEditable ||
@@ -1447,8 +1465,10 @@ public sealed partial class MainWindow : Window
             if (fpsChoice.SelectedValue is not int selectedFps || selectedFps != 120)
                 throw new InvalidOperationException("The FPS dropdown could not select 120 FPS.");
             await CloseDialogAsync();
+            if (settings.SyncVideoToAudio)
+                throw new InvalidOperationException("Closing settings without saving must not apply the video-to-audio sync draft.");
             settings = settings with { MaxFps = 47, VideoBitrate = 1_500_000, AudioCodec = "aac", AudioBitrate = 128_000,
-                VideoQueueLimitMs = 2000, AudioQueueLimitMs = 2000 };
+                VideoQueueLimitMs = 2000, AudioQueueLimitMs = 2000, SyncVideoToAudio = true };
             await OpenDialogAsync();
             if (currentDialog?.Content is not ScrollViewer { Content: StackPanel legacySettingsPanel } ||
                 SharingSettingsInputs(legacySettingsPanel).OfType<ComboBox>().Single(combo => combo.Name == "VideoFpsInput") is not { IsEditable: false, SelectedValue: int legacyFps } legacyFpsChoice ||
@@ -1456,6 +1476,8 @@ public sealed partial class MainWindow : Window
                     .SequenceEqual(CaptureSettings.FpsPresets.Append(47).Order()))
                 throw new InvalidOperationException("The FPS dropdown did not preserve the saved custom cap alongside the common presets.");
             var savedInputs = SharingSettingsInputs(legacySettingsPanel).ToArray();
+            if (savedInputs.OfType<CheckBox>().Single(input => input.Name == "SyncVideoToAudioInput").IsChecked != true)
+                throw new InvalidOperationException("Opening settings must preserve the saved video-to-audio sync preference.");
             if (savedInputs.OfType<ComboBox>().Single(combo => combo.Name == "VideoQueueLimitInput").SelectedValue is not 2000 ||
                 savedInputs.OfType<ComboBox>().Single(combo => combo.Name == "AudioQueueLimitInput").SelectedValue is not 2000)
                 throw new InvalidOperationException("Opening settings must preserve both saved 2000 ms queue selections.");

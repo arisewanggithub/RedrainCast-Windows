@@ -12,6 +12,34 @@ public static class EncoderCompatibility
 
     public static bool IsQualcomm(uint vendorId) => vendorId is 0x5143 or 0x4D4F4351;
 
+    public static bool SupportsWindowsTimingOutput(string codec, bool outputHdr) =>
+        outputHdr ? codec == "h265" : codec is "h264" or "h265" or "av1";
+
+    public static bool SupportsWindowsTiming(string codec, bool outputHdr, bool captureHdr) =>
+        SupportsWindowsTimingOutput(codec, outputHdr) && (!outputHdr || captureHdr) &&
+        (codec != "av1" || !captureHdr);
+
+    public static void ValidateWindowsTimingOutput(string codec, bool outputHdr)
+    {
+        if (!SupportsWindowsTimingOutput(codec, outputHdr))
+            throw new VideoSyncEncoderException("Selected sync requires H.264/HEVC SDR, AV1 Profile 0 8-bit SDR, or HEVC Main10 HDR10 output.");
+    }
+
+    public static void ValidateWindowsTimingCapture(string codec, bool outputHdr, bool captureHdr)
+    {
+        if (!SupportsWindowsTiming(codec, outputHdr, captureHdr))
+            throw new VideoSyncEncoderException("Selected WGC source/output combination is unsupported. " +
+                "AV1 requires an SDR source and output; native HDR10 requires an HDR source and HEVC Main10.");
+    }
+
+    public static EncoderTimestampIdentity BeginWindowsTimingVerification(string codec, bool outputHdr,
+        string encoder, uint vendorId, uint deviceId, Guid? transformId)
+    {
+        ValidateWindowsTimingOutput(codec, outputHdr);
+        return new EncoderTimestampIdentity($"{encoder}, codec={codec}, vendor=0x{vendorId:X4}, " +
+            $"device=0x{deviceId:X4}, MFT={transformId?.ToString() ?? "not reported"}");
+    }
+
     public static void ValidateCapture(uint vendorId, bool hdr, string codec)
     {
         if (UnsupportedCaptureReason(vendorId, hdr, codec) is { } reason)

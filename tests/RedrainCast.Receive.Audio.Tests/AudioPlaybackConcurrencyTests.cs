@@ -10,6 +10,372 @@ namespace RedrainCast.Receive.Audio.Tests;
 public sealed class AudioPlaybackConcurrencyTests
 {
     [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task FinalPictureAdmissionOrdersAgainstRealPlaybackRetirementWithoutNativeQueries(
+        bool retirementFirst, bool windowsProfile)
+    {
+        long now = 10_000;
+        await using var playback = new AudioPlayback("raw", () => Volatile.Read(ref now), estimatedAudioLed: true,
+            windowsEstimatedAudioLed: windowsProfile);
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(1_000_000), default);
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        output.NativeClock = new(480, 10_000);
+        output.Consume();
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        var clock = Assert.IsType<PlayedAudioClock>(playback.PlayedSourceClock);
+        var owner = new object();
+        Assert.True(playback.PresentationAdmission.BeginVideoOwner(owner));
+        Assert.False(playback.PresentationAdmission.TryAdmit(owner, 1_000_000, false, () => 46_000));
+        Volatile.Write(ref now, 20_000);
+        output.NativeClock = new(960, 20_000);
+        output.Consume();
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        output.ReadingPosition = () => throw new InvalidOperationException("Video queried the audio device.");
+        if (retirementFirst) playback.FencePresentationClock();
+        var admitted = playback.PresentationAdmission.TryAdmit(owner, 1_000_000, false, () => 46_000);
+        Assert.Equal(!retirementFirst, admitted);
+        playback.FencePresentationClock();
+        Assert.False(playback.PresentationAdmission.TryAdmit(owner, 1_000_001, false, () => 10_000));
+        Assert.False(playback.PresentationAdmission.Publish(clock));
+        output.ReadingPosition = null;
+    }
+
+    [Fact]
+    public async Task IndependentPlaybackDoesNotPublishAnAdmissionClockFromValidNativePositions()
+    {
+        await using var playback = new AudioPlayback("raw", () => 20_000);
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(1_000_000), default);
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        for (var sample = 1; sample <= 2; sample++)
+        {
+            output.NativeClock = new(sample * 480, sample * 10_000);
+            output.Consume();
+            await Written(output);
+            await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        }
+        Assert.Null(playback.PresentationAdmission.VideoClock);
+        Assert.True(playback.CachedPosition.ContentFrames > 0);
+    }
+
+    [Fact]
+    public async Task NativeJumpPastSourceIntoInsertedSilenceCannotPublishANewSourceClock()
+    {
+        await using var playback = new AudioPlayback("raw", estimatedAudioLed: true);
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(1_000_000), default);
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        for (var index = 0; index < 5; index++)
+        {
+            output.Consume();
+            await Written(output);
+            await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        }
+        output.NativeClock = new(2640, 10_000);
+        output.Consume();
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        Assert.Null(playback.PlayedSourceClock);
+        Assert.Null(playback.PresentationAdmission.Clock);
+    }
+
+    [Fact]
+    public async Task RepeatedNativeEndDoesNotRevokeOrRefreshBeforeActualAdvanceIntoSilence()
+    {
+        await using var playback = new AudioPlayback("raw", estimatedAudioLed: true);
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(1_000_000), default);
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        long boundary = 0;
+        for (var index = 1; index <= 5; index++)
+        {
+            boundary = output.Written;
+            output.NativeClock = new(boundary, index * 10_000);
+            output.Consume();
+            await Written(output);
+            await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        }
+        var previous = Assert.IsType<PlayedAudioClock>(playback.PlayedSourceClock);
+        output.NativeClock = new(boundary, 60_000);
+        output.Consume();
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        Assert.Same(previous, playback.PlayedSourceClock);
+        Assert.Equal(50_000, previous.ObservedAtUs);
+        Assert.False(AudioLedVideoTiming.Usable(previous, 150_001));
+        output.NativeClock = new(boundary + 1, 70_000);
+        output.Consume();
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        Assert.Null(playback.PlayedSourceClock);
+        Assert.True(previous.Epoch.Active);
+    }
+
+    [Fact]
+    public async Task TerminalAudioLossCannotBeClearedByReconfigurationOrHealthyNativeProgress()
+    {
+        await using var playback = new AudioPlayback("raw", estimatedAudioLed: true);
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(1_000_000), default);
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        output.NativeClock = new(480, 10_000);
+        output.Consume();
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        var clock = Assert.IsType<PlayedAudioClock>(playback.PlayedSourceClock);
+        playback.MarkAudioLost();
+        Assert.False(clock.Epoch.Active);
+        Assert.Null(playback.PlayedSourceClock);
+        Assert.True(playback.AudioLost);
+
+        await playback.ConfigureAsync(Configuration(2), default, midstream: true);
+        var replacement = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(new(PacketType.AudioPacket, 1, 2, 2, 2_000_000, 0,
+            new byte[AudioBuffer.TargetFrames * 4]), default);
+        await Written(replacement);
+        await replacement.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        replacement.NativeClock = new(480, 20_000);
+        replacement.Consume();
+        await Written(replacement);
+        await replacement.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        Assert.False(Worker(playback).IsFaulted);
+        Assert.False(playback.SourceTimingUsable);
+        Assert.Null(playback.PlayedSourceClock);
+        Assert.Null(playback.PresentationAdmission.Clock);
+        Assert.True(playback.AudioLost);
+    }
+
+    [Theory]
+    [InlineData(NativeClockTestIssue.MissingTimestamp, NativeClockTestIssue.StaleTimestamp)]
+    [InlineData(NativeClockTestIssue.StaleTimestamp, NativeClockTestIssue.MissingTimestamp)]
+    [InlineData(NativeClockTestIssue.None, NativeClockTestIssue.StaleTimestamp)]
+    public async Task InterleavedHealthPollKeepsNativeClockAndQualificationPaired(
+        NativeClockTestIssue usedIssue, NativeClockTestIssue nextIssue)
+    {
+        var diagnostics = new ReceiverClockTestDiagnostics();
+        await using var playback = new AudioPlayback("raw", estimatedAudioLed: true, clockTestDiagnostics: diagnostics);
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(1_000_000), default);
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        var usedClock = usedIssue == NativeClockTestIssue.None ? new NativeAudioClock(480, 10_000) : null;
+        long? usedAge = usedIssue == NativeClockTestIssue.MissingTimestamp ? null :
+            usedIssue == NativeClockTestIssue.StaleTimestamp ? 100_001 : 0;
+        output.NativeSnapshot = new(usedClock, new(usedClock, usedIssue, usedAge, 0));
+        output.NativeSnapshotRead = () =>
+        {
+            output.NativeSnapshotRead = null;
+            output.NativeSnapshot = new(null, new(null, nextIssue,
+                nextIssue == NativeClockTestIssue.MissingTimestamp ? null : 100_001, 101));
+        };
+        output.Consume();
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+
+        diagnostics.SampleEvidence(force: true);
+        Assert.True(diagnostics.TryRead(out var observation));
+        var evidence = Assert.IsType<ClockTestEvidence>(observation!.Evidence);
+        var audio = Assert.IsType<AudioClockTestEvidence>(evidence.Audio);
+        Assert.True(audio.NativeSampleMatches);
+        Assert.Equal(usedIssue, audio.NativeIssues);
+        Assert.Equal(usedAge, audio.NativeAgeUs);
+        Assert.Equal(0, audio.NativeProgressGapMs);
+        Assert.Equal(0, Assert.Single(evidence.NativeCounts, counter => counter.Reason == nextIssue.ToString()).Count);
+        Assert.Null(output.NativeSnapshotRead);
+    }
+
+    [Fact]
+    public async Task FreshNativeAdvanceIntoInsertedSilenceRevokesClockWithoutRetiringEpochAndCanResume()
+    {
+        long now = 0;
+        var diagnostics = new ReceiverClockTestDiagnostics();
+        await using var playback = new AudioPlayback("raw", () => Volatile.Read(ref now),
+            estimatedAudioLed: true, clockTestDiagnostics: diagnostics);
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(1_000_000), default);
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        PlayedAudioClock? lastContent = null;
+        for (var index = 1; index <= 6; index++)
+        {
+            var native = new NativeAudioClock(output.Written, index * 10_000);
+            Volatile.Write(ref now, native.ObservedAtUs);
+            output.NativeClock = native;
+            output.ClockTestObservation = new(native, NativeClockTestIssue.None, 0, 0);
+            output.Consume();
+            await Written(output);
+            await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+            if (index == 5) lastContent = playback.PlayedSourceClock;
+        }
+        Assert.NotNull(lastContent);
+        Assert.Null(playback.PlayedSourceClock);
+        Assert.Null(playback.PresentationAdmission.Clock);
+        Assert.True(lastContent.Epoch.Active);
+        Assert.False(playback.AudioLost);
+        var owner = new object();
+        Assert.True(playback.PresentationAdmission.BeginVideoOwner(owner));
+        Assert.False(playback.PresentationAdmission.TryAdmit(owner, lastContent.PtsUs, false, () => 60_000));
+        diagnostics.SampleEvidence(force: true);
+        Assert.True(diagnostics.TryRead(out var observation));
+        var audio = Assert.IsType<AudioClockTestEvidence>(observation!.Evidence!.Audio);
+        Assert.Equal(AudioClockTestReason.NoMappedPts, audio.Reason);
+        Assert.Equal(NativeAudioMappingRegion.AfterLastSource, audio.Region);
+        Assert.Equal(NativeClockTestIssue.None, audio.NativeIssues);
+        Assert.Equal(0, audio.NativeAgeUs);
+        Assert.Equal(480, audio.NativeAdvanceFrames);
+        Assert.Equal(0, audio.ContentAdvanceFrames);
+        Assert.True(audio.EpochActive);
+        diagnostics.ObserveVideo(1_000_000, false, playback.PlayedSourceClock, 60_000);
+        diagnostics.SampleEvidence(force: true);
+        Assert.True(diagnostics.TryRead(out observation));
+        Assert.Equal(VideoClockTestReason.NoPublication, observation!.Evidence!.Video!.Reason);
+        await playback.PresentAsync(Pcm(2_000_000), default);
+        Volatile.Write(ref now, 70_000);
+        output.NativeClock = new(output.Written, 70_000);
+        output.Consume();
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        Assert.Null(playback.PlayedSourceClock);
+        Volatile.Write(ref now, 80_000);
+        output.NativeClock = new(output.Written, 80_000);
+        output.Consume();
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        var resumed = Assert.IsType<PlayedAudioClock>(playback.PlayedSourceClock);
+        Assert.Same(lastContent.Epoch, resumed.Epoch);
+        Assert.Equal(2_010_000, resumed.PtsUs);
+        Assert.False(playback.PresentationAdmission.TryAdmit(owner, 2_000_000, false, () => 116_000));
+        Volatile.Write(ref now, 90_000);
+        output.NativeClock = new(output.Written, 90_000);
+        output.Consume();
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        Assert.True(playback.PresentationAdmission.TryAdmit(owner, 2_000_000, false, () => 116_000));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("regressed")]
+    [InlineData("beyond-submitted")]
+    public async Task UnknownOrUnqualifiedNativeMappingDoesNotEagerlyRevokeAClock(string observation)
+    {
+        await using var playback = new AudioPlayback("raw", estimatedAudioLed: true);
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(1_000_000), default);
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        output.NativeClock = new(480, 10_000);
+        output.Consume();
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        var previous = Assert.IsType<PlayedAudioClock>(playback.PlayedSourceClock);
+        output.NativeClock = observation switch
+        {
+            "missing" => null,
+            "regressed" => new(240, 10_001),
+            _ => new(1_000_000, 10_001)
+        };
+        output.Consume();
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        Assert.Same(previous, playback.PlayedSourceClock);
+        Assert.Same(previous, playback.PresentationAdmission.Clock);
+        Assert.True(previous.Epoch.Active);
+        Assert.False(AudioLedVideoTiming.Usable(previous, 110_001));
+    }
+
+    [Fact]
+    public async Task NativePositionOneFrameBeyondWorkerSubmissionCannotPublishBoundaryAuthority()
+    {
+        var diagnostics = new ReceiverClockTestDiagnostics();
+        await using var playback = new AudioPlayback("raw", estimatedAudioLed: true, clockTestDiagnostics: diagnostics);
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(1_000_000), default);
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        Assert.Equal(480L, output.Written);
+        var native = new NativeAudioClock(481, 10_000);
+        output.NativeSnapshot = new(native, new(native, NativeClockTestIssue.None, 0, 0));
+
+        output.Consume();
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+
+        Assert.Null(playback.PlayedSourceClock);
+        Assert.Null(playback.PresentationAdmission.Clock);
+        diagnostics.SampleEvidence(force: true);
+        Assert.True(diagnostics.TryRead(out var observation));
+        var audio = Assert.IsType<AudioClockTestEvidence>(observation!.Evidence!.Audio);
+        Assert.Equal(NativeAudioMappingRegion.BeyondSubmitted, audio.Region);
+        Assert.True(audio.NativeSampleMatches);
+        Assert.Equal(NativeClockTestIssue.None, audio.NativeIssues);
+        Assert.True(audio.EpochActive);
+        Assert.False(playback.AudioLost);
+    }
+
+    [Fact]
+    public async Task ManualSyncPublishesOnlyNativePlayedSourceAndRetiresItsOwner()
+    {
+        await using var playback = new AudioPlayback("raw", estimatedAudioLed: true);
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(1_000_000), default);
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        Assert.Null(playback.PlayedSourceClock);
+        output.NativeClock = new(480, 123_456);
+        output.Consume();
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        var clock = Assert.IsType<PlayedAudioClock>(playback.PlayedSourceClock);
+        Assert.Equal(1_010_000, clock.PtsUs);
+        Assert.Equal(123_456, clock.ObservedAtUs);
+        Assert.True(clock.Epoch.Active);
+        playback.SuspendForRecovery();
+        Assert.False(clock.Epoch.Active);
+        Assert.Null(playback.PlayedSourceClock);
+        await playback.RetireRecoveryAsync();
+        await playback.ConfigureAsync(Configuration(2), default, midstream: true);
+        Assert.Null(playback.PlayedSourceClock);
+    }
+
+    [Fact]
+    public async Task ConsumptionProgressAndInsertedSilenceCannotRefreshManualClock()
+    {
+        await using var playback = new AudioPlayback("raw", estimatedAudioLed: true);
+        await playback.ConfigureAsync(Configuration(), default);
+        var output = WasapiOutput.Instances[^1];
+        await playback.PresentAsync(Pcm(1_000_000, 480), default);
+        AudioRegulator.Instances[^1].Buffer.BeginDrain();
+        output.Wake();
+        await Written(output);
+        await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+        output.Consume();
+        await Worker(playback).WaitAsync(Deadline);
+        Assert.Null(playback.PlayedSourceClock);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task PcmClippingAdaptsOnlyAfterSuccessfulNativeRefill(bool accepted)

@@ -46,8 +46,15 @@ public sealed class EncoderEmptyOutputWiringTests
     {
         var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "WindowsVideoSource.cs.txt"));
         Assert.Contains("new DeferredFramePacer(settings.MaxFps)", source);
-        Assert.Contains("size.Width, size.Height, Width, Height, settings.NominalFramesPerSecond, color.Hdr, ColorFormat.Hdr10)", source);
-        Assert.Contains("resized.Width, resized.Height, Width, Height, settings.NominalFramesPerSecond, color.Hdr, ColorFormat.Hdr10)", source);
+        Assert.Contains("processor = CreateColorProcessor(size.Width, size.Height, color);", source);
+        Assert.Contains("processor = CreateColorProcessor(resized.Width, resized.Height, color);", source);
+        var helperStart = source.IndexOf("private GpuProcessor CreateColorProcessor(", StringComparison.Ordinal);
+        var helperEnd = source.IndexOf("private void ConvertColorFrame(", helperStart, StringComparison.Ordinal);
+        Assert.True(helperStart >= 0 && helperEnd > helperStart);
+        var helper = source[helperStart..helperEnd];
+        Assert.Contains("return new GpuProcessor(device, inputWidth, inputHeight, Width, Height,", helper);
+        Assert.Contains("settings.NominalFramesPerSecond, color.Hdr, ColorFormat.Hdr10);", helper);
+        Assert.DoesNotContain("settings.MaxFps", helper);
         Assert.DoesNotContain("Width, Height, settings.MaxFps, color.Hdr", source);
         Assert.Contains("var timestamp = frame.SystemRelativeTime.Ticks;", source);
         Assert.Contains("pacer.Offer(timestamp);", source);

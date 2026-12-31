@@ -8,11 +8,25 @@ namespace RedrainCast.Tests;
 
 public sealed class PlaybackStatisticsDisplayTests
 {
+    [Theory]
+    [InlineData(VideoClockStatus.Independent, "Independent")]
+    [InlineData(VideoClockStatus.FollowingAudio, "Following audio")]
+    [InlineData(VideoClockStatus.WaitingForAudio, "Waiting for audio")]
+    [InlineData(VideoClockStatus.AudioTimingUnavailable, "Timing unavailable")]
+    [InlineData(VideoClockStatus.AudioLost, "Audio lost")]
+    public void VideoClockReportsActualAdmissionBasis(VideoClockStatus status, string expected)
+    {
+        var display = PlaybackStatisticsDisplay.Create(new("h264", "raw", 60, "auto"),
+            Playback() with { VideoClock = status }, Receive(), Rates(), 100, 100, null);
+        Assert.Equal(expected, Cell(display, "videoClock").Value);
+    }
+
     private static PlaybackStatistics Playback() => new(1, 2, 100, 90, 80, 10, 888, 1920, 270, false,
         new(4800, 2400, 480, 9600, 480, 960), new(2, 1_000_000, 900_000, 48000, 100_000, 1), 999_999);
     private static ReceiveStatistics Receive() => new(3, new(100, 1000, 125), new(10, 100, 250),
-        new(2, 300, 50_000), new(1, 50, 0), 78, 266, null, VideoWaitingQueue: new(1, 200, 0),
-        AudioWaitingQueue: new(0, 0, 0));
+        new(2, 300, 50_000), new(1, 50, 0), 78, 266, null,
+        VideoWaitingQueue: new(1, 200, 0, 3, 3072, 100_000, 512, 250_000, 65536),
+        AudioWaitingQueue: new(0, 0, 0, 0, 0, 0, 512, 500_000, null));
     private static PlaybackRates Rates() => new(11.8, 11.8, 8.9, 1.2, 1.4, 25, 3, 5);
     private static StatisticsDisplay Display(bool compact = false) => PlaybackStatisticsDisplay.Create(
         new("h264", "raw", 60, "auto", ConfiguredVideoBitrate: 8_000_000), Playback(), Receive(), Rates(), 3840, 2160, 234.4, compact);
@@ -160,8 +174,43 @@ public sealed class PlaybackStatisticsDisplayTests
         Assert.Equal(90, Cell(display, "decodedTotal").Counter);
         Assert.Equal("25.0%", Cell(display, "recentSkippedPercent").Value);
         Assert.True(Cell(display, "recentSkippedPercent").Highlight);
-        Assert.Equal(new StatisticsConnection("Video", "1 · 200 B", "0.0 ms", "125.0 ms", "—"), display.Connections[0]);
-        Assert.Equal(new StatisticsConnection("Control", "—", "—", "266.0 ms", "78.0 ms"), display.Connections[2]);
+        Assert.Equal(new StatisticsConnection("Video", "1 (3) / 512", "0.0 (100.0) / 250.0", "0.2 (3.0) / 64.0",
+            "125.0 ms", "—"), display.Connections[0]);
+        Assert.Equal(new StatisticsConnection("Audio", "0 (0) / 512", "0.0 (0.0) / 500.0", "0.0 (0.0) / N/A",
+            "250.0 ms", "—"), display.Connections[1]);
+        Assert.Equal(new StatisticsConnection("Control", "—", "—", "—", "266.0 ms", "78.0 ms"), display.Connections[2]);
+    }
+
+    [Theory]
+    [InlineData(false, "opus", 0.128, "128,0 kbps", "8,0 Mbps")]
+    [InlineData(true, "opus", 0.128, "128 kbps", "8 Mbps")]
+    [InlineData(true, "opus", 0.0008, "0,8 kbps", "8 Mbps")]
+    [InlineData(false, "opus", 0.0, "0,0 kbps", "8,0 Mbps")]
+    [InlineData(true, "opus", 0.0, "0 kbps", "8 Mbps")]
+    [InlineData(false, "opus", null, "N/A", "8,0 Mbps")]
+    [InlineData(true, null, 0.128, "N/A", "8 Mbps")]
+    public void AudioBitrateDisplaysDecimalKilobitsWhileVideoRemainsMegabits(bool compact, string? audioCodec,
+        double? audioMbps, string expectedAudio, string expectedConfiguredVideo)
+    {
+        var request = new CastRequest("h264", audioCodec, 60, "auto", ConfiguredVideoBitrate: 8_000_000);
+        var display = PlaybackStatisticsDisplay.Create(request, Playback(), Receive(), Rates() with { AudioMbps = audioMbps },
+            100, 100, null, compact, culture: CultureInfo.GetCultureInfo("fr-FR"));
+        Assert.Equal(expectedAudio, Cell(display, "audioBitrate").Value);
+        Assert.Equal("1,2 Mbps", Cell(display, "videoBitrate").Value);
+        Assert.Equal(expectedConfiguredVideo, Cell(display, "configuredVideoBitrate").Value);
+    }
+
+    [Theory]
+    [InlineData(102L, "<0,1 (3,0) / 64,0")]
+    [InlineData(103L, "0,1 (3,0) / 64,0")]
+    [InlineData(2048L, "2,0 (3,0) / 64,0")]
+    public void QueuedSizeUsesLocalizedKibibytesWithOneDecimalInCompactMode(long bytes, string expected)
+    {
+        var r = Receive() with { VideoWaitingQueue = new(1, bytes, 0, 3, 3072, 100_000, 512, 250_000, 65536) };
+        var display = PlaybackStatisticsDisplay.Create(new("h264", "raw", 60, "auto"), Playback(), r, Rates(),
+            100, 100, null, compact: true, culture: CultureInfo.GetCultureInfo("fr-FR"));
+        Assert.Equal(expected, display.Connections[0].Size);
+        Assert.Equal("0,0 (100,0) / 250,0", display.Connections[0].Span);
     }
 
     [Fact]
@@ -170,8 +219,8 @@ public sealed class PlaybackStatisticsDisplayTests
         var r = Receive() with { VideoWaitingQueue = null };
         var display = PlaybackStatisticsDisplay.Create(new("h265", null, 240, "auto"), Playback() with { Audio = null, Sync = null },
             r, new(0, 0, 0, null, null, 0, null, null), 0, 0, null);
-        Assert.Equal("N/A", display.Connections[0].Queued);
-        Assert.Equal("N/A", display.Connections[0].Span);
+        Assert.All(display.Connections.Take(2), row =>
+            Assert.Equal(("N/A", "N/A", "N/A"), (row.Packets, row.Span, row.Size)));
         Assert.Equal("H.265 (HEVC)", Cell(display, "videoCodec").Value);
         Assert.Equal("Off", Cell(display, "audioCodec").Value);
         foreach (var id in new[] { "canvasSize", "audioBitrate", "pcmBufferTarget", "devicePadding", "insertedSilence",

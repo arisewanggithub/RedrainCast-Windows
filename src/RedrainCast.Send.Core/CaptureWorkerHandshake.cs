@@ -5,7 +5,15 @@ namespace RedrainCast.Send.Core;
 public static class CaptureWorkerHandshake
 {
     public const string PreparationArgument = "--prepare-source-v2";
+    public const string VideoSyncFailureReason = "Capture worker failure reason: video-sync-encoder-v1";
     public static readonly TimeSpan PreparationTimeout = TimeSpan.FromSeconds(30);
+
+    public static string? FailureReason(Exception error) =>
+        VideoSyncEncoderException.Contains(error) ? VideoSyncFailureReason : null;
+
+    public static VideoSyncEncoderException? ReadFailureReason(string line) =>
+        line == VideoSyncFailureReason
+            ? new("Capture worker reported selected encoder/timestamp incompatibility.") : null;
 
     public static string[] MetadataArguments(string[] arguments)
     {

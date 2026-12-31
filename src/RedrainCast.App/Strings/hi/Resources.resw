@@ -133,14 +133,15 @@
   <data name="StatisticsVideo" xml:space="preserve"><value>वीडियो स्ट्रीम</value></data>
   <data name="StatisticsAudioSync" xml:space="preserve"><value>ऑडियो और सिंक</value></data>
   <data name="StatisticsColumnChannel" xml:space="preserve"><value>चैनल</value></data>
-  <data name="StatisticsColumnQueued" xml:space="preserve"><value>कतार में</value></data>
-  <data name="StatisticsColumnSpan" xml:space="preserve"><value>समयावधि</value></data>
+  <data name="StatisticsColumnPackets" xml:space="preserve"><value>पैकेट</value></data>
+  <data name="StatisticsColumnSpan" xml:space="preserve"><value>समयावधि ms</value></data>
+  <data name="StatisticsColumnSize" xml:space="preserve"><value>आकार KiB</value></data>
   <data name="StatisticsColumnLastActivity" xml:space="preserve"><value>अंतिम गतिविधि</value></data>
   <data name="StatisticsColumnRTT" xml:space="preserve"><value>RTT</value><comment>Round-trip time.</comment></data>
   <data name="StatisticsClockNote" xml:space="preserve"><value>धनात्मक समय-अंतर = वीडियो आगे · अधिकतम देखा गया समय-अंतर 1-Hz नमूनों पर आधारित है।</value></data>
   <data name="StatisticsCompactClockNote" xml:space="preserve"><value>स्रोत PTS: + = वीडियो आगे; 1 Hz पर अधिकतम अंतर; शुरू से अंत तक की देरी नहीं</value><comment>PTS = presentation timestamp. Keep timing semantics and + sign.</comment></data>
   <data name="StatisticsLatencyNote" xml:space="preserve"><value>स्रोत के टाइमस्टैम्प · शुरू से अंत तक की देरी नहीं</value></data>
-  <data name="StatisticsQueueNote" xml:space="preserve"><value>एन्कोडेड कतारें: प्रतीक्षारत पैकेट · कुल: एपॉक/जनरेशन</value></data>
+  <data name="StatisticsQueueNote" xml:space="preserve"><value>एन्कोडेड कतारें: प्रतीक्षारत पैकेट; वर्तमान (उच्चतम) / सीमा · कुल: एपॉक/जनरेशन</value></data>
   <data name="Statistics_receivedFps" xml:space="preserve"><value>प्राप्त FPS</value></data>
   <data name="Statistics_decodedFps" xml:space="preserve"><value>डीकोड किए गए FPS</value></data>
   <data name="Statistics_presentedFps" xml:space="preserve"><value>प्रस्तुत FPS</value></data>
@@ -242,4 +243,13 @@
   <data name="AudioCodec" xml:space="preserve"><value>ऑडियो कोडेक</value></data>
   <data name="AudioBitrate" xml:space="preserve"><value>एन्कोडेड ऑडियो बिटरेट (16-512 kbps)</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>AAC या Opus चुनें और 16 से 512 kbps की ऑडियो बिटरेट दर्ज करें (दशमलव के बाद अधिकतम तीन अंक)।</value></data>
+  <data name="SyncVideoToAudio" xml:space="preserve"><value>वीडियो को ऑडियो से सिंक करें</value></data>
+  <data name="SyncVideoToAudioHint" xml:space="preserve"><value>डिफ़ॉल्ट रूप से बंद। अगली स्क्रीन और ऑडियो कास्ट पर लागू होता है; एकल ट्रैक कास्ट स्वतंत्र रहती हैं।</value></data>
+  <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Windows स्रोत टाइमिंग प्रोफ़ाइल पर अभी सहमति नहीं है। स्क्रीन और ऑडियो स्वतंत्र रूप से भेजने के लिए सिंक बंद करें, या केवल एक ट्रैक भेजें।</value></data>
+  <data name="Statistics_videoClock" xml:space="preserve"><value>वीडियो घड़ी</value></data>
+  <data name="VideoClockFollowingAudio" xml:space="preserve"><value>ऑडियो का अनुसरण</value></data>
+  <data name="VideoClockWaitingForAudio" xml:space="preserve"><value>ऑडियो की प्रतीक्षा</value></data>
+  <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>टाइमिंग उपलब्ध नहीं</value></data>
+  <data name="VideoClockAudioLost" xml:space="preserve"><value>ऑडियो खो गया</value></data>
+  <data name="VideoClockIndependent" xml:space="preserve"><value>स्वतंत्र</value></data>
 </root>

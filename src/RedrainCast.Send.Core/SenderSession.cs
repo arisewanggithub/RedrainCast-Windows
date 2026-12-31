@@ -215,6 +215,7 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
         NearbyConnectionSetup? nearbySetup, Action<ReceiverEndpoint>? receiverConfirmed)
     {
         settings.Validate();
+        var windowsAudioLed = settings.SyncVideoToAudio && settings.EnableVideo && settings.EnableAudio;
         if (settings.EnableVideo != (source is not null))
             throw new NotSupportedException("Enabled video requires a video source; disabled video must not start capture.");
         if (settings.EnableVideo && source is not IRecoverableVideoSource { SupportsStreamRecovery: true })
@@ -602,8 +603,11 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
         try
         {
             var hdrSource = source as IHdrVideoSource;
+            if (windowsAudioLed)
+                understoodFeatures = new(understoodFeatures.Names.Concat(VideoClockProtocol.WindowsCombinations.Names)
+                    .Distinct(StringComparer.Ordinal).ToArray());
             var deferPreparation = hdrSource?.NativeHdrEligible == true;
-            if (!deferPreparation && source is not null)
+            if (!deferPreparation && !windowsAudioLed && source is not null)
             {
                 if (hdrSource is not null) await hdrSource.ConfigureHdrAsync(false, capture.Token);
                 await PrepareCapture(capture.Token);
@@ -625,6 +629,13 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                     capture.Token.ThrowIfCancellationRequested();
                     throw new ProtocolException("The live cast setup arm is no longer current.");
                 }
+            }
+            void ExtendDirectSetup()
+            {
+                if (liveCast is { } extended)
+                    liveSetupArm = extended.Authority.BeginSetupArm(extended.CastToken, setup, 45_000);
+                setup.CancelAfter(TimeSpan.FromSeconds(45));
+                if (liveCast is not null) CompleteLiveSetupArm();
             }
             try
             {
@@ -663,6 +674,8 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                     helloFields["streamRecoveryVersion"] = StreamRecovery.Version;
                     helloFields["videoClockVersion"] = TrackNegotiation.Version;
                 }
+                if (windowsAudioLed)
+                    helloFields["windowsEstimatedAudioLedPresentationVersion"] = VideoClockProtocol.WindowsEstimatedVersion;
                 async Task<Message> ConnectHello()
                 {
                     if (nearbySetup is null)
@@ -711,12 +724,13 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                     if (controlObserver is not null) pendingHelloObservation = reply;
                     try
                     {
-                        ValidateHello(reply.Json(), Wire.Version);
+                        ValidateHello(reply.Json(), Wire.Version, windowsAudioLed);
+                        VideoSyncNegotiationException.RequireAcknowledgement(reply.Json(), windowsAudioLed);
                         var uncappedFps = reply.Json().TryGetProperty("uncappedFps", out _) &&
                             StrictJson.Boolean(reply.Json(), "uncappedFps");
                         if (settings.EnableVideo && settings.MaxFps == 0 && !uncappedFps) throw new UncappedFpsUnavailableException();
                     }
-                    catch (ProtocolException)
+                    catch (Exception error) when (error is ProtocolException or VideoSyncNegotiationException)
                     {
                         ObserveHelloValidation(valid: false);
                         throw;
@@ -725,6 +739,43 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                 }
 
                 var hello = await ConnectHello();
+                var selectedHdr = false;
+                if (windowsAudioLed)
+                {
+                    var capabilities = HdrVideoProtocol.Capabilities(hello.Json());
+                    var selectedExtendedSetup = hello.Json().TryGetProperty("receiveCapabilities", out var selectedPayload) &&
+                        selectedPayload.GetProperty("version").GetInt32() == HdrVideoProtocol.Version;
+                    selectedHdr = deferPreparation && selectedExtendedSetup && capabilities.CanReceiveHdr10;
+                    VideoSyncNegotiationException.RequireCombination(hello.Json(), settings.VideoCodec,
+                        new(selectedHdr), understoodFeatures);
+                }
+                if (windowsAudioLed)
+                {
+                    if (source is not IWindowsSenderTimingSource videoTiming ||
+                        audio is not IWindowsSenderTimingSource audioTiming)
+                        throw new VideoSyncNegotiationException(
+                            "Selected Windows timing requires validated WGC and Process_Loopback sources.");
+                    videoTiming.EnableWindowsEstimatedTiming();
+                    audioTiming.EnableWindowsEstimatedTiming();
+                }
+                if (windowsAudioLed && !deferPreparation)
+                {
+                    if (hdrSource is not null)
+                    {
+                        try { _ = HdrVideoProtocol.Capabilities(hello.Json()); }
+                        catch (FormatException error) { throw new ProtocolException(error.Message); }
+                        if (nearbySetup is null && pairedClaim is null &&
+                            hello.Json().TryGetProperty("receiveCapabilities", out var preparationAck) &&
+                            preparationAck.GetProperty("version").GetInt32() == HdrVideoProtocol.Version)
+                            ExtendDirectSetup();
+                    }
+                    state(settings.VideoCodec == "av1"
+                        ? "Selected sync AUTO: AV1 Profile 0 8-bit SDR source/output; HDR-source AV1 remains unsupported."
+                        : "Selected sync AUTO: SDR output; any HDR source will be sender tone-mapped before encoding. Native HDR was not initially eligible.");
+                    if (hdrSource is not null) await hdrSource.ConfigureHdrAsync(false, setup.Token);
+                    setupControls = new(stream!, (packet, token) => Send(packet, token), capture.Token);
+                    await setupControls.PrepareAsync(PrepareCapture, setup.Token);
+                }
                 if (pairedClaim is not null)
                 {
                     try { pairedDiagnostics!.RequireReceiverCapability(pairedClaim, hello.Json()); }
@@ -738,16 +789,16 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                     // Only a validated v1 payload acknowledges the receiver's extended setup deadline.
                     var extendedSetup = hello.Json().TryGetProperty("receiveCapabilities", out var hdrPayload) &&
                         hdrPayload.GetProperty("version").GetInt32() == HdrVideoProtocol.Version;
-                    var useHdr = extendedSetup && hdrCapabilities.CanReceiveHdr10;
+                    var useHdr = windowsAudioLed ? selectedHdr : extendedSetup && hdrCapabilities.CanReceiveHdr10;
+                    if (windowsAudioLed)
+                        state(useHdr ? "Selected sync AUTO: native HEVC Main10 HDR10; receiver accepts HDR transport."
+                            : "Selected sync AUTO: receiver has no usable HDR10 playback mode; sender HDR-to-SDR tone mapping selected before preparation.");
                     // Nearby keeps its original setup budget and never repeats a successful TCP/HELLO.
                     if (extendedSetup && nearbySetup is null)
                     {
-                        if (liveCast is { } extended)
-                            liveSetupArm = extended.Authority.BeginSetupArm(extended.CastToken, setup, 45_000);
-                        setup.CancelAfter(TimeSpan.FromSeconds(45));
-                        if (liveCast is not null) CompleteLiveSetupArm();
+                        ExtendDirectSetup();
                     }
-                    else if (nearbySetup is null)
+                    else if (nearbySetup is null && !windowsAudioLed)
                     {
                         // A legacy peer's ten-second setup budget cannot include cold capture preparation.
                         if (liveCast is not null) RetireLiveConnection();
@@ -761,7 +812,7 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                         await hdrSource.ConfigureHdrAsync(useHdr, token);
                         await PrepareCapture(token);
                     }
-                    if (extendedSetup || nearbySetup is not null)
+                    if (extendedSetup || nearbySetup is not null || windowsAudioLed)
                     {
                         setupControls = new(stream!, (packet, token) => Send(packet, token), capture.Token);
                         await setupControls.PrepareAsync(PrepareHdr, setup.Token);
@@ -772,7 +823,7 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                     if (useHdr) state("Native HDR10 negotiated: HEVC Main10, BT.2020/PQ.");
                     else
                         state("Receiver has no usable HDR10 playback mode; casting continues with HDR-to-SDR conversion.");
-                    if (!extendedSetup && nearbySetup is null)
+                    if (!extendedSetup && nearbySetup is null && !windowsAudioLed)
                     {
                         setup.Dispose();
                         setup = CancellationTokenSource.CreateLinkedTokenSource(capture.Token);
@@ -788,6 +839,8 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
                         catch (FormatException error) { throw new ProtocolException(error.Message); }
                     }
                 }
+                if (windowsAudioLed && source!.ColorFormat.Hdr10 != selectedHdr)
+                    throw new VideoSyncEncoderException("Capture preparation changed the selected output color. No fallback is permitted.");
                 bool recovery;
                 ReceiverOptions effectiveOptions;
                 OptionalFeatureCapabilities optionalFeatures;
@@ -1071,16 +1124,19 @@ public sealed class SenderSession(TelemetryReportWorker? reports = null,
         if (terminalError != null) throw new IOException(terminalError.Message, terminalError);
     }
 
-    private static void ValidateHello(JsonElement json, int version)
+    private static void ValidateHello(JsonElement json, int version, bool windowsAudioLed = false)
     {
-        try { StreamRecovery.RequireAudioCommitRevision(json); }
-        catch (FormatException error) { throw new ProtocolException(error.Message); }
         if (StrictJson.String(json, "role", 80) != "receiver" || StrictJson.String(json, "name", 80).Length == 0 ||
             !json.TryGetProperty("versions", out var versions) || versions.ValueKind != JsonValueKind.Array ||
             versions.GetArrayLength() != 1 ||
             versions[0].ValueKind != JsonValueKind.Number ||
             !versions[0].TryGetInt32(out var selected) || selected != version)
             throw new ProtocolException("Invalid receiver HELLO.");
+        if (!windowsAudioLed)
+        {
+            try { StreamRecovery.RequireAudioCommitRevision(json); }
+            catch (FormatException error) { throw new ProtocolException(error.Message); }
+        }
     }
 
     private static long TelemetryNowNs() =>

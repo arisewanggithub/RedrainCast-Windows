@@ -13,7 +13,8 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
     bool EnableVideo = true, int VideoQueueLimitMs = 250, int AudioQueueLimitMs = 250,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AllowRemoteLiveTelemetry = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int RemoteLiveDisclosureRevision = 0,
-    string AudioCodec = "opus", int AudioBitrate = 192_000)
+    string AudioCodec = "opus", int AudioBitrate = 192_000,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SyncVideoToAudio = false)
 {
     public const int CurrentRemoteLiveDisclosureRevision = 1;
 
@@ -53,7 +54,6 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
         if (VideoCodec is not ("h264" or "h265" or "av1")) throw new ArgumentException("Choose H.264, H.265 or AV1.");
         VideoColor?.Validate(VideoCodec);
     }
-
     public sealed class RemoteLiveConsentDraft
     {
         public bool TelemetryAllowed { get; private set; }
@@ -157,7 +157,8 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
             EnableVideo ? VideoQueueLimitMs : null, EnableAudio ? AudioQueueLimitMs : null);
         ReceiverOptionProtocol.RequireTracks(options, EnableVideo, EnableAudio);
         request["receiverOptions"] = ReceiverOptionProtocol.WireValue(options);
-        if (EnableVideo && EnableAudio) request["videoClock"] = TrackNegotiation.IndependentVideoClock;
+        if (EnableVideo && EnableAudio) request["videoClock"] = SyncVideoToAudio
+            ? VideoClockProtocol.WindowsEstimatedSelection : TrackNegotiation.IndependentVideoClock;
         if (EnableVideo) HdrVideoProtocol.AddFormat(request, format);
         return request;
     }

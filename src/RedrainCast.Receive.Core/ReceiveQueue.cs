@@ -25,6 +25,7 @@ public sealed class ReceiveQueue : IDisposable, IReceiverTelemetryPlayback
     private readonly Dictionary<Packet, int>[] owners =
         [new(ReferenceEqualityComparer.Instance), new(ReferenceEqualityComparer.Instance)];
     private readonly long[] waitingBytes = new long[2], ownedBytes = new long[2];
+    private readonly (int Entries, long Bytes, long SpanUs)[] waitingPeaks = new (int, long, long)[2];
     private readonly long[] entrySequence = new long[2];
     private readonly SemaphoreSlim[] signals = [new(0), new(0)];
     private readonly Packet?[] inFlight = new Packet?[2];
@@ -136,6 +137,25 @@ public sealed class ReceiveQueue : IDisposable, IReceiverTelemetryPlayback
     private readonly long[] waitTotalUs = new long[2], waitMaximumUs = new long[2], mediaTaken = new long[2];
     public EncodedQueueStatistics Snapshot(uint track) => Snapshot(track, includeInFlight: true);
     public EncodedQueueStatistics WaitingSnapshot(uint track) => Snapshot(track, includeInFlight: false);
+    public WaitingQueueStatistics WaitingStatistics(uint track)
+    {
+        if (track is not (1 or 2)) throw new ArgumentOutOfRangeException(nameof(track));
+        var index = (int)track - 1;
+        lock (Gate(index))
+        {
+            var count = waitingMedia[index].Count;
+            var (minimum, maximum) = WaitingRange(index, count);
+            var peak = waitingPeaks[index];
+            return new(count, waitingBytes[index], count == 0 ? 0 : maximum - minimum,
+                peak.Entries, peak.Bytes, peak.SpanUs, EntryLimit(index), maximumSpanUs[index],
+                independentTrackBudgets ? index == 0 ? maximumMediaBytes - audioReserveBytes : audioReserveBytes : null);
+        }
+    }
+
+    private (long Minimum, long Maximum) WaitingRange(int index, int count) => count == 0
+        ? (long.MaxValue, 0)
+        : (waitingByPts[index].Min!.Packet.PtsUs, Math.Max(0, waitingByPts[index].Max!.Packet.PtsUs));
+
     private EncodedQueueStatistics Snapshot(uint track, bool includeInFlight)
     {
         if (track is not (1 or 2)) throw new ArgumentOutOfRangeException(nameof(track));
@@ -144,8 +164,7 @@ public sealed class ReceiveQueue : IDisposable, IReceiverTelemetryPlayback
             var index = (int)track - 1;
             var count = waitingMedia[index].Count;
             long bytes = waitingBytes[index];
-            var minimum = count == 0 ? long.MaxValue : waitingByPts[index].Min!.Packet.PtsUs;
-            var maximum = count == 0 ? 0 : Math.Max(0, waitingByPts[index].Max!.Packet.PtsUs);
+            var (minimum, maximum) = WaitingRange(index, count);
             void Include(Packet? packet)
             {
                 if (packet is null || !Wire.IsMedia(packet.Type)) return;
@@ -248,13 +267,17 @@ public sealed class ReceiveQueue : IDisposable, IReceiverTelemetryPlayback
         }
     }
 
-    private AdmissionFailure? CheckAdmissionLocked(Packet packet, out long attemptedBytes, out long attemptedSpan)
+    private static int EntryLimit(int index) => index == 1 ? MaximumAudioEntries : MaximumEntries;
+
+    private AdmissionFailure? CheckAdmissionLocked(Packet packet, out long attemptedBytes, out long attemptedSpan,
+        out long waitingSpan)
     {
         var index = (int)packet.Track - 1;
         attemptedBytes = attemptedSpan = -1;
+        waitingSpan = 0;
         if (packets[index].Count + held[index].Count +
             (inFlight[index] is null || held[index].Contains(inFlight[index]!) ? 0 : 1) >=
-            (index == 1 ? MaximumAudioEntries : MaximumEntries))
+            EntryLimit(index))
             return new(AdmissionLimit.Entries);
         if (Wire.IsMedia(packet.Type))
         {
@@ -273,9 +296,10 @@ public sealed class ReceiveQueue : IDisposable, IReceiverTelemetryPlayback
             }
             attemptedBytes = chargedBytes[index] + packet.Payload.Length;
             attemptedSpan = maximum - minimum;
-            if (maximum - minimum > maximumSpanUs[index])
+            if (attemptedSpan > maximumSpanUs[index])
                 return new(AdmissionLimit.Span, minimum, maximum, ChargedBytes(index),
                     independentTrackBudgets ? packets[index].Count : packets[0].Count + packets[1].Count);
+            waitingSpan = Math.Max(0, maximum) - minimum;
         }
         else if (controls[index] >= 64 || packet.Payload.Length > 256 * 1024 - controlBytes[index])
             return new(AdmissionLimit.Configuration);
@@ -286,7 +310,7 @@ public sealed class ReceiveQueue : IDisposable, IReceiverTelemetryPlayback
         bool reportRejection = true)
     {
         timing = default;
-        var failure = CheckAdmissionLocked(packet, out var attemptedBytes, out var attemptedSpan);
+        var failure = CheckAdmissionLocked(packet, out var attemptedBytes, out var attemptedSpan, out var waitingSpan);
         if (failure is { } rejected)
         {
             mutation = !reportRejection || rejected.Limit == AdmissionLimit.Configuration ? null :
@@ -308,6 +332,11 @@ public sealed class ReceiveQueue : IDisposable, IReceiverTelemetryPlayback
             waitingMedia[index].Enqueue(entry);
             waitingByPts[index].Add(entry);
             waitingBytes[index] += packet.Payload.Length;
+            // Removing a waiting packet cannot increase any of these peaks.
+            ref var peak = ref waitingPeaks[index];
+            peak.Entries = Math.Max(peak.Entries, waitingMedia[index].Count);
+            peak.Bytes = Math.Max(peak.Bytes, waitingBytes[index]);
+            peak.SpanUs = Math.Max(peak.SpanUs, waitingSpan);
             RetainOwner(index, packet);
         }
         generations[index] = packet.Generation;

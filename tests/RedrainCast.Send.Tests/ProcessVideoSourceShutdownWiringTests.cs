@@ -15,7 +15,7 @@ public sealed class ProcessVideoSourceShutdownWiringTests
         Assert.True(check > shutdown.IndexOf("await stderrTask.WaitAsync(", StringComparison.Ordinal));
         Assert.True(check > shutdown.IndexOf("await readinessRead.WaitAsync(", StringComparison.Ordinal));
         Assert.Contains("throw Failure(new IOException($\"{Kind} exited with exit code {process.ExitCode} during shutdown.\"));", shutdown);
-        Assert.True(check < shutdown.IndexOf("process.Dispose();", StringComparison.Ordinal));
+        Assert.True(check < shutdown.IndexOf("process?.Dispose();", StringComparison.Ordinal));
         Assert.Contains("finally\n", shutdown.Replace("\r\n", "\n"));
         Assert.Contains("job?.Dispose();", shutdown);
         Assert.Contains("lifetime.Dispose();", shutdown);
@@ -33,6 +33,8 @@ public sealed class ProcessVideoSourceShutdownWiringTests
         Assert.True(kill < mark && mark < raceCatch);
         Assert.Contains("if (!process.HasExited)", source[..kill]);
         Assert.Contains("if (forcedTermination)\n", source.Replace("\r\n", "\n"));
+        Assert.Contains("if (forcedTermination)\n                        workerFailure.ObserveDiagnostic(\"\", false,",
+            source.Replace("\r\n", "\n"));
     }
 
     [Fact]
@@ -40,7 +42,9 @@ public sealed class ProcessVideoSourceShutdownWiringTests
     {
         var source = Source;
         Assert.Contains("shutdownTask ??= ShutdownAsync()", source);
-        Assert.Contains("resourceFailure ?? error", source);
+        Assert.Contains("workerFailure.Resolve(error)", source);
+        Assert.Contains("workerFailure.ResolveRetirement(primary, cleanup)", source);
+        Assert.Contains("workerFailure.ResolveRetirement(failure, null)", source);
         Assert.Contains("string.Join(\"\\n\", errors)", source);
         Assert.DoesNotContain("resourceFailure = null", source);
     }

@@ -1,16 +1,22 @@
 namespace RedrainCast.Receive.Core;
 
-public sealed class AudioPresentation
+public sealed class AudioPresentation(bool nativeTiming = false)
 {
-    private sealed record Span(long Start, int Frames, long FirstPtsUs, long EndPtsUs)
+    private sealed record Span(long Start, int Frames, long FirstPtsUs, long EndPtsUs, ConfirmedAudioRegion? Continuity)
     {
         public long End => Start + Frames;
         public long Pts(long offset) => checked(FirstPtsUs + (EndPtsUs - FirstPtsUs) * offset / Frames);
     }
     private readonly object gate = new();
     private readonly Queue<Span> spans = new();
+    private readonly Queue<Span>? nativeSpans = nativeTiming ? new() : null;
     private long submitted, played, completedContent;
     private long? lastPts;
+    private long nativePlayed, nativeCompletedContent;
+    private long? nativeLastPts;
+    private (long ContentFrames, long? PtsUs) nativeResult;
+    private (long Position, long Pts, ConfirmedAudioRegion Continuity)? nativeMappedPoint;
+    private (long End, long EndPtsUs, ConfirmedAudioRegion Continuity)? nativeSubmittedTail;
 
     public void Submit(long outputPosition, AudioBlock block)
     {
@@ -27,10 +33,24 @@ public sealed class AudioPresentation
                     "Invalid source-audio presentation span.", "AUDIO_FAILED");
                 end += span.Frames;
             }
-            JsonObject.Require(spans.Count + block.Spans.Length <= AudioFormat.MaximumFrames,
+            JsonObject.Require(spans.Count + block.Spans.Length <= AudioFormat.MaximumFrames &&
+                (nativeSpans is null || nativeSpans.Count + block.Spans.Length <= AudioFormat.MaximumFrames),
                 "Audio presentation history exceeded bounds.", "CONGESTION");
             foreach (var span in block.Spans)
-                spans.Enqueue(new(outputPosition + span.Offset, span.Frames, span.FirstPtsUs, span.EndPtsUs));
+            {
+                var start = outputPosition + span.Offset;
+                ConfirmedAudioRegion? continuity = null;
+                if (nativeSpans is not null)
+                {
+                    // Independent integer-us rounding at a PCM boundary can differ by one microsecond.
+                    continuity = nativeSubmittedTail is { } tail && tail.End == start &&
+                        Math.Abs(span.FirstPtsUs - tail.EndPtsUs) <= 1 ? tail.Continuity : new();
+                    nativeSubmittedTail = (start + span.Frames, span.EndPtsUs, continuity);
+                }
+                var entry = new Span(start, span.Frames, span.FirstPtsUs, span.EndPtsUs, continuity);
+                spans.Enqueue(entry);
+                nativeSpans?.Enqueue(entry);
+            }
             submitted = checked(submitted + block.Frames);
         }
     }
@@ -39,22 +59,80 @@ public sealed class AudioPresentation
     {
         ArgumentOutOfRangeException.ThrowIfNegative(outputPosition);
         lock (gate)
+            return Current(spans, outputPosition, ref played, ref completedContent, ref lastPts);
+    }
+
+    public (long ContentFrames, long? PtsUs) NativeCurrent(long outputPosition) =>
+        NativeCurrent(outputPosition, out _, out _);
+
+    public (long ContentFrames, long? PtsUs) NativeCurrent(long outputPosition, out NativeAudioMappingRegion region) =>
+        NativeCurrent(outputPosition, out region, out _);
+
+    public (long ContentFrames, long? PtsUs) NativeCurrent(long outputPosition, out NativeAudioMappingRegion region,
+        out long? mappedSourcePtsUs) =>
+        NativeCurrent(outputPosition, out region, out mappedSourcePtsUs, out _);
+
+    public (long ContentFrames, long? PtsUs) NativeCurrent(long outputPosition, out NativeAudioMappingRegion region,
+        out long? mappedSourcePtsUs, out ConfirmedAudioRegion? continuity)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(outputPosition);
+        lock (gate)
         {
-            played = Math.Max(played, Math.Min(outputPosition, submitted));
-            while (spans.TryPeek(out var span) && span.End <= played)
+            if (nativeSpans is null) throw new InvalidOperationException("Native source mapping was not enabled.");
+            if (outputPosition > submitted)
             {
-                completedContent += span.Frames;
-                lastPts = span.EndPtsUs;
-                spans.Dequeue();
+                region = NativeAudioMappingRegion.BeyondSubmitted;
+                mappedSourcePtsUs = null;
+                continuity = null;
+                return nativeResult;
             }
-            var content = completedContent;
-            if (spans.TryPeek(out var current) && current.Start < played)
+            if (outputPosition < nativePlayed)
             {
-                var count = played - current.Start;
-                content += count;
-                lastPts = current.Pts(count);
+                region = NativeAudioMappingRegion.PositionRegressed;
+                mappedSourcePtsUs = null;
+                continuity = null;
+                return default;
             }
-            return (content, lastPts);
+            // Completed content remains diagnostic progress, not a clock through output padding.
+            // Pruning preserves only this exact mapped position, never a later position in padding.
+            var mapped = nativeMappedPoint;
+            if (mapped?.Position != outputPosition) mapped = null;
+            foreach (var entry in nativeSpans)
+            {
+                if (entry.Start > outputPosition) break;
+                if (outputPosition <= entry.End)
+                    mapped = (outputPosition, entry.Pts(outputPosition - entry.Start), entry.Continuity!);
+            }
+            mappedSourcePtsUs = mapped?.Pts;
+            continuity = mapped?.Continuity;
+            nativeMappedPoint = mapped;
+            nativeResult = Current(nativeSpans, outputPosition, ref nativePlayed, ref nativeCompletedContent, ref nativeLastPts);
+            region = !nativeSpans.TryPeek(out var span) ? nativeCompletedContent == 0
+                    ? NativeAudioMappingRegion.NoSourceSpans : NativeAudioMappingRegion.AfterLastSource :
+                outputPosition == span.Start ? NativeAudioMappingRegion.AtSourceStart :
+                outputPosition > span.Start ? NativeAudioMappingRegion.InsideSource :
+                nativeCompletedContent == 0 ? NativeAudioMappingRegion.BeforeFirstSource : NativeAudioMappingRegion.BetweenSourceSpans;
+            return nativeResult;
         }
+    }
+
+    private (long ContentFrames, long? PtsUs) Current(Queue<Span> history, long outputPosition,
+        ref long position, ref long completed, ref long? pts)
+    {
+        position = Math.Max(position, Math.Min(outputPosition, submitted));
+        while (history.TryPeek(out var span) && span.End <= position)
+        {
+            completed += span.Frames;
+            pts = span.EndPtsUs;
+            history.Dequeue();
+        }
+        var content = completed;
+        if (history.TryPeek(out var current) && current.Start < position)
+        {
+            var count = position - current.Start;
+            content += count;
+            pts = current.Pts(count);
+        }
+        return (content, pts);
     }
 }

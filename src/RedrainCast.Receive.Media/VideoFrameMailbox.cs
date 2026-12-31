@@ -7,18 +7,26 @@ internal sealed class VideoFrameMailbox<T>(Action notify, Action<T, string> rele
     private readonly object gate = new();
     private T? pending;
     private long revision;
-    private bool closed, coalescing;
+    private bool closed;
+    private sealed record Coalescing(Func<T, T, bool>? Eligible);
+    private Coalescing? coalescing;
     private TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public long Revision { get { lock (gate) return revision; } }
     public bool HasPending { get { lock (gate) return pending is not null; } }
 
-    public void SetCoalescing(bool enabled)
+    public void SetCoalescing(bool enabled, Func<T, T, bool>? eligible = null)
     {
         lock (gate)
         {
-            if (coalescing == enabled) return;
-            coalescing = enabled;
+            if (!enabled && coalescing is null) return;
+            if (enabled && coalescing is { } current && current.Eligible == eligible)
+            {
+                // Cached audio may advance without another mailbox mutation.
+                if (eligible is not null) SignalChanged();
+                return;
+            }
+            coalescing = enabled ? new(eligible) : null;
             SignalChanged();
         }
     }
@@ -32,24 +40,33 @@ internal sealed class VideoFrameMailbox<T>(Action notify, Action<T, string> rele
         var consumed = false;
         var signal = false;
         T? replaced = null;
+        var replacementReason = "presentation_suspended";
         try
         {
             while (true)
             {
                 Task wait;
                 bool retired;
+                var policy = Volatile.Read(ref coalescing);
+                var candidate = Volatile.Read(ref pending);
+                var replace = policy is not null && (policy.Eligible is null ||
+                    candidate is not null && policy.Eligible(candidate, frame));
                 lock (gate)
                 {
                     token.ThrowIfCancellationRequested();
                     retired = closed || revision != expectedRevision;
-                    if (!retired && (pending is null || coalescing))
+                    if (!retired && (pending is null || replace &&
+                        ReferenceEquals(policy, coalescing) && ReferenceEquals(candidate, pending)))
                     {
                         replaced = pending;
+                        replacementReason = policy?.Eligible is null ? "presentation_suspended" : "decoded_catchup";
                         signal = pending is null;
                         pending = frame;
                         consumed = true;
                         break;
                     }
+                    if (!retired && (!ReferenceEquals(policy, coalescing) || !ReferenceEquals(candidate, pending)))
+                        continue;
                     wait = changed.Task;
                 }
                 if (retired)
@@ -62,7 +79,7 @@ internal sealed class VideoFrameMailbox<T>(Action notify, Action<T, string> rele
             }
             try
             {
-                if (replaced is not null) release(replaced, "presentation_suspended");
+                if (replaced is not null) release(replaced, replacementReason);
                 published?.Invoke(frame);
             }
             finally { if (signal) notify(); }
@@ -138,7 +155,7 @@ internal sealed class VideoFrameMailbox<T>(Action notify, Action<T, string> rele
         {
             revision++;
             closed |= close;
-            coalescing = false;
+            coalescing = null;
             retired = pending;
             pending = null;
             SignalChanged();

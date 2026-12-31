@@ -133,14 +133,15 @@ Canlı önizlemeler yereldir ve yalnızca bu seçici açıkken çalışır.</val
   <data name="StatisticsVideo" xml:space="preserve"><value>VİDEO AKIŞI</value></data>
   <data name="StatisticsAudioSync" xml:space="preserve"><value>SES &amp; EŞİTLEME</value></data>
   <data name="StatisticsColumnChannel" xml:space="preserve"><value>Kanal</value></data>
-  <data name="StatisticsColumnQueued" xml:space="preserve"><value>Kuyrukta</value></data>
-  <data name="StatisticsColumnSpan" xml:space="preserve"><value>Zaman aralığı</value></data>
+  <data name="StatisticsColumnPackets" xml:space="preserve"><value>Paketler</value></data>
+  <data name="StatisticsColumnSpan" xml:space="preserve"><value>Zaman aralığı ms</value></data>
+  <data name="StatisticsColumnSize" xml:space="preserve"><value>Boyut KiB</value></data>
   <data name="StatisticsColumnLastActivity" xml:space="preserve"><value>Son etkinlik</value></data>
   <data name="StatisticsColumnRTT" xml:space="preserve"><value>RTT</value><comment>Round-trip time.</comment></data>
   <data name="StatisticsClockNote" xml:space="preserve"><value>Pozitif zaman farkı = video önde · Gözlenen en yüksek fark, 1-Hz örneklerine dayanır.</value></data>
   <data name="StatisticsCompactClockNote" xml:space="preserve"><value>Kaynak PTS: + = video önde; tepe: 1 Hz örneklerinden; uçtan uca gecikme değil</value><comment>PTS = presentation timestamp. Keep timing semantics and + sign.</comment></data>
   <data name="StatisticsLatencyNote" xml:space="preserve"><value>Kaynak zaman damgaları · uçtan uca gecikme değil</value></data>
-  <data name="StatisticsQueueNote" xml:space="preserve"><value>Kodlanmış veri kuyrukları: bekleyen paketler · toplamlar: dönem/nesil</value></data>
+  <data name="StatisticsQueueNote" xml:space="preserve"><value>Kodlanmış veri kuyrukları: bekleyen paketler; mevcut (tepe) / sınır · toplamlar: dönem/nesil</value></data>
   <data name="Statistics_receivedFps" xml:space="preserve"><value>Alınan FPS</value></data>
   <data name="Statistics_decodedFps" xml:space="preserve"><value>Kodu çözülen FPS</value></data>
   <data name="Statistics_presentedFps" xml:space="preserve"><value>Sunulan FPS</value></data>
@@ -242,4 +243,13 @@ Saklama eksiltmeleri: {2}</value><comment>{0} local failure reason; {1} receiver
   <data name="AudioCodec" xml:space="preserve"><value>Ses codec bileşeni</value></data>
   <data name="AudioBitrate" xml:space="preserve"><value>Kodlanmış ses bit hızı (16-512 kbps)</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>AAC veya Opus seçin ve 16 ile 512 kbps arasında bir ses bit hızı girin (en fazla üç ondalık basamak).</value></data>
+  <data name="SyncVideoToAudio" xml:space="preserve"><value>Videoyu sesle eşitle</value></data>
+  <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Varsayılan olarak kapalıdır. Sonraki ekran ve ses yayınına uygulanır; tek akışlı yayınlar bağımsız kalır.</value></data>
+  <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Windows kaynak zamanlama profili üzerinde henüz anlaşılmadı. Ekran ve sesi bağımsız göndermek için video-ses eşitlemesini kapatın veya yalnızca tek akış gönderin.</value></data>
+  <data name="Statistics_videoClock" xml:space="preserve"><value>Video saati</value></data>
+  <data name="VideoClockFollowingAudio" xml:space="preserve"><value>Sesi izliyor</value></data>
+  <data name="VideoClockWaitingForAudio" xml:space="preserve"><value>Ses bekleniyor</value></data>
+  <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>Zamanlama bilgisi yok</value></data>
+  <data name="VideoClockAudioLost" xml:space="preserve"><value>Ses kayboldu</value></data>
+  <data name="VideoClockIndependent" xml:space="preserve"><value>Bağımsız</value></data>
 </root>

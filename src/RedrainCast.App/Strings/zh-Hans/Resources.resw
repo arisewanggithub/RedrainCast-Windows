@@ -133,14 +133,15 @@
   <data name="StatisticsVideo" xml:space="preserve"><value>视频流</value></data>
   <data name="StatisticsAudioSync" xml:space="preserve"><value>音频与同步</value></data>
   <data name="StatisticsColumnChannel" xml:space="preserve"><value>通道</value></data>
-  <data name="StatisticsColumnQueued" xml:space="preserve"><value>排队中</value></data>
-  <data name="StatisticsColumnSpan" xml:space="preserve"><value>覆盖时长</value></data>
+  <data name="StatisticsColumnPackets" xml:space="preserve"><value>包数</value></data>
+  <data name="StatisticsColumnSpan" xml:space="preserve"><value>时间跨度 ms</value></data>
+  <data name="StatisticsColumnSize" xml:space="preserve"><value>大小 KiB</value></data>
   <data name="StatisticsColumnLastActivity" xml:space="preserve"><value>最近活动</value></data>
   <data name="StatisticsColumnRTT" xml:space="preserve"><value>往返时间</value><comment>Round-trip time.</comment></data>
   <data name="StatisticsClockNote" xml:space="preserve"><value>时间差为正 = 视频超前 · 观测时间差峰值基于 1 Hz 采样。</value></data>
   <data name="StatisticsCompactClockNote" xml:space="preserve"><value>源 PTS：+ = 视频超前；1 Hz 采样峰值；非端到端延迟</value><comment>PTS = presentation timestamp. Keep timing semantics and + sign.</comment></data>
   <data name="StatisticsLatencyNote" xml:space="preserve"><value>源时间戳 · 非端到端延迟</value></data>
-  <data name="StatisticsQueueNote" xml:space="preserve"><value>编码数据队列：等待处理的数据包 · 累计值：按播放轮次/代次统计</value></data>
+  <data name="StatisticsQueueNote" xml:space="preserve"><value>编码数据队列：等待处理的数据包；当前值（峰值）/ 上限 · 累计值：按播放轮次/代次统计</value></data>
   <data name="Statistics_receivedFps" xml:space="preserve"><value>接收帧率</value></data>
   <data name="Statistics_decodedFps" xml:space="preserve"><value>解码帧率</value></data>
   <data name="Statistics_presentedFps" xml:space="preserve"><value>呈现帧率</value></data>
@@ -242,4 +243,13 @@
   <data name="AudioCodec" xml:space="preserve"><value>音频编解码器</value></data>
   <data name="AudioBitrate" xml:space="preserve"><value>编码音频比特率（16-512 kbps）</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>请选择 AAC 或 Opus，并输入 16 至 512 kbps 的音频比特率（最多三位小数）。</value></data>
+  <data name="SyncVideoToAudio" xml:space="preserve"><value>将视频同步到音频</value></data>
+  <data name="SyncVideoToAudioHint" xml:space="preserve"><value>默认关闭。应用于下次屏幕和音频投送；单轨投送仍独立播放。</value></data>
+  <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG：Windows 源时间配置尚未达成协议。请关闭“将视频同步到音频”以独立发送屏幕和音频，或仅发送一个轨道。</value></data>
+  <data name="Statistics_videoClock" xml:space="preserve"><value>视频时钟</value></data>
+  <data name="VideoClockFollowingAudio" xml:space="preserve"><value>跟随音频</value></data>
+  <data name="VideoClockWaitingForAudio" xml:space="preserve"><value>等待音频</value></data>
+  <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>时间信息不可用</value></data>
+  <data name="VideoClockAudioLost" xml:space="preserve"><value>音频已丢失</value></data>
+  <data name="VideoClockIndependent" xml:space="preserve"><value>独立</value></data>
 </root>

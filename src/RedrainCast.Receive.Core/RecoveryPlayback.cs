@@ -54,6 +54,7 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
 
     private sealed record Admission(int Incarnation, object Epoch, CancellationToken Token);
     private readonly ConditionalWeakTable<Packet, Admission> admissions = new();
+    private readonly ConditionalWeakTable<ProtocolException, Packet> audioWaitAdmissionFailures = new();
     private readonly ConditionalWeakTable<Packet, VideoProofWrite> videoProofWrites = new();
     private readonly object disposalGate = new();
     private Task? disposal;
@@ -64,6 +65,7 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
     private readonly ReceiveQueue queue;
     private readonly Func<Packet, CancellationToken, Task> send;
     private readonly Action<string> diagnostic;
+    private readonly ReceiverClockTestDiagnostics? clockTestDiagnostics;
     private readonly long session;
     private readonly Func<long> now;
     private readonly Action<string, byte[], int, int, HdrVideoFormat?> validateVideo;
@@ -131,7 +133,7 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
                 lock (track.Gate)
                 {
                     var audioCompletion = index == 1
-                        ? $" audioCompletion={(track.DeferredAudio ? "decoded-output-lifecycle" : track.Complete ? "legacy-lifecycle" : "pending")}"
+                        ? $" audioCompletion={(track.DeferredAudio ? "decoded-output-lifecycle" : track.Complete ? "legacy-lifecycle" : "pending")} audioTerminalFailure={track.TerminalAudioCode ?? "none"}"
                         : "";
                     return $"recovery track={index + 1} incarnation={track.Incarnation} generation={track.Generation} active={track.Active} ready={track.Ready} discard={track.Discard} complete={track.Complete}{audioCompletion}";
                 }
@@ -148,10 +150,12 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
         long session, Func<Packet, CancellationToken, Task> send, Action<string> diagnostic, CancellationToken token,
         Func<long>? milliseconds = null,
         Action<string, byte[], int, int, HdrVideoFormat?>? validateVideo = null,
-        Func<string, byte[], byte[], bool>? validateVideoFrame = null)
+        Func<string, byte[], byte[], bool>? validateVideoFrame = null,
+        ReceiverClockTestDiagnostics? clockTestDiagnostics = null)
     {
         this.request = request; this.queue = queue; this.session = session; this.send = send;
         this.diagnostic = diagnostic;
+        this.clockTestDiagnostics = clockTestDiagnostics;
         now = milliseconds ?? (() => Environment.TickCount64);
         this.validateVideo = validateVideo ?? CodecConfiguration.ValidateVideo;
         this.validateVideoFrame = validateVideoFrame ?? CodecConfiguration.ValidateVideoFrame;
@@ -216,6 +220,7 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
             if (track.Generation > 0) track.Deadline.Begin(now());
             queue.DiscardQueuedMedia(id);
             if (id == 2) audioStarted = false;
+            clockTestDiagnostics?.LaneAdmitted(id, incarnation);
             return true;
         }
     }
@@ -280,6 +285,7 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
 
     public bool AdmitAudioControlCommit(Packet packet, int incarnation)
     {
+        using var observations = queue.DeferTelemetry();
         JsonObject.Require(packet.Type == PacketType.AudioRecoveryCommit && packet.Track == 2,
             "Invalid audio recovery control packet.");
         var track = tracks[1];
@@ -287,10 +293,51 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
         {
             JsonObject.Require(incarnation <= track.Incarnation && packet.Generation <= track.Generation,
                 "Audio recovery commit is ahead of the current lane.");
-            if (incarnation < track.Incarnation || packet.Generation < track.Generation) return false;
+            if (!IsCurrentAudioControlCommit(track, packet, incarnation)) return false;
+            try { return Admit(packet, incarnation); }
+            catch (TimeoutException)
+            {
+                CheckRecoveryHealth(2);
+                return false;
+            }
         }
-        return Admit(packet, incarnation);
     }
+
+    internal async ValueTask<bool> AdmitAudioControlCommitAsync(Packet packet, int incarnation, CancellationToken token)
+    {
+        JsonObject.Require(packet.Type == PacketType.AudioRecoveryCommit && packet.Track == 2,
+            "Invalid audio recovery control packet.");
+        var track = tracks[1];
+        CancellationTokenSource epoch;
+        lock (track.Gate)
+        {
+            JsonObject.Require(incarnation <= track.Incarnation && packet.Generation <= track.Generation,
+                "Audio recovery commit is ahead of the current lane.");
+            if (!IsCurrentAudioControlCommit(track, packet, incarnation)) return false;
+            epoch = track.Epoch;
+        }
+        try { await WaitForReadyPublicationCoreAsync(packet, incarnation, token, epoch); }
+        catch (TimeoutException)
+        {
+            using var observations = queue.DeferTelemetry();
+            lock (track.Gate)
+            {
+                if (!ReferenceEquals(track.Epoch, epoch) || !IsCurrentAudioControlCommit(track, packet, incarnation))
+                    return false;
+                CheckRecoveryHealth(2);
+                return false;
+            }
+        }
+        using (queue.DeferTelemetry())
+        lock (track.Gate)
+            return ReferenceEquals(track.Epoch, epoch) && IsCurrentAudioControlCommit(track, packet, incarnation) &&
+                AdmitAudioControlCommit(packet, incarnation);
+    }
+
+    private bool IsCurrentAudioControlCommit(Track track, Packet packet, int incarnation) =>
+        !disposed && !lifetime.IsCancellationRequested && CurrentLane(track, incarnation) &&
+        packet.Generation == track.Generation && !track.Discard && !track.AwaitingLane &&
+        !track.Quarantined && track.TerminalAudioCode is null;
 
     private bool VideoEpochRetired(CancellationTokenSource epoch)
     {
@@ -310,6 +357,8 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
             "Configuration incarnation does not match its media lane.");
         JsonObject.Require(packet.Generation > 0 && packet.Generation <= int.MaxValue &&
             packet.Generation >= track.Generation, "Source generation moved backwards, wrapped or is invalid.");
+        JsonObject.Require(!request.WindowsEstimatedAudioLed || packet.Track != 2 || track.Generation == 0 ||
+            packet.Generation == track.Generation, "Windows audio source restarts require a new cast.", "UNSUPPORTED_CONFIG");
         if (packet.Track == 2)
             JsonObject.Require(track.ConfigurationIncarnation != track.Incarnation,
                 "Only one audio configuration is permitted per media lane.");
@@ -361,7 +410,8 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
                 if (packet.Track == 2)
                 {
                     var json = packet.Object();
-                    var format = AudioFormat.Parse(json, request.AudioCodec!);
+                    var format = AudioFormat.Parse(json, request.AudioCodec!, request.EstimatedAudioLed,
+                        request.WindowsEstimatedAudioLed);
                     var compressed = format.Codec != "raw";
                     if (track.Generation > 0 || incarnation > 1) track.Deadline.Begin(now());
                     var deferred = json.TryGetProperty("audioRecovery", out var mode);
@@ -376,7 +426,9 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
                     track.AudioBootstrapApplied = false;
                     track.FirstCommittedAudioPending = false;
                     if (audioFormat is { } before)
-                        JsonObject.Require(format with { Configuration = before.Configuration } == before &&
+                        JsonObject.Require(format with { Configuration = before.Configuration,
+                            EstimatedSourcePcmOriginUs = before.EstimatedSourcePcmOriginUs,
+                            SourcePrimingFrames = before.SourcePrimingFrames } == before &&
                             format.Configuration.AsSpan().SequenceEqual(before.Configuration),
                             "Audio format changes require a new session.", "UNSUPPORTED_CONFIG");
                     audioFormat = format;
@@ -500,7 +552,7 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
                         if (disposed || track.Discard || !IsCurrentPacket(packet, track)) return false;
                         queue.Reject(packet, waiting);
                     }
-                    throw waiting.Error;
+                    throw AdmissionError(packet, waiting.Error);
                 }
                 token.ThrowIfCancellationRequested();
                 using (queue.DeferTelemetry())
@@ -511,7 +563,7 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
                     if (deadline.IsCancellationRequested || Environment.TickCount64 >= until)
                     {
                         queue.Reject(packet, waiting);
-                        throw waiting.Error;
+                        throw AdmissionError(packet, waiting.Error);
                     }
                     track.Setup.Check(now());
                     CheckTrackProgressDeadlinesLocked(track);
@@ -527,7 +579,42 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
         }
     }
 
-    public async ValueTask WaitForReadyPublicationAsync(Packet packet, int incarnation, CancellationToken token)
+    private ProtocolException AdmissionError(Packet packet, ProtocolException error)
+    {
+        if (packet.Track != 1 || !request.EstimatedAudioLed || !playback.IsVideoWaitingForAudio) return error;
+        var failure = new ProtocolException("Video queue admission expired while waiting for played audio. Cast stopped.", "INTERNAL");
+        audioWaitAdmissionFailures.Add(failure, packet);
+        return failure;
+    }
+
+    internal bool IsAudioWaitAdmissionFailure(ProtocolException error) =>
+        audioWaitAdmissionFailures.TryGetValue(error, out _);
+
+    internal bool TryClaimAudioWaitAdmissionFailure(ProtocolException error, int incarnation, Func<bool> claim,
+        out ProtocolException selectedFailure)
+    {
+        selectedFailure = error;
+        if (!audioWaitAdmissionFailures.TryGetValue(error, out var packet)) return false;
+        var track = tracks[0];
+        lock (track.Gate)
+        {
+            if (disposed || lifetime.IsCancellationRequested || !CurrentLane(track, incarnation) ||
+                track.Discard || !IsCurrentPacket(packet, track)) return false;
+            try { CheckVideoRecoveryDeadlineLocked(track); }
+            catch (ProtocolException expired) when (IsCanonicalVideoRecoveryTimeout(expired))
+            {
+                selectedFailure = expired;
+            }
+            // Only claim the session's one-time failure latch here; delivery/native work follows outside the gate.
+            return claim();
+        }
+    }
+
+    public ValueTask WaitForReadyPublicationAsync(Packet packet, int incarnation, CancellationToken token) =>
+        WaitForReadyPublicationCoreAsync(packet, incarnation, token, null);
+
+    private async ValueTask WaitForReadyPublicationCoreAsync(Packet packet, int incarnation, CancellationToken token,
+        CancellationTokenSource? expectedEpoch)
     {
         Task? pending = null;
         CancellationTokenSource? epoch = null;
@@ -535,6 +622,8 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
         var track = tracks[packet.Track - 1];
         lock (track.Gate)
         {
+            if (expectedEpoch is not null && (!ReferenceEquals(track.Epoch, expectedEpoch) ||
+                !IsCurrentAudioControlCommit(track, packet, incarnation))) return;
             if (CurrentLane(track, incarnation) && track.Ready && !track.ReadyWritten &&
                 packet.Type != PacketType.StreamConfig)
             {
@@ -551,7 +640,13 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
         try { await pending.WaitAsync(TimeSpan.FromMilliseconds(remaining), token); }
         catch (TimeoutException)
         {
-            CheckRecoveryHealth(packet.Track);
+            using var observations = queue.DeferTelemetry();
+            lock (track.Gate)
+            {
+                if (disposed || lifetime.IsCancellationRequested || !CurrentLane(track, incarnation) ||
+                    !ReferenceEquals(track.Epoch, epoch) || track.Discard) return;
+                CheckRecoveryHealth(packet.Track);
+            }
             throw;
         }
         lock (track.Gate)
@@ -648,6 +743,7 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
         var generation = track.Generation;
         var accepted = track.ConfigurationIncarnation == incarnation && track.Configuration is not null && generation > 0;
         RetireEpoch(track, generation > 0 ? 2u : null);
+        playback.MarkAudioLost();
         queue.DiscardQueuedMedia(2);
         audioStarted = false;
         queue.AfterMediaLocks(() => diagnostic($"Audio track permanently failed: {code}: {message}"));
@@ -769,6 +865,8 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
 
     private void RetireEpoch(Track track, uint? affectedTrack)
     {
+        if (request.EstimatedAudioLed && ReferenceEquals(track, tracks[0])) playback.FenceVideoAdmission();
+        if (affectedTrack == 2 && request.EstimatedAudioLed) playback.FenceAudioPresentation();
 #if DEBUG
         if (ReferenceEquals(track, tracks[0]))
             videoCut?.Restoring("Video lane/generation retired; coverage invalidated.");
@@ -908,6 +1006,43 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
         }
     }
 
+    internal bool TryExpireQueuedControlWrite(Packet packet)
+    {
+        if (packet.Type is not (PacketType.StreamReady or PacketType.Status)) return false;
+        using var observations = queue.DeferTelemetry();
+        var id = packet.Track;
+        var generation = packet.Generation;
+        var requested = false;
+        if (packet.Type == PacketType.Status)
+        {
+            var json = packet.Object();
+            id = checked((uint)JsonObject.Number(json, "track"));
+            generation = checked((uint)JsonObject.Number(json, "generation"));
+            requested = JsonObject.Text(json, "state") == StreamRecovery.Request;
+        }
+        if (!request.Tracks.Contains(id)) return false;
+        var track = tracks[id - 1];
+        lock (track.Gate)
+        {
+            if (disposed || lifetime.IsCancellationRequested || track.Quarantined || generation != track.Generation ||
+                !IsCurrentPacket(packet, track) ||
+                (requested ? !track.Discard : track.Discard || !track.Ready)) return false;
+            var epoch = track.Epoch;
+            try
+            {
+                var at = now();
+                track.Setup.Check(at);
+                CheckTrackProgressDeadlinesLocked(track, at);
+                return false;
+            }
+            catch (TimeoutException)
+            {
+                CheckRecoveryHealth(id);
+                return !ReferenceEquals(epoch, track.Epoch) || track.Quarantined;
+            }
+        }
+    }
+
     public Task StartControlWrite(Packet packet, Func<Task> start, CancellationToken token)
     {
         using var observations = queue.DeferTelemetry();
@@ -974,6 +1109,25 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
             CheckTrackRecoveryDeadlineLocked(track, now());
             track.Ready = true;
             track.ReadyAt = now();
+        }
+    }
+
+    internal bool TryMarkReady(Packet packet) => TrySettleReadiness(packet, MarkReady);
+    internal bool TryReadyWritten(Packet packet) => TrySettleReadiness(packet, ReadyWritten);
+
+    private bool TrySettleReadiness(Packet packet, Action<Packet> settle)
+    {
+        using var observations = queue.DeferTelemetry();
+        var track = tracks[packet.Track - 1];
+        lock (track.Gate)
+        {
+            if (!IsCurrentConfiguration(packet)) return false;
+            try { settle(packet); return true; }
+            catch (TimeoutException)
+            {
+                CheckRecoveryHealth(packet.Track);
+                return false;
+            }
         }
     }
 
@@ -1113,6 +1267,7 @@ internal sealed partial class RecoveryPlayback : IPlayback, IVideoPlaybackProgre
         if (track.Complete) return true;
         CompleteProofDeadlines(track, result.At);
         track.Complete = track.Established = true;
+        clockTestDiagnostics?.PublishedVideoComplete(track.Generation, proof.Admission.Incarnation);
 #if DEBUG
         videoCut?.Confirm(track.Generation);
 #endif

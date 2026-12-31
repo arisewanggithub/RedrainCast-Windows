@@ -22,15 +22,26 @@ internal static class HdrCaptureFormat
         if (source.IsWindow || settings.VideoCodec != "h265")
             throw new NotSupportedException("Native HDR10 requires HEVC and whole-display capture.");
         var color = source.ReadColor(diagnostic);
-        if (!color.Hdr) throw new NotSupportedException("The selected display is no longer HDR-active. Restart sharing to renegotiate color.");
+        if (!color.Hdr)
+        {
+            const string detail = "The selected display is no longer HDR-active. Restart sharing to renegotiate color.";
+            if (settings.SyncVideoToAudio && settings.EnableVideo && settings.EnableAudio)
+                throw new VideoSyncEncoderException(detail);
+            throw new NotSupportedException(detail);
+        }
         color.Validate();
         if (settings.VideoColor?.Hdr10 == true) return settings.VideoColor;
         return new(true, source.ReadHdrMetadata(diagnostic));
     }
 
-    internal static void ValidateActive(CaptureSource source, HdrVideoFormat format, CaptureColor color)
+    internal static void ValidateActive(CaptureSource source, HdrVideoFormat format, CaptureColor color,
+        bool selectedTiming = false)
     {
         if (format.Hdr10 && (source.IsWindow || !color.Hdr))
-            throw new IOException("Source HDR state changed during native HDR10 sharing. Stop and restart sharing to renegotiate color.");
+        {
+            const string detail = "Source HDR state changed during native HDR10 sharing. Stop and restart sharing to renegotiate color.";
+            if (selectedTiming) throw new VideoSyncEncoderException(detail);
+            throw new IOException(detail);
+        }
     }
 }

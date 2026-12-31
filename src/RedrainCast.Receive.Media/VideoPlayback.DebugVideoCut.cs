@@ -5,8 +5,6 @@ namespace RedrainCast.Receive.Media;
 
 public sealed partial class VideoPlayback : IDebugVideoCutPlayback
 {
-    public RedrainCast.Protocol.OptionalFeatureCapabilities OptionalFeatures =>
-        RedrainCast.Protocol.DiagnosticFeatureIds.VideoDropPoints;
     private DebugVideoCut? videoCut;
     private volatile bool diagnosticOutputSuppressed;
 
