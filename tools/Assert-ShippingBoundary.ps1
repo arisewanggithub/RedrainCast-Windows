@@ -1,12 +1,12 @@
 param([Parameter(Mandatory = $true)][string]$PublishedDirectory)
 $ErrorActionPreference = 'Stop'
 $removedMembers = @{
-    'RedrainCast.App.dll' = @('RecordingLaunch', 'CaptureCadenceGate', 'RunRecordingSelfTestAsync', 'RunSenderCadenceSelfTestAsync', 'RunFfmpegSelfTestAsync')
-    'RedrainCast.Receive.Core.dll' = @('ReceivedRecording', 'ReceivedRecordingOptions', 'RecordingArchive')
-    'RedrainCast.Send.Core.dll' = @('CaptureCadenceAnalysis')
+    'RedrainCast.App.dll' = @('RecordingLaunch', 'CaptureCadenceGate', 'RunRecordingSelfTestAsync', 'RunSenderCadenceSelfTestAsync', 'RunFfmpegSelfTestAsync', 'ReconcileLiveTelemetryAsync')
+    'RedrainCast.Receive.Core.dll' = @('ReceivedRecording', 'ReceivedRecordingOptions', 'RecordingArchive', 'LiveSummaryReceiverLane', 'ReceiverLiveDiagnosticProtocol', 'SetVideoCut')
+    'RedrainCast.Send.Core.dll' = @('CaptureCadenceAnalysis', 'LiveTelemetryListener', 'LiveTelemetryRegistry', 'LiveDiagnosticListener', 'LiveDiagnosticProxyClient', 'SenderLiveDiagnosticBridge', 'SenderLiveAuthority')
     'RedrainCast.Send.Media.dll' = @('FfmpegVideoSource', 'CreateCadenceSource', 'VerifyEmptyOutputModel')
     'RedrainCast.Receive.Media.dll' = @('OutputThreadProbe')
-    'RedrainCast.Protocol.dll' = @('ThreadTiming', 'IThreadTimingSource', 'RecordOutputBoundary')
+    'RedrainCast.Protocol.dll' = @('ThreadTiming', 'IThreadTimingSource', 'RecordOutputBoundary', 'DiagnosticProxyProtocol', 'LiveDiagnosticRecordWire')
 }
 foreach ($assembly in $removedMembers.Keys) {
     foreach ($file in @(Get-ChildItem -LiteralPath $PublishedDirectory -Recurse -File -Filter $assembly)) {

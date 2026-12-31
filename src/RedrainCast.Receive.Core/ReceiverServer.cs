@@ -31,7 +31,6 @@ public sealed class ReceiverServer : IAsyncDisposable
     private readonly HashSet<Connection> retiringConnections = [];
     private readonly Action<ReceiverNotice> notify;
     private readonly Func<IDisposable?>? acquireSession;
-    private readonly ILiveSummaryReceiverListener? liveSummaryListener;
     private readonly bool enableSessionTelemetry;
     private readonly int protocolVersion;
     private readonly DirectTelemetryObserver? directTelemetryObserver;
@@ -54,18 +53,18 @@ public sealed class ReceiverServer : IAsyncDisposable
 
     public ReceiverServer(string name, IPlaybackFactory factory, Action<ReceiverNotice> notify,
         int port = 0, IPAddress? bindAddress = null, Func<IDisposable?>? acquireSession = null, string? instanceId = null,
-        ILiveSummaryReceiverListener? liveSummaryListener = null, bool enableSessionTelemetry = true,
+        bool enableSessionTelemetry = true,
         DirectTelemetryObserver? directTelemetryObserver = null, bool preferDefaultPort = false,
         ReceiverClockTestDiagnostics? clockTestDiagnostics = null)
         : this(Wire.Version, name, factory, notify, port, bindAddress, acquireSession, instanceId,
-            liveSummaryListener, enableSessionTelemetry, directTelemetryObserver, preferDefaultPort,
+            enableSessionTelemetry, directTelemetryObserver, preferDefaultPort,
             clockTestDiagnostics: clockTestDiagnostics)
     {
     }
 
     internal ReceiverServer(int protocolVersion, string name, IPlaybackFactory factory, Action<ReceiverNotice> notify,
         int port = 0, IPAddress? bindAddress = null, Func<IDisposable?>? acquireSession = null, string? instanceId = null,
-        ILiveSummaryReceiverListener? liveSummaryListener = null, bool enableSessionTelemetry = true,
+        bool enableSessionTelemetry = true,
         DirectTelemetryObserver? directTelemetryObserver = null, bool preferDefaultPort = false,
         int preferredPort = PreferredPort, ReceiverClockTestDiagnostics? clockTestDiagnostics = null)
     {
@@ -85,7 +84,6 @@ public sealed class ReceiverServer : IAsyncDisposable
         this.factory = factory;
         this.notify = notify;
         this.acquireSession = acquireSession;
-        this.liveSummaryListener = liveSummaryListener;
         this.enableSessionTelemetry = enableSessionTelemetry;
         this.directTelemetryObserver = directTelemetryObserver;
         this.clockTestDiagnostics = clockTestDiagnostics;
@@ -116,10 +114,6 @@ public sealed class ReceiverServer : IAsyncDisposable
         }
         catch { candidate.Stop(); throw; }
     }
-
-    private static IPEndPoint NormalizeEndpoint(IPEndPoint endpoint) =>
-        endpoint.Address.IsIPv4MappedToIPv6
-            ? new(endpoint.Address.MapToIPv4(), endpoint.Port) : endpoint;
 
     public int Port
     {
@@ -179,15 +173,6 @@ public sealed class ReceiverServer : IAsyncDisposable
     public DebugVideoCutSnapshot SetVideoCut(DebugVideoCutSnapshot expected, DebugVideoCutMode mode, int leaseMs = 15000)
     {
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
-        var supported = factory.OptionalFeatures;
-        if (mode != DebugVideoCutMode.Normal && !(mode switch
-        {
-            DebugVideoCutMode.ReceiveDrop => supported.Supports(DiagnosticFeatureIds.ReceiveDrop),
-            DebugVideoCutMode.QueueDrop => supported.Supports(DiagnosticFeatureIds.QueueDrop),
-            DebugVideoCutMode.DecodeDrop => supported.Supports(DiagnosticFeatureIds.DecodeDrop),
-            _ => false
-        }))
-            throw new NotSupportedException("This receiver does not support the requested diagnostic drop point.");
         Connection? connection;
         lock (gate) connection = active;
         return connection?.SetVideoCut(expected, mode, leaseMs) ??
@@ -324,79 +309,6 @@ public sealed class ReceiverServer : IAsyncDisposable
 
             active = connection;
             return true;
-        }
-    }
-
-    /// <summary>
-    /// State-only seam for a separately authorized probe responder after its own bounded parsing,
-    /// dual-bucket admission and interface/policy checks. This method sends no probe response.
-    /// </summary>
-    public LiveSummaryProbeAdmission RegisterLiveSummaryProbe(IPEndPoint clientEndpoint,
-        IPEndPoint serverEndpoint, string nonce)
-    {
-        lock (gate)
-        {
-            var matches = connections.Where(connection => connection.LiveTupleMatches(clientEndpoint, serverEndpoint))
-                .Take(2).ToArray();
-            if (matches.Length != 1) return LiveSummaryProbeAdmission.Unavailable;
-            var connection = matches[0];
-            var result = LiveSummaryProbeAdmission.Unavailable;
-            WithLiveBinding(connection, ready =>
-                result = connection.liveSummary.Register(nonce, ready, Environment.TickCount64));
-            return result;
-        }
-    }
-
-    /// <summary>
-    /// State-only admission for an already-ready separate live listener. Its caller owns the
-    /// diagnostic socket, bounded framing, ACK/ATTACH deadlines and diagnostic-only cleanup.
-    /// </summary>
-    public LiveSummaryLaneAdmission ReserveLiveSummaryLane(Packet hello, IPEndPoint localEndpoint,
-        IPAddress remoteAddress, LiveSummaryDiagnosticConnection connection,
-        out LiveSummaryReceiverLane.Reservation? reservation)
-    {
-        ArgumentNullException.ThrowIfNull(connection);
-        lock (gate)
-        {
-            reservation = null;
-            var target = active;
-            if (target is null || !target.LiveSessionMatches(hello.Session) ||
-                !target.LiveOwnerCurrent || !remoteAddress.Equals(target.remoteEndpoint.Address) ||
-                !localEndpoint.Address.Equals(target.localEndpoint.Address))
-                return LiveSummaryLaneAdmission.SessionEnded;
-            var result = LiveSummaryLaneAdmission.SessionEnded;
-            LiveSummaryReceiverLane.Reservation? admitted = null;
-            WithLiveBinding(target, ready =>
-            {
-                if (localEndpoint.Port == ready.Port)
-                    result = target.ReserveLiveLane(hello, connection, ready, out admitted);
-            });
-            reservation = admitted;
-            return result;
-        }
-    }
-
-    private void WithLiveBinding(Connection connection, Action<LiveSummaryReceiverBinding> admission)
-    {
-        if (liveSummaryListener is null || stopped || !connection.LiveOwnerCurrent ||
-            connection.localEndpoint.AddressFamily != AddressFamily.InterNetwork ||
-            connection.remoteEndpoint.AddressFamily != AddressFamily.InterNetwork) return;
-        try
-        {
-            var invoked = false;
-            liveSummaryListener.TryWithReadyBinding(connection.localEndpoint.Address, ready =>
-            {
-                if (invoked) { connection.liveSummary.Close(); return; }
-                invoked = true;
-                if (ready.Valid && ready.Port != connection.localEndpoint.Port) admission(ready);
-                else connection.liveSummary.Close();
-            });
-            if (!invoked) connection.liveSummary.Close();
-        }
-        catch (Exception error) when (error is IOException or InvalidOperationException)
-        {
-            connection.liveSummary.Close();
-            notify(new("Live diagnostics unavailable", $"code=INTERNAL; type={error.GetType().Name}"));
         }
     }
 
@@ -551,20 +463,6 @@ public sealed class ReceiverServer : IAsyncDisposable
         private readonly ReceiverTelemetryCollector telemetry;
         private readonly ReceiverTelemetryPublication telemetryPublication;
         private readonly ReceiverTelemetryRetirementFence retirementFence = new();
-        public readonly LiveSummaryReceiverLane liveSummary = new();
-        public readonly IPEndPoint localEndpoint, remoteEndpoint;
-        private bool liveSummaryAckPending, liveSummaryAckWriting;
-        public bool LiveOwnerCurrent => !disposed && !cancellation.IsCancellationRequested &&
-            Volatile.Read(ref stopping) == 0 && mediaTrack == 0;
-        public bool LiveTupleMatches(IPEndPoint remote, IPEndPoint local) => LiveOwnerCurrent &&
-            local.Address.AddressFamily == AddressFamily.InterNetwork &&
-            remote.Address.AddressFamily == AddressFamily.InterNetwork &&
-            remoteEndpoint.Equals(remote) && localEndpoint.Equals(local);
-        public bool LiveSessionMatches(long value) => accepted && value == session;
-        public LiveSummaryLaneAdmission ReserveLiveLane(Packet hello, LiveSummaryDiagnosticConnection connection,
-            LiveSummaryReceiverBinding ready,
-            out LiveSummaryReceiverLane.Reservation? reservation) =>
-            liveSummary.Reserve(hello, mediaToken, connection, ready, Environment.TickCount64, out reservation);
         private readonly object nativeRetirementGate = new();
         private readonly SemaphoreSlim terminalWriter = new(1, 1);
         private readonly TaskCompletionSource startupSettled = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -620,10 +518,12 @@ public sealed class ReceiverServer : IAsyncDisposable
         public bool ResourcesDisposed => Volatile.Read(ref resourcesDisposed);
         public ReceiverRecoveryState? RecoveryState => (Volatile.Read(ref playbackForMedia) as RecoveryPlayback)?.State;
 #if DEBUG
-        public DebugVideoCutSnapshot? VideoCutSnapshot => LiveOwnerCurrent
+        private bool VideoCutOwnerCurrent => !disposed && !cancellation.IsCancellationRequested &&
+            Volatile.Read(ref stopping) == 0 && mediaTrack == 0;
+        public DebugVideoCutSnapshot? VideoCutSnapshot => VideoCutOwnerCurrent
             ? (Volatile.Read(ref playbackForMedia) as RecoveryPlayback)?.VideoCutSnapshot : null;
         public DebugVideoCutSnapshot? SetVideoCut(DebugVideoCutSnapshot expected, DebugVideoCutMode mode, int leaseMs) =>
-            LiveOwnerCurrent
+            VideoCutOwnerCurrent
                 ? (Volatile.Read(ref playbackForMedia) as RecoveryPlayback)?.SetVideoCut(expected, mode, leaseMs)
                 : throw new InvalidOperationException("The receiver session is stopping or retired.");
 #endif
@@ -652,8 +552,6 @@ public sealed class ReceiverServer : IAsyncDisposable
                 directWriteOperations = new(producers.Fail);
                 directWriteRoots = new(producers.Fail);
             }
-            localEndpoint = NormalizeEndpoint((IPEndPoint)client.Client.LocalEndPoint!);
-            remoteEndpoint = NormalizeEndpoint((IPEndPoint)client.Client.RemoteEndPoint!);
             stream = client.GetStream();
             input = new(stream);
             cancellation = CancellationTokenSource.CreateLinkedTokenSource(owner.lifetime.Token);
@@ -857,8 +755,6 @@ public sealed class ReceiverServer : IAsyncDisposable
                 {
                     Task Start()
                     {
-                        if (liveSummaryAckPending && packet.Type == PacketType.Hello && packet.Session == 0)
-                            packet = FenceLiveHello(packet);
                         // Serialize frame start with terminal admission, not with frame completion.
                         lock (controlStartGate)
                         {
@@ -870,15 +766,6 @@ public sealed class ReceiverServer : IAsyncDisposable
                     }
                     await (recovery is null ? Start() : recovery.StartControlWrite(packet, Start, timeout.Token));
                     ObserveHandshakeWrite(packet);
-                    if (liveSummaryAckWriting && packet.Type == PacketType.Hello && packet.Session == 0)
-                    {
-                        var completed = false;
-                        lock (owner.gate)
-                            owner.WithLiveBinding(this, ready =>
-                                completed = liveSummary.CompleteAck(ready, Environment.TickCount64));
-                        liveSummaryAckWriting = false;
-                        if (!completed) liveSummary.Close();
-                    }
                 }
                 catch when (!started) { throw; }
                 catch (OperationCanceledException error) when (!cancellation.IsCancellationRequested)
@@ -911,23 +798,6 @@ public sealed class ReceiverServer : IAsyncDisposable
                 throw;
             }
             finally { if (acquired) telemetryWriter.Release(); }
-        }
-
-        private Packet FenceLiveHello(Packet packet)
-        {
-            int? port = null;
-            lock (owner.gate)
-                owner.WithLiveBinding(this, ready => port = liveSummary.AckPort(ready, Environment.TickCount64));
-            liveSummaryAckPending = false;
-            if (port is not null)
-            {
-                liveSummaryAckWriting = true;
-                return packet;
-            }
-            liveSummary.Close();
-            var body = System.Text.Json.Nodes.JsonNode.Parse(packet.Payload)!.AsObject();
-            body.Remove("liveSummary");
-            return Packet.Control(PacketType.Hello, 0, body);
         }
 
         private async Task<Packet> ReadAsync(CancellationToken token,
@@ -1008,7 +878,6 @@ public sealed class ReceiverServer : IAsyncDisposable
                 if (JsonObject.Text(json, "role") == "media")
                 {
                     mediaConnection = true;
-                    liveSummary.Close();
                     session = hello.Session;
                     var target = AttachMedia(hello);
                     if (target.playbackForMedia is { AffineMediaReaders: true } mediaPlayback)
@@ -1102,19 +971,6 @@ public sealed class ReceiverServer : IAsyncDisposable
                 catch (FormatException error) { throw new ProtocolException(error.Message); }
                 telemetryOffered &= owner.enableSessionTelemetry;
                 if (telemetryOffered) response["sessionTelemetry"] = SessionTelemetryV2.Capability();
-                lock (owner.gate)
-                {
-                    int? livePort = null;
-                    owner.WithLiveBinding(this, ready =>
-                        livePort = liveSummary.CompleteHello(json, ready, Environment.TickCount64));
-                    if (livePort is { } port)
-                    {
-                        response["liveSummary"] = JsonData.Object(("version", 1), ("port", port));
-                        liveSummaryAckPending = true;
-                    }
-                    else
-                        _ = liveSummary.CompleteHello(json, null, Environment.TickCount64);
-                }
                 if (owner.directTelemetryProjection is { } projection)
                 {
                     if (projection.Project(() =>
@@ -1280,7 +1136,6 @@ public sealed class ReceiverServer : IAsyncDisposable
                             controlLatency.Valid(Environment.TickCount64, JsonObject.Number(packet.Object(), "nonce"));
                             break;
                         case PacketType.Stop:
-                            liveSummary.Close();
                             var reason = JsonObject.Text(packet.Object(), "reason", 1024);
                             peerTerminal.TrySetResult();
                             lock (controlStartGate)
@@ -1388,7 +1243,6 @@ public sealed class ReceiverServer : IAsyncDisposable
             }
             finally
             {
-                liveSummary.Close();
                 lock (controlStartGate) Interlocked.Exchange(ref stopping, 1);
                 startupSettled.TrySetResult();
                 _ = telemetryPublication.Stop();
@@ -1682,7 +1536,6 @@ public sealed class ReceiverServer : IAsyncDisposable
                 owner.notify(new("Failure during stop", error.Message));
                 return false;
             }
-            liveSummary.Close();
             peerTerminal.TrySetResult();
             if (!telemetryNegotiated) _ = playbackCancellation.CancelAsync();
             if (accepted && telemetryNegotiated)
@@ -2183,7 +2036,6 @@ public sealed class ReceiverServer : IAsyncDisposable
 
         public async Task StopAsync(string reason)
         {
-            liveSummary.Close();
             lock (client)
             {
                 if (disposed || ended.Task.IsCompleted) return;
@@ -2229,7 +2081,6 @@ public sealed class ReceiverServer : IAsyncDisposable
 
         public void Abort()
         {
-            liveSummary.Close();
             // Media retirement acquires the server gate; never nest it inside the client lock.
             RetireMedia();
             lock (client)
@@ -2242,7 +2093,6 @@ public sealed class ReceiverServer : IAsyncDisposable
 
         public void Dispose()
         {
-            liveSummary.Close();
             Task workers;
             lock (client)
             {

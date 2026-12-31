@@ -1,8 +1,8 @@
 using System.Buffers.Binary;
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using RedrainCast.Protocol;
 using RedrainCast.Send.Core;
 using Xunit;
 
@@ -10,25 +10,6 @@ namespace RedrainCast.Send.Tests;
 
 public sealed class ProtocolTests
 {
-    [Fact]
-    public async Task PreparedDiagnosticStatusIsOneExactValidatedFrame()
-    {
-        var payload = """{"state":"live-diagnostic-request","message":"metadata","run":"a","requestId":"q1","after":"0","sequence":null,"offset":0}"""u8.ToArray();
-        var original = payload.ToArray();
-        var frame = Wire.PrepareDiagnosticStatusFrame(93, payload);
-        payload[0] = 0;
-        using var expected = new MemoryStream();
-        await Wire.WriteAsync(expected, new Message(MessageType.Status, 93, 0, 0, -1, 0, original), default);
-        Assert.Equal(expected.ToArray(), frame);
-        using var input = new MemoryStream(frame);
-        var decoded = await Wire.ReadAsync(input, default);
-        Assert.Equal(93, decoded.Session);
-        Assert.Equal(original, decoded.Payload);
-        Assert.Throws<ProtocolException>(() => Wire.PrepareDiagnosticStatusFrame(0, original));
-        Assert.Throws<ProtocolException>(() => Wire.PrepareDiagnosticStatusFrame(93, "{invalid"u8));
-        Assert.Throws<ProtocolException>(() => Wire.PrepareDiagnosticStatusFrame(93, new byte[65_537]));
-    }
-
     [Fact]
     public async Task ArchivalV3FrameLayoutRoundTripsWithCurrentV4Header()
     {
@@ -67,78 +48,26 @@ public sealed class ProtocolTests
         Assert.Throws<ProtocolException>(() => StrictJson.Parse([123, 34, 97, 34, 58, 34, 255, 34, 125]));
 
     [Theory]
-    [InlineData(MessageType.Hello, "1.0")]
-    [InlineData(MessageType.Hello, "1e0")]
-    [InlineData(MessageType.SessionAccept, "1.0")]
-    [InlineData(MessageType.SessionAccept, "1e0")]
-    public async Task InboundOptionalFloatFlagsSurviveReparseButDoNotSelectRich(MessageType type, string number)
-    {
-        var json = $$"""{"sessionTelemetry":{"version":2,"intervalMs":1000,"maxBatchBytes":8192},"liveDiagnostics":{{number}},"liveDiagnosticTail":{{number}}}""";
-        var bytes = Encoding.UTF8.GetBytes(json);
-        using var wire = RawControl(type, bytes);
-        var packet = await Wire.ReadAsync(wire, default);
-        Assert.Equal(bytes, packet.Payload);
-        Assert.Equal(number, packet.Json().GetProperty("liveDiagnostics").GetRawText());
-        Assert.Equal(number, packet.Json().GetProperty("liveDiagnosticTail").GetRawText());
-
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        try
-        {
-            using var client = new TcpClient();
-            await client.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port);
-            using var peer = await listener.AcceptTcpClientAsync();
-            var supported = StrictJson.Parse("""{"sessionTelemetry":{"version":2,"intervalMs":1000,"maxBatchBytes":8192},"liveDiagnostics":1}"""u8);
-            var hello = RecoverySender.VerifiedLiveDiagnosticsHello.Verify(supported, supported, 93,
-                client.GetStream(), LiveRecordStartCoverage.Late, () => 0);
-            Assert.NotNull(hello);
-            if (type == MessageType.Hello)
-                Assert.Null(RecoverySender.VerifiedLiveDiagnosticsHello.Verify(supported, packet.Json(), 93,
-                    client.GetStream(), LiveRecordStartCoverage.Late, () => 0));
-            Assert.False(RecoverySender.ValidateLiveDiagnosticsAcceptance(packet.Json(), hello, true));
-
-            using var outbound = new MemoryStream();
-            await Assert.ThrowsAsync<ProtocolException>(async () => await Wire.WriteAsync(outbound, packet, default));
-            Assert.Equal(0, outbound.Length);
-        }
-        finally { listener.Stop(); }
-    }
-
-    [Fact]
-    public async Task InboundMarkerDoesNotChangeMessageEqualityOrCloning()
-    {
-        var bytes = """{"liveDiagnostics":1.0}"""u8.ToArray();
-        using var wire = RawControl(MessageType.Hello, bytes);
-        var inbound = await Wire.ReadAsync(wire, default);
-        var ordinary = new Message(inbound.Type, inbound.Session, inbound.Track, inbound.Generation,
-            inbound.PtsUs, inbound.Flags, inbound.Payload);
-        Assert.Equal(ordinary, inbound);
-        Assert.Equal(ordinary.GetHashCode(), inbound.GetHashCode());
-        Assert.NotEqual(ordinary, ordinary with { Payload = ordinary.Payload.ToArray() });
-        Assert.NotEqual(ordinary, ordinary with { Session = 1 });
-
-        var clone = inbound with { Session = 1 };
-        Assert.Equal("1.0", clone.Json().GetProperty("liveDiagnostics").GetRawText());
-        Assert.Throws<ProtocolException>(() => ordinary.Json());
-        using var outbound = new MemoryStream();
-        await Assert.ThrowsAsync<ProtocolException>(async () => await Wire.WriteAsync(outbound, clone, default));
-    }
-
-    [Theory]
     [InlineData(MessageType.Hello, """{"other":1.0}""")]
-    [InlineData(MessageType.Hello, """{"liveDiagnostics":{"nested":1.0}}""")]
-    [InlineData(MessageType.Hello, """{"liveDiagnostics":[1.0]}""")]
-    [InlineData(MessageType.Hello, """{"liveDiagnostics":2147483648}""")]
-    [InlineData(MessageType.Hello, """{"liveDiagnostics":1e999}""")]
-    [InlineData(MessageType.Hello, """{"liveDiagnostics":1.0,"liveDiagnostics":1}""")]
-    [InlineData(MessageType.Hello, """{"sessionTelemetry":{"version":1.0},"liveDiagnostics":1.0}""")]
-    [InlineData(MessageType.SessionAccept, """{"liveDiagnostics":1.0,"tracks":[1.0]}""")]
-    [InlineData(MessageType.SessionRequest, """{"liveDiagnostics":1.0}""")]
-    [InlineData(MessageType.Status, """{"liveDiagnosticTail":1e0}""")]
-    public async Task OtherNumericAndJsonRulesRemainStrict(MessageType type, string json)
+    [InlineData(MessageType.Hello, """{"liveDiagnostics":1.0}""")]
+    [InlineData(MessageType.SessionAccept, """{"liveDiagnosticTail":1e0}""")]
+    [InlineData(MessageType.Hello, """{"uncappedFps":true,"uncappedFps":false}""")]
+    [InlineData(MessageType.Hello, """{"sessionTelemetry":{"version":2.0,"intervalMs":1000,"maxBatchBytes":8192}}""")]
+    [InlineData(MessageType.SessionAccept, """{"tracks":[1.0]}""")]
+    public async Task InboundControlUsesStrictJsonWithoutDiagnosticExceptions(MessageType type, string json)
     {
         using var wire = RawControl(type, Encoding.UTF8.GetBytes(json));
         await Assert.ThrowsAsync<ProtocolException>(async () => await Wire.ReadAsync(wire, default));
+    }
+
+    [Theory]
+    [InlineData(MessageType.Hello)]
+    [InlineData(MessageType.SessionAccept)]
+    public async Task InboundHandshakeStillCarriesSessionTelemetry(MessageType type)
+    {
+        using var wire = RawControl(type, """{"sessionTelemetry":{"version":2,"intervalMs":1000,"maxBatchBytes":8192}}"""u8.ToArray());
+        var packet = await Wire.ReadAsync(wire, default);
+        Assert.True(SessionTelemetryV2.Negotiated(packet.Json()));
     }
 
     private static MemoryStream RawControl(MessageType type, byte[] payload)

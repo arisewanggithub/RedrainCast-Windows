@@ -369,7 +369,7 @@ public sealed class RecoverySenderV4LaneTests
         Set(audio, "ReadyIncarnation", 1);
         Set(audio, "ReadyGeneration", 1u);
         Set(audio, "Phase", Enum.Parse(Get<Enum>(audio, "Phase").GetType(), "Active"));
-        var reader = InvokeTask(sender, "ReadControlsCoreAsync", (object?)null);
+        var reader = InvokeTask(sender, "ReadControlsOwnedAsync");
         Task? heartbeat = null, writer = null;
         using var attempt = new CancellationTokenSource();
         try
@@ -1026,7 +1026,7 @@ public sealed class RecoverySenderV4LaneTests
         Set(video, "SentKey", 123L);
         Get<RecoveryDeadline>(video, "Deadline").Begin(Environment.TickCount64 - 10_000);
         var reader = InvokeTask(sender, "Monitor",
-            InvokeTask(sender, "ReadControlsCoreAsync", (object?)null), "PROTOCOL");
+            InvokeTask(sender, "ReadControlsOwnedAsync"), "PROTOCOL");
         await Wire.WriteAsync(sockets.Remote, Message.Control(MessageType.Status, 19,
             new { state = StreamRecovery.Key, message = "bad proof", track = 1,
                 incarnation = 1, generation = 1, keyPtsUs = "124" }), limit.Token);
@@ -1062,7 +1062,7 @@ public sealed class RecoverySenderV4LaneTests
         var proof = JsonNode.Parse(track == 1 ? AndroidFixedKeyStatus : AndroidFixedAudioCompleteStatus)!.AsObject();
         Assert.True(proof.Remove(field));
         var reader = InvokeTask(sender, "Monitor",
-            InvokeTask(sender, "ReadControlsCoreAsync", (object?)null), "PROTOCOL");
+            InvokeTask(sender, "ReadControlsOwnedAsync"), "PROTOCOL");
         try
         {
             await Wire.WriteAsync(sockets.Remote, Message.Control(MessageType.Status, 19, proof), limit.Token);
@@ -1099,7 +1099,7 @@ public sealed class RecoverySenderV4LaneTests
         var proof = JsonNode.Parse(AndroidFixedKeyStatus)!.AsObject();
         proof["message"] = new string('x', length);
         var reader = InvokeTask(sender, "Monitor",
-            InvokeTask(sender, "ReadControlsCoreAsync", (object?)null), "PROTOCOL");
+            InvokeTask(sender, "ReadControlsOwnedAsync"), "PROTOCOL");
         try
         {
             await Wire.WriteAsync(sockets.Remote, Message.Control(MessageType.Status, 19, proof), limit.Token);
@@ -1169,7 +1169,7 @@ public sealed class RecoverySenderV4LaneTests
             Set(recovery, "SentKey", pts);
         }
         var reader = InvokeTask(sender, "Monitor",
-            InvokeTask(sender, "ReadControlsCoreAsync", (object?)null), "PROTOCOL");
+            InvokeTask(sender, "ReadControlsOwnedAsync"), "PROTOCOL");
         try
         {
             if (track == 1 && state == StreamRecovery.Complete)
@@ -1532,7 +1532,7 @@ public sealed class RecoverySenderV4LaneTests
         Set(recovery, "Incarnation", 1);
         Set(recovery, "AnnouncedIncarnation", 1);
         Set(recovery, "Announced", 1u);
-        var reader = InvokeTask(sender, "ReadControlsCoreAsync", (object?)null);
+        var reader = InvokeTask(sender, "ReadControlsOwnedAsync");
         Task? capture = null;
         try
         {
@@ -1853,7 +1853,7 @@ public sealed class RecoverySenderV4LaneTests
             Assert.False(Get<CancellationTokenSource>(sender, "videoLifetime").IsCancellationRequested);
             Assert.False(Get<TaskCompletionSource>(sender, "finished").Task.IsCompleted);
             Assert.False(listener.Pending());
-            reader = InvokeTask(sender, "ReadControlsCoreAsync", (object?)null);
+            reader = InvokeTask(sender, "ReadControlsOwnedAsync");
             await Wire.WriteAsync(controls.Remote, Message.Control(MessageType.Ping, 19, new { nonce = 42 }), limit.Token);
             Assert.Equal(MessageType.Pong, (await Wire.ReadAsync(controls.Remote, limit.Token)).Type);
             EnqueueTracked(sender, new(MessageType.VideoFrame, 19, 1, 1, 8_000_000, 1, [1, 2, 3]));
@@ -1999,7 +1999,7 @@ public sealed class RecoverySenderV4LaneTests
             Assert.Equal("TIMEOUT", StrictJson.String(failureMessage.Json(), "code", 80));
             Assert.Equal(2, StrictJson.Integer(failureMessage.Json(), "track"));
             Assert.False(StrictJson.Boolean(failureMessage.Json(), "fatal"));
-            reader = InvokeTask(sender, "ReadControlsCoreAsync", (object?)null);
+            reader = InvokeTask(sender, "ReadControlsOwnedAsync");
             await Wire.WriteAsync(controls.Remote, Message.Control(MessageType.Ping, 19, new { nonce = 42 }), limit.Token);
             Assert.Equal(MessageType.Pong, (await Wire.ReadAsync(controls.Remote, limit.Token)).Type);
             EnqueueTracked(sender, new(MessageType.VideoFrame, 19, 1, 1, 8_000_000, 1, [1, 2, 3]));
@@ -2139,7 +2139,7 @@ public sealed class RecoverySenderV4LaneTests
             Assert.Equal("TIMEOUT", StrictJson.String(notification.Json(), "code", 80));
             Assert.Equal(2, StrictJson.Integer(notification.Json(), "track"));
             Assert.False(StrictJson.Boolean(notification.Json(), "fatal"));
-            reader = InvokeTask(sender, "ReadControlsCoreAsync", (object?)null);
+            reader = InvokeTask(sender, "ReadControlsOwnedAsync");
             await Wire.WriteAsync(controls.Remote, Message.Control(MessageType.Ping, 19, new { nonce = 42 }), limit.Token);
             Assert.Equal(MessageType.Pong, (await Wire.ReadAsync(controls.Remote, limit.Token)).Type);
             EnqueueTracked(sender, new(MessageType.VideoFrame, 19, 1, 1, 8_000_000, 1, [1, 2, 3]));
@@ -2202,7 +2202,7 @@ public sealed class RecoverySenderV4LaneTests
         Set(sender, "recoveryNow", (Func<long>)(() => Volatile.Read(ref now)));
         var attached = InvokeTask(sender, "RunAttachedLaneAsync", 2u, 2, sockets.LocalClient, delayed, attempt);
         Task? monitored = outcome == "write-failure" ? null : InvokeTask(sender, "Monitor", attached, "PROTOCOL");
-        var reader = InvokeTask(sender, "ReadControlsCoreAsync", (object?)null);
+        var reader = InvokeTask(sender, "ReadControlsOwnedAsync");
         Task? writer = null;
         try
         {
@@ -2497,7 +2497,7 @@ public sealed class RecoverySenderV4LaneTests
         var attached = InvokeTask(sender, "RunAttachedLaneAsync", 2u, incarnation,
             sockets.LocalClient, injected ? faultable : sockets.Local, attempt);
         var monitored = InvokeTask(sender, "Monitor", attached, "PROTOCOL");
-        var reader = InvokeTask(sender, "ReadControlsCoreAsync", (object?)null);
+        var reader = InvokeTask(sender, "ReadControlsOwnedAsync");
         var audioRead = sockets.Remote.ReadAsync(new byte[1], limit.Token).AsTask();
         var permission = Get<TaskCompletionSource>(sender, "laneRetirementAllowed");
         try

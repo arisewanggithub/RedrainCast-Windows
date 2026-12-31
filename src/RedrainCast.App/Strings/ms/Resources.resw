@@ -230,14 +230,6 @@ Pratonton langsung adalah setempat dan hanya berjalan semasa pemilih ini dibuka.
 Bendera ketidaklengkapan penerima (0 = lengkap): {1}
 Pengguguran pengekalan: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Tiada kegagalan tempatan disimpan</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>Benarkan telemetri langsung jauh</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>Tanpa penyulitan dan pengesahan. Sesiapa yang dapat menghubungi PC ini boleh membaca telemetri langsung. Gunakan rangkaian dipercayai sahaja dan jangan majukan port. Nilai daripada peranti lain tidak dipercayai.</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Alamat telemetri langsung: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>Tidak tersedia atau dimatikan</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Benarkan telemetri langsung jauh dan rekod diagnostik</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Rekod sesi, pemulihan dan masa berstruktur belum tersedia. Jika disokong kemudian, kebenaran ini membolehkan mana-mana peranti yang boleh menyambung membacanya tanpa pengesahan atau penyulitan.</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Benarkan rekod diagnostik apabila tersedia</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Simpan untuk mengekalkan kebenaran ini. Rekod diagnostik belum tersedia.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Kodek audio</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Pilih PCM atau Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Segerakkan video kepada audio</value></data>

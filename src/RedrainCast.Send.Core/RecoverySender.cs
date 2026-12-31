@@ -2,8 +2,6 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
-using System.Text.Json.Nodes;
-using System.Threading.Channels;
 using RedrainCast.Protocol;
 using LaneMonitor = System.Threading.Monitor;
 
@@ -43,18 +41,9 @@ internal sealed class RecoverySender
     private readonly NetworkStream control;
     private readonly SenderLocalTelemetry? telemetry;
     private readonly Action? ownerRetired;
-    private Action? retireDiagnostics;
-    private SenderLiveDiagnosticBridge? liveDiagnosticBridge;
-    private VerifiedLiveDiagnosticsHello? liveDiagnosticsHello;
-    private bool liveDiagnosticsNegotiated;
-    private Task? liveDiagnosticWorker;
     private DirectTelemetryObserver? directObserver;
     private long directConnectionOrdinal;
     internal SenderPostAdmissionObservation? IntakeObservation { get; private set; }
-    private LiveDiagnosticCollector? pairedDiagnostics;
-    private LiveDiagnosticCollector.Claim? pairedClaim;
-    private long pairedSetupDeadlineNs;
-    private long pairedTerminalPhaseDeadlineNs;
     private long writeOperation;
     private readonly CancellationTokenSource transport = new(), media = new(), laneWrites = new();
     private byte[]? configuration;
@@ -207,149 +196,6 @@ internal sealed class RecoverySender
             timing.Describe(count, bytes, headPts, tailPts, now);
     }
 
-    internal sealed class VerifiedLiveDiagnosticsHello
-    {
-        private sealed record EndpointIdentity(IPAddress LocalAddress, int LocalPort,
-            IPAddress RemoteAddress, int RemotePort);
-        private readonly long session;
-        private readonly NetworkStream control;
-        private readonly Socket? socket;
-        private readonly TcpClient? connectedClient;
-        private readonly EndpointIdentity? endpoints;
-        internal SenderLiveDiagnosticBridge Bridge { get; }
-
-        private VerifiedLiveDiagnosticsHello(long session, NetworkStream control,
-            LiveRecordStartCoverage coverage, Func<long> monotonicNanoseconds, TcpClient? connectedClient,
-            Socket? socket, EndpointIdentity? endpoints)
-        {
-            this.session = session;
-            this.control = control;
-            this.socket = socket;
-            this.connectedClient = connectedClient;
-            this.endpoints = endpoints;
-            Bridge = new SenderLiveDiagnosticBridge(session, true, coverage, monotonicNanoseconds);
-        }
-
-        internal static VerifiedLiveDiagnosticsHello? Verify(JsonElement offered, JsonElement echoed,
-            long session, NetworkStream control, LiveRecordStartCoverage coverage, Func<long> monotonicNanoseconds,
-            TcpClient? connectedClient = null)
-        {
-            if (session <= 0) throw new ArgumentOutOfRangeException(nameof(session));
-            ArgumentNullException.ThrowIfNull(control);
-            try
-            {
-                Socket? socket = null;
-                EndpointIdentity? endpoints = null;
-                if (connectedClient is not null)
-                {
-                    if (!ReferenceEquals(connectedClient.GetStream(), control)) return null;
-                    socket = connectedClient.Client;
-                    if (!TryEndpoints(socket, out endpoints)) return null;
-                }
-                var offeredTelemetry = SessionTelemetryV2.Negotiated(offered);
-                var echoedTelemetry = SessionTelemetryV2.Negotiated(echoed);
-                if (echoedTelemetry && !offeredTelemetry)
-                    throw new ProtocolException("Unsolicited receiver telemetry acknowledgement.");
-                var offeredLive = ReadLiveDiagnostics(offered);
-                var echoedLive = ReadLiveDiagnostics(echoed);
-                if (!offeredTelemetry || !echoedTelemetry || !offeredLive || !echoedLive)
-                    return null;
-                return new(session, control, coverage, monotonicNanoseconds, connectedClient, socket, endpoints);
-            }
-            catch (FormatException error) { throw new ProtocolException(error.Message); }
-            catch (Exception error) when (error is InvalidOperationException or SocketException)
-            {
-                return null;
-            }
-        }
-
-        internal bool Matches(long session, NetworkStream control) =>
-            this.session == session && ReferenceEquals(this.control, control);
-
-        internal bool Matches(long session, NetworkStream control, Socket socket)
-        {
-            if (!Matches(session, control) || !ReferenceEquals(this.socket, socket) || connectedClient is null)
-                return false;
-            try
-            {
-                return ReferenceEquals(connectedClient.Client, socket) &&
-                    ReferenceEquals(connectedClient.GetStream(), control) &&
-                    TryEndpoints(socket, out var current) && Equals(endpoints, current);
-            }
-            catch (Exception error) when (error is InvalidOperationException or SocketException)
-            {
-                return false;
-            }
-        }
-
-        private static bool TryEndpoints(Socket socket, out EndpointIdentity? endpoints)
-        {
-            if (socket.LocalEndPoint is IPEndPoint local && socket.RemoteEndPoint is IPEndPoint remote)
-            {
-                endpoints = new(local.Address, local.Port, remote.Address, remote.Port);
-                return true;
-            }
-            endpoints = null;
-            return false;
-        }
-    }
-
-    internal sealed class AcceptedLiveDiagnostics
-    {
-        private readonly VerifiedLiveDiagnosticsHello hello;
-        private readonly Socket socket;
-        private readonly NetworkStream control;
-        private readonly long session;
-
-        private AcceptedLiveDiagnostics(VerifiedLiveDiagnosticsHello hello, Socket socket, NetworkStream control,
-            long session)
-        {
-            this.hello = hello;
-            this.socket = socket;
-            this.control = control;
-            this.session = session;
-        }
-
-        internal static AcceptedLiveDiagnostics? Verify(VerifiedLiveDiagnosticsHello? hello, JsonElement acceptance,
-            bool telemetrySelected, bool telemetryAccepted, long session, NetworkStream control, Socket? socket,
-            SenderLiveDiagnosticBridge? bridge)
-        {
-            if (hello is null || socket is null || bridge is null || !telemetrySelected ||
-                !ReferenceEquals(hello.Bridge, bridge) || !hello.Matches(session, control, socket) ||
-                !SessionTelemetryV2.Negotiated(acceptance) ||
-                !ValidateLiveDiagnosticsAcceptance(acceptance, hello, telemetryAccepted))
-                return null;
-            return new(hello, socket, control, session);
-        }
-
-        internal bool Matches(long session, NetworkStream control, Socket socket, SenderLiveDiagnosticBridge bridge) =>
-            this.session == session && ReferenceEquals(this.control, control) && ReferenceEquals(this.socket, socket) &&
-            hello.Matches(session, control, socket) && ReferenceEquals(hello.Bridge, bridge);
-    }
-
-    private static bool ReadLiveDiagnostics(JsonElement json)
-    {
-        if (json.ValueKind != JsonValueKind.Object) throw new ProtocolException("Invalid live diagnostic handshake.");
-        return json.TryGetProperty("liveDiagnostics", out var value) &&
-            value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var version) && version == 1;
-    }
-
-    internal static void SelectLiveDiagnostics(JsonObject request, VerifiedLiveDiagnosticsHello? hello,
-        SenderLiveDiagnosticBridge? bridge, bool telemetrySelected, long session, NetworkStream control)
-    {
-        if (hello is null) return;
-        if (!ReferenceEquals(hello.Bridge, bridge) || !telemetrySelected || !hello.Matches(session, control))
-            throw new ProtocolException("Live diagnostics require a current HELLO, bridge, and selected session telemetry v2.");
-        request["liveDiagnostics"] = 1;
-    }
-
-    internal static bool ValidateLiveDiagnosticsAcceptance(JsonElement acceptance,
-        VerifiedLiveDiagnosticsHello? hello, bool telemetryAccepted)
-    {
-        var live = ReadLiveDiagnostics(acceptance);
-        return live && hello is not null && telemetryAccepted;
-    }
-
     internal static void ObserveDirectWrite(DirectTelemetryObserver? observer, long connectionOrdinal,
         DirectTelemetryStage stage, Message actualPacket)
         => ObserveDirectCapability(observer, connectionOrdinal, stage, actualPacket, inbound: false);
@@ -486,52 +332,27 @@ internal sealed class RecoverySender
     public static Task RunAsync(ReceiverEndpoint endpoint, CaptureSettings settings, IRecoverableVideoSource? source,
         IAudioSource? audio, Action<string> status, long session, NetworkStream control, CancellationToken stop,
         ReceiverOptions? effectiveOptions = null, SenderLocalTelemetry? telemetry = null, Action? ownerRetired = null,
-        LiveDiagnosticCollector? pairedDiagnostics = null, LiveDiagnosticCollector.Claim? pairedClaim = null,
-        long pairedSetupDeadlineNs = 0, Action? retireDiagnostics = null,
         OptionalFeatureCapabilities? optionalFeatures = null,
         Action<OptionalFeatureCapabilities>? featuresDiscovered = null) =>
-        RunWithLiveDiagnosticBridgeAsync(endpoint, settings, source, audio, status, session, control, stop, null,
-            effectiveOptions, telemetry, ownerRetired, pairedDiagnostics, pairedClaim, pairedSetupDeadlineNs,
-            retireDiagnostics: retireDiagnostics, optionalFeatures: optionalFeatures,
-            featuresDiscovered: featuresDiscovered);
-
-    public static Task RunWithLiveDiagnosticBridgeAsync(ReceiverEndpoint endpoint, CaptureSettings settings,
-        IRecoverableVideoSource? source, IAudioSource? audio, Action<string> status, long session,
-        NetworkStream control, CancellationToken stop, SenderLiveDiagnosticBridge? liveDiagnosticBridge,
-        ReceiverOptions? effectiveOptions = null, SenderLocalTelemetry? telemetry = null, Action? ownerRetired = null,
-        LiveDiagnosticCollector? pairedDiagnostics = null, LiveDiagnosticCollector.Claim? pairedClaim = null,
-        long pairedSetupDeadlineNs = 0, VerifiedLiveDiagnosticsHello? liveDiagnosticsHello = null,
-        DirectTelemetryObserver? directObserver = null, long directConnectionOrdinal = 0,
-        Action? retireDiagnostics = null, OptionalFeatureCapabilities? optionalFeatures = null,
-        Action<OptionalFeatureCapabilities>? featuresDiscovered = null) =>
         RunWithIntakeObservationAsync(endpoint, settings, source, audio, status, session, control, stop,
-            liveDiagnosticBridge, effectiveOptions, telemetry, ownerRetired, pairedDiagnostics, pairedClaim,
-            pairedSetupDeadlineNs, liveDiagnosticsHello, directObserver, directConnectionOrdinal, retireDiagnostics,
+            effectiveOptions, telemetry, ownerRetired,
             optionalFeatures: optionalFeatures, featuresDiscovered: featuresDiscovered);
 
     internal static async Task RunWithIntakeObservationAsync(ReceiverEndpoint endpoint, CaptureSettings settings,
         IRecoverableVideoSource? source, IAudioSource? audio, Action<string> status, long session,
-        NetworkStream control, CancellationToken stop, SenderLiveDiagnosticBridge? liveDiagnosticBridge,
+        NetworkStream control, CancellationToken stop,
         ReceiverOptions? effectiveOptions = null, SenderLocalTelemetry? telemetry = null, Action? ownerRetired = null,
-        LiveDiagnosticCollector? pairedDiagnostics = null, LiveDiagnosticCollector.Claim? pairedClaim = null,
-        long pairedSetupDeadlineNs = 0, VerifiedLiveDiagnosticsHello? liveDiagnosticsHello = null,
         DirectTelemetryObserver? directObserver = null, long directConnectionOrdinal = 0,
-        Action? retireDiagnostics = null, SenderPostAdmissionObservation? intakeObservation = null,
+        SenderPostAdmissionObservation? intakeObservation = null,
         OptionalFeatureCapabilities? optionalFeatures = null,
         Action<OptionalFeatureCapabilities>? featuresDiscovered = null, SetupControlReader? setupControls = null,
         NearbyNetworkBinding? networkBinding = null, long setupDeadlineTimestamp = 0)
     {
         var sender = new RecoverySender(settings, source, audio, status, session, control, telemetry, ownerRetired)
         {
-            liveDiagnosticBridge = liveDiagnosticBridge,
-            liveDiagnosticsHello = liveDiagnosticsHello,
             directObserver = directObserver,
             directConnectionOrdinal = directConnectionOrdinal,
             IntakeObservation = intakeObservation,
-            retireDiagnostics = retireDiagnostics,
-            pairedDiagnostics = pairedDiagnostics,
-            pairedClaim = pairedClaim,
-            pairedSetupDeadlineNs = pairedSetupDeadlineNs,
             optionalFeatures = optionalFeatures ?? OptionalFeatureCapabilities.None,
             featuresDiscovered = featuresDiscovered,
             setupControls = setupControls,
@@ -559,28 +380,12 @@ internal sealed class RecoverySender
     {
         var workers = new List<Task>();
         Task? reader = null, videoLane = null, audioLane = null;
-        LiveDiagnosticProxyClient? diagnosticProxy = null;
         var accepted = false;
-        Interlocked.Exchange(ref pairedTerminalPhaseDeadlineNs, pairedClaim is null ? 0 : pairedSetupDeadlineNs);
-        using var registration = stop.Register(() => { ObservePairedTerminal(); StopMedia(); finished.TrySetResult(); });
+        using var registration = stop.Register(() => { StopMedia(); finished.TrySetResult(); });
         try
         {
-            using var setup = pairedClaim is null
-                ? CancellationTokenSource.CreateLinkedTokenSource(stop, transport.Token, media.Token)
-                : CancellationTokenSource.CreateLinkedTokenSource(stop, transport.Token, media.Token, pairedClaim.Lifetime);
-            long diagnosticDeadline = 0;
+            using var setup = CancellationTokenSource.CreateLinkedTokenSource(stop, transport.Token, media.Token);
             var setupTimeout = TimeSpan.FromSeconds(10);
-            if (pairedClaim is not null)
-            {
-                var now = pairedDiagnostics!.MonotonicNow();
-                diagnosticDeadline = Math.Min(pairedSetupDeadlineNs,
-                    Math.Min(pairedClaim.ExpiresNs,
-                        now > long.MaxValue - 5_000_000_000L ? long.MaxValue : now + 5_000_000_000L));
-                Interlocked.Exchange(ref pairedTerminalPhaseDeadlineNs, diagnosticDeadline);
-                var remaining = diagnosticDeadline - now;
-                if (remaining < 1_000_000) throw new TimeoutException("Paired diagnostic setup expired.");
-                setupTimeout = TimeSpan.FromTicks(remaining / 100);
-            }
             if (setupDeadlineTimestamp != 0)
             {
                 var remaining = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), setupDeadlineTimestamp);
@@ -600,16 +405,8 @@ internal sealed class RecoverySender
             var request = settings.Request(source?.EncoderName ?? "", effectiveOptions, source?.ColorFormat);
             if (telemetry?.ReceiverTelemetrySelected == true)
                 request["sessionTelemetry"] = SessionTelemetryV2.Capability();
-            SelectLiveDiagnostics(request, liveDiagnosticsHello, liveDiagnosticBridge,
-                telemetry?.ReceiverTelemetrySelected == true, session, control);
-            if (pairedClaim is not null) request["diagProxy"] = pairedDiagnostics!.CreateRequestIdentity(pairedClaim);
             var requestMessage = Message.Control(MessageType.SessionRequest, session, request);
-            if (pairedClaim is null) await WriteAsync(control, requestMessage, setup.Token);
-            else await pairedDiagnostics!.StartBindingWrite(pairedClaim, () =>
-            {
-                setup.Token.ThrowIfCancellationRequested();
-                return new ValueTask(WriteAsync(control, requestMessage, setup.Token));
-            });
+            await WriteAsync(control, requestMessage, setup.Token);
             ObserveDirectWrite(directObserver, directConnectionOrdinal, DirectTelemetryStage.SessionRequest, requestMessage);
             Message acceptance;
             await using (var setupReader = setupControls ?? new SetupControlReader(control,
@@ -631,15 +428,11 @@ internal sealed class RecoverySender
                 if (WindowsSelectedTiming)
                     VideoClockProtocol.RequireWindowsCombination(settings.VideoCodec,
                         source?.ColorFormat ?? HdrVideoFormat.Sdr, optionalFeatures, sessionFeatures);
-                if (!settings.EnableVideo && sessionFeatures.Names.Any(DiagnosticFeatureIds.VideoDropPoints.Supports))
-                    throw new FormatException("Audio-only sessions cannot advertise video drop points.");
                 if (acceptance.Json().TryGetProperty("mediaTransport", out _))
                     throw new ProtocolException("Only custom TCP media is supported; transport overrides are not accepted.");
                 var receiverTelemetry = SessionTelemetryV2.Negotiated(acceptance.Json());
                 if (receiverTelemetry && telemetry?.ReceiverTelemetrySelected != true)
                     throw new FormatException("Unsolicited receiver telemetry acceptance.");
-                liveDiagnosticsNegotiated = ValidateLiveDiagnosticsAcceptance(acceptance.Json(),
-                    liveDiagnosticsHello, receiverTelemetry);
                 if (receiverTelemetry) telemetry!.EnableReceiverTelemetry();
                 token = StrictJson.String(acceptance.Json(), "mediaToken", 64);
                 if (token.Length != 64 || !token.All(Uri.IsHexDigit)) throw new ProtocolException("Invalid media token.");
@@ -659,16 +452,6 @@ internal sealed class RecoverySender
             reader = Monitor(ReadControlsAsync(), "PROTOCOL");
             workers.Add(reader);
             workers.Add(Monitor(HeartbeatAsync(), "TIMEOUT"));
-            if (pairedClaim is not null)
-            {
-                diagnosticProxy = await LiveDiagnosticProxyClient.ConnectAsync(pairedDiagnostics!, pairedClaim, endpoint,
-                    acceptance, diagnosticDeadline, pairedDiagnostics!.MonotonicNow, _ => { },
-                    setupCancellationToken: setup.Token,
-                    configureSocket: networkBinding is null ? null : networkBinding.Configure);
-                if (!pairedDiagnostics.TryCommitMediaStart(pairedClaim))
-                    throw new ProtocolException("Paired diagnostic media admission is no longer current.");
-                Interlocked.Exchange(ref pairedTerminalPhaseDeadlineNs, 0);
-            }
             status("Initializing capture");
             if (source is not null)
             {
@@ -705,9 +488,7 @@ internal sealed class RecoverySender
         catch (OperationCanceledException) when (media.IsCancellationRequested || stop.IsCancellationRequested) { }
         catch (Exception error)
         {
-            var observed = error is not (MediaEofException or EndOfStreamException) ? CapturePairedTerminal() : null;
             terminal.Record(error, error is ProtocolException ? "PROTOCOL" : "CAPTURE_FAILED");
-            ObservePairedTerminal(observed);
         }
         finally
         {
@@ -728,9 +509,7 @@ internal sealed class RecoverySender
                     catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
                     if (!remoteStop)
                     {
-                        var observed = CapturePairedTerminal();
                         terminal.Record(retiringAssociation, "PROTOCOL");
-                        ObservePairedTerminal(observed);
                     }
                 }
                 if (accepted && terminal.Error is { } failure && failure is not PeerFatalException)
@@ -757,10 +536,7 @@ internal sealed class RecoverySender
             }
             catch (Exception error) when (error is IOException or TimeoutException or OperationCanceledException or SocketException)
             {
-                var previous = terminal.Error;
-                var observed = previous is null && error is not EndOfStreamException ? CapturePairedTerminal() : null;
                 terminal.Record(new IOException($"Recovery Stop acknowledgement failed: {error.Message}", error));
-                ObservePairedTerminal(observed);
             }
             finally
             {
@@ -787,37 +563,18 @@ internal sealed class RecoverySender
                 videoWake.Dispose(); audioWake.Dispose(); controlGate.Dispose();
                 telemetry?.ReceiverControlLost();
                 ownerRetired?.Invoke();
-                if (pairedClaim is not null)
-                {
-                    try { pairedDiagnostics!.RetireSender(pairedClaim); }
-                    catch (InvalidOperationException) { Trace.TraceError("Paired diagnostic retirement failed."); }
-                }
-                if (diagnosticProxy is not null) _ = DisposeDiagnosticProxyAsync(diagnosticProxy);
             }
         }
 
         if (retiringAssociation is not null)
         {
-            var observed = CapturePairedTerminal();
             terminal.Record(retiringAssociation, "PROTOCOL");
-            ObservePairedTerminal(observed);
         }
         telemetry?.RecordOutcome(terminal.Error, terminal.Error is TimeoutException ? "TIMEOUT" : terminal.Code);
         if (terminal.Error is { } terminalError)
         {
             telemetry?.RecordFailure(terminalError, code: terminal.Code);
             throw new IOException($"Negotiated stream recovery failed: {terminalError.Message}", terminalError);
-        }
-    }
-
-    private static async Task DisposeDiagnosticProxyAsync(LiveDiagnosticProxyClient proxy)
-    {
-        try { await proxy.Completion.ConfigureAwait(false); }
-        catch (Exception) { Trace.TraceError("Paired diagnostic reader failed."); }
-        finally
-        {
-            try { await proxy.DisposeAsync().ConfigureAwait(false); }
-            catch (Exception) { Trace.TraceError("Paired diagnostic cleanup failed."); }
         }
     }
 
@@ -833,9 +590,7 @@ internal sealed class RecoverySender
 
     private void FailSession(Exception error, string code)
     {
-        var observed = error is not (MediaEofException or EndOfStreamException) ? CapturePairedTerminal() : null;
         terminal.Record(error, error is ProtocolException ? "PROTOCOL" : code);
-        ObservePairedTerminal(observed);
         if (error is not MediaEofException)
             telemetry?.RecordFailure(error, code: error is ProtocolException ? "PROTOCOL" : code,
                 observedOrigin: code == "PROTOCOL" ? SenderFailureOrigin.ReceiverRead : SenderFailureOrigin.Capture);
@@ -1211,7 +966,6 @@ internal sealed class RecoverySender
         int? expectedIncarnation, uint? expectedGeneration = null, bool readyReceived = false)
     {
         var recovery = Track(track);
-        var observed = error is not (MediaEofException or EndOfStreamException) ? CapturePairedTerminal() : null;
         bool allFailed;
         int notificationIncarnation = 0;
         uint notificationGeneration = 0;
@@ -1263,7 +1017,6 @@ internal sealed class RecoverySender
             lock (gate)
                 audioFailureNotification = Task.Run(() => NotifyAudioFailureAsync(code, notificationGeneration, notificationIncarnation));
         }
-        if (allFailed) ObservePairedTerminal(observed);
         ReportStatus(() => $"Recovery track {track} permanently failed: {error.Message}");
         StreamingIfActive();
         if (allFailed) finished.TrySetResult();
@@ -1463,7 +1216,6 @@ internal sealed class RecoverySender
 
     private void StopMedia()
     {
-        retireDiagnostics?.Invoke();
         stopping = true;
         // Fence lane callbacks without ever holding both lane gates.
         lock (videoRecovery.Gate) { }
@@ -1580,29 +1332,6 @@ internal sealed class RecoverySender
                 }
             });
         }
-    }
-
-    private (long ObservedAt, long? PhaseDeadline)? CapturePairedTerminal()
-    {
-        var collector = pairedDiagnostics;
-        var claim = pairedClaim;
-        if (collector is null || claim is null) return null;
-        try
-        {
-            var phase = Interlocked.Read(ref pairedTerminalPhaseDeadlineNs);
-            return (collector.MonotonicNow(), phase > 0 ? phase : null);
-        }
-        catch (InvalidOperationException) { Trace.TraceError("Paired diagnostic terminal observation failed."); }
-        return null;
-    }
-
-    private void ObservePairedTerminal() => ObservePairedTerminal(CapturePairedTerminal());
-
-    private void ObservePairedTerminal((long ObservedAt, long? PhaseDeadline)? observed)
-    {
-        if (observed is not { } stamp || pairedDiagnostics is null || pairedClaim is null) return;
-        try { pairedDiagnostics.ObserveSenderTerminal(pairedClaim, stamp.ObservedAt, stamp.PhaseDeadline); }
-        catch (InvalidOperationException) { Trace.TraceError("Paired diagnostic terminal observation failed."); }
     }
 
     private async Task WatchLaneAsync(NetworkStream stream)
@@ -2227,35 +1956,6 @@ internal sealed class RecoverySender
 
     private async Task ReadControlsOwnedAsync()
     {
-        Channel<byte[]>? diagnostics = null;
-        if (liveDiagnosticsNegotiated && liveDiagnosticBridge is { } bridge)
-        {
-            var channel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(8)
-            {
-                SingleReader = true,
-                SingleWriter = true,
-                FullMode = BoundedChannelFullMode.Wait
-            });
-            diagnostics = channel;
-            liveDiagnosticWorker = Task.Run(async () =>
-            {
-                try
-                {
-                    await foreach (var payload in channel.Reader.ReadAllAsync())
-                        bridge.Accept(payload);
-                }
-                catch (Exception error)
-                {
-                    Trace.TraceError("Live diagnostic STATUS worker failed: {0}", error);
-                }
-            });
-        }
-        try { await ReadControlsCoreAsync(diagnostics?.Writer); }
-        finally { diagnostics?.Writer.TryComplete(); }
-    }
-
-    private async Task ReadControlsCoreAsync(ChannelWriter<byte[]>? diagnostics)
-    {
         while (true)
         {
             var packet = await Wire.ReadAsync(control, transport.Token);
@@ -2278,13 +1978,7 @@ internal sealed class RecoverySender
                     break;
                 case MessageType.Status:
                     var state = StrictJson.String(json, "state", 80);
-                    var message = StrictJson.String(json, "message", 2048);
-                    if (state == "session-live-diagnostic" && message == "metadata")
-                    {
-                        if (packet.Payload.Length <= SenderLiveDiagnosticBridge.MaximumStatusBytes)
-                            diagnostics?.TryWrite(packet.Payload);
-                        break;
-                    }
+                    _ = StrictJson.String(json, "message", 2048);
                     if (state == "session-telemetry")
                     {
                         if (telemetry is null) throw new ProtocolException("Unnegotiated receiver telemetry.");
@@ -2303,7 +1997,6 @@ internal sealed class RecoverySender
                 case MessageType.Stop:
                     stopReason = StrictJson.String(json, "reason", 1024);
                     AcceptReceiver(packet);
-                    ObservePairedTerminal();
                     remoteStop = true;
                     terminal.RemoteStop();
                     StopMedia();
@@ -2312,7 +2005,6 @@ internal sealed class RecoverySender
                     _ = StrictJson.String(json, "reason", 1024);
                     if (!media.IsCancellationRequested) throw new ProtocolException("Unexpected recovery SESSION_END.");
                     AcceptReceiver(packet);
-                    ObservePairedTerminal();
                     ended.TrySetResult(); return;
                 case MessageType.Error:
                     if (json.TryGetProperty("track", out _) || json.TryGetProperty("generation", out _) ||
@@ -2325,7 +2017,6 @@ internal sealed class RecoverySender
                         break;
                     }
                     var peerError = TerminalFailure.PeerError(json);
-                    ObservePairedTerminal();
                     if (peerError is PeerFatalException)
                     {
                         AcceptReceiver(packet);

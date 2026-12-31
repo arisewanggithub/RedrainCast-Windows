@@ -80,20 +80,8 @@ When receiving a cast, Windows sends bounded receiver session telemetry to a
 sender that negotiates it, including build identity and timing and recovery
 observations. The sender controls its own retention of that metadata.
 
-Remote live telemetry is off by default. If enabled in sharing settings, the
-app remembers that consent and opens an unauthenticated, unencrypted listener
-on one eligible private network address. Any reachable peer can read current
-sender and negotiated receiver telemetry while a cast is active. Enable it only
-on trusted networks and do not forward the port. Disabling it or closing the
-app closes the listener; network changes also close it until retried.
-
-Existing telemetry consent does not grant access to structured diagnostic
-records. The settings dialog offers a separate explicit confirmation of the
-broader disclosure; saving it retains that permission alongside telemetry
-consent. Structured records are not currently available from the listener.
-Disabling remote live access revokes both permissions and closes the listener.
-If saving the disabled setting fails, the listener is stopped for the current
-run, but the previous saved setting may still apply after restart.
+There is no separate LAN diagnostics listener or collector. Receiver session
+telemetry is exchanged only with the peer on the negotiated cast connection.
 
 Explicitly enabled developer video traces (`REDRAIN_VIDEO_TRACE=1`) save bounded
 local timestamp/counter/session metadata under `RedrainCast\Logs`.

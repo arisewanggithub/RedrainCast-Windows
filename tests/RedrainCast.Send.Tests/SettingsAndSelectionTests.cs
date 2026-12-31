@@ -213,57 +213,6 @@ public sealed class SettingsAndSelectionTests
         Assert.Equal(bitrate, audio.GetProperty("bitrate").GetInt32());
     }
 
-    [Fact]
-    public void RemoteLiveTelemetryRequiresExplicitPersistedConsentAndIsNotSentToReceiver()
-    {
-        Assert.False(CaptureSettings.ReadSaved("{}").AllowRemoteLiveTelemetry);
-        var optedIn = new CaptureSettings(AllowRemoteLiveTelemetry: true);
-        var json = JsonSerializer.Serialize(optedIn, CaptureSettingsJsonContext.Default.CaptureSettings);
-        Assert.True(CaptureSettings.ReadSaved(json).AllowRemoteLiveTelemetry);
-        Assert.False(CaptureSettings.ReadSaved("""{"AllowRemoteLiveTelemetry":false}""").AllowRemoteLiveTelemetry);
-        Assert.DoesNotContain("AllowRemoteLiveTelemetry", optedIn.Request("hardware").ToJsonString());
-    }
-
-    [Fact]
-    public void LegacyTelemetryConsentDoesNotGrantDiagnosticRecordsAndRevocationClearsBoth()
-    {
-        var legacy = CaptureSettings.ReadSaved("""{"MaxFps":30,"AllowRemoteLiveTelemetry":true}""");
-        Assert.True(legacy.AllowRemoteLiveTelemetry);
-        Assert.False(legacy.AllowRemoteLiveDiagnostics);
-        Assert.Equal(0, legacy.RemoteLiveDisclosureRevision);
-
-        var draft = new CaptureSettings.RemoteLiveConsentDraft(legacy);
-        var unchanged = draft.Apply(legacy);
-        Assert.True(unchanged.AllowRemoteLiveTelemetry);
-        Assert.False(unchanged.AllowRemoteLiveDiagnostics);
-        Assert.Equal(30, unchanged.MaxFps);
-
-        draft.AcceptDiagnosticRecords();
-        Assert.False(legacy.AllowRemoteLiveDiagnostics);
-        var accepted = draft.Apply(unchanged);
-        var saved = JsonSerializer.Serialize(accepted, CaptureSettingsJsonContext.Default.CaptureSettings);
-        var restored = CaptureSettings.ReadSaved(saved);
-        Assert.True(restored.AllowRemoteLiveTelemetry);
-        Assert.True(restored.AllowRemoteLiveDiagnostics);
-        Assert.Equal(CaptureSettings.CurrentRemoteLiveDisclosureRevision, restored.RemoteLiveDisclosureRevision);
-        Assert.DoesNotContain("RemoteLiveDisclosureRevision", restored.Request("hardware").ToJsonString());
-        Assert.DoesNotContain("AllowRemoteLiveDiagnostics", saved);
-
-        var edit = new CaptureSettings.RemoteLiveConsentDraft(restored);
-        edit.SetTelemetryAllowed(false);
-        Assert.Throws<InvalidOperationException>(edit.AcceptDiagnosticRecords);
-        var revoked = edit.Apply(restored);
-        Assert.False(revoked.AllowRemoteLiveTelemetry);
-        Assert.False(revoked.AllowRemoteLiveDiagnostics);
-        Assert.Equal(0, revoked.RemoteLiveDisclosureRevision);
-        Assert.False(CaptureSettings.ReadSaved(JsonSerializer.Serialize(revoked,
-            CaptureSettingsJsonContext.Default.CaptureSettings)).AllowRemoteLiveDiagnostics);
-        edit.SetTelemetryAllowed(true);
-        Assert.False(edit.Apply(revoked).AllowRemoteLiveDiagnostics);
-        Assert.False(CaptureSettings.ReadSaved(
-            """{"AllowRemoteLiveTelemetry":true,"RemoteLiveDisclosureRevision":2}""").AllowRemoteLiveDiagnostics);
-    }
-
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]

@@ -24,7 +24,6 @@ public sealed class ProtocolException : IOException
 public sealed record Message(MessageType Type, long Session, uint Track, uint Generation,
     long PtsUs, uint Flags, byte[] Payload)
 {
-    internal bool InboundControl { get; init; }
     internal bool? EncoderEpochFirstAccessUnit { get; init; }
     internal CodedAudioTiming? CodedTiming { get; init; }
 
@@ -57,19 +56,14 @@ public sealed record Message(MessageType Type, long Session, uint Track, uint Ge
     public static Message Control(MessageType type, long session, object payload) =>
         new(type, session, 0, 0, -1, 0, JsonSerializer.SerializeToUtf8Bytes(payload));
 
-    public JsonElement Json() => InboundControl && (Type is MessageType.Hello or MessageType.SessionAccept)
-        ? StrictJson.ParseInboundHandshake(Payload) : StrictJson.Parse(Payload);
+    public JsonElement Json() => StrictJson.Parse(Payload);
 }
 
 public static class StrictJson
 {
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
-    public static JsonElement Parse(ReadOnlySpan<byte> bytes) => Parse(bytes, false);
-
-    internal static JsonElement ParseInboundHandshake(ReadOnlySpan<byte> bytes) => Parse(bytes, true);
-
-    private static JsonElement Parse(ReadOnlySpan<byte> bytes, bool allowOptionalFlagFloats)
+    public static JsonElement Parse(ReadOnlySpan<byte> bytes)
     {
         try
         {
@@ -77,7 +71,7 @@ public static class StrictJson
             using var document = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 32 });
             if (document.RootElement.ValueKind != JsonValueKind.Object)
                 throw new ProtocolException("Expected a JSON object.");
-            Validate(document.RootElement, allowOptionalFlagFloats);
+            Validate(document.RootElement);
             return document.RootElement.Clone();
         }
         catch (Exception error) when (error is JsonException or DecoderFallbackException or InvalidOperationException)
@@ -86,7 +80,7 @@ public static class StrictJson
         }
     }
 
-    private static void Validate(JsonElement value, bool allowOptionalFlagFloats = false)
+    private static void Validate(JsonElement value)
     {
         switch (value.ValueKind)
         {
@@ -95,15 +89,7 @@ public static class StrictJson
                 foreach (var property in value.EnumerateObject())
                 {
                     if (!keys.Add(property.Name)) throw new ProtocolException("Duplicate JSON property.");
-                    if (allowOptionalFlagFloats &&
-                        (property.Name is "liveDiagnostics" or "liveDiagnosticTail") &&
-                        property.Value.ValueKind == JsonValueKind.Number &&
-                        property.Value.GetRawText().IndexOfAny(['.', 'e', 'E']) >= 0)
-                    {
-                        if (!property.Value.TryGetDouble(out var number) || !double.IsFinite(number))
-                            throw new ProtocolException("Expected a finite optional capability number.");
-                    }
-                    else Validate(property.Value);
+                    Validate(property.Value);
                 }
                 break;
             case JsonValueKind.Array:
@@ -172,31 +158,13 @@ public static class Wire
         Validate(type, length, flags, session, track, generation, pts);
         var payload = new byte[(int)length];
         await stream.ReadExactlyAsync(payload, cancellationToken);
-        var message = new Message(type, session, track, generation, pts, flags, payload) { InboundControl = true };
+        var message = new Message(type, session, track, generation, pts, flags, payload);
         if (type is not (MessageType.VideoFrame or MessageType.AudioPacket)) _ = message.Json();
         return message;
     }
 
     public static ValueTask WriteAsync(Stream stream, Message message, CancellationToken cancellationToken) =>
         WriteAsync(stream, message, Version, cancellationToken);
-
-    internal static byte[] PrepareDiagnosticStatusFrame(long session, ReadOnlySpan<byte> payload)
-    {
-        ValidateVersion(Version);
-        Validate(MessageType.Status, checked((uint)payload.Length), 0, session, 0, 0, -1);
-        if (session <= 0) throw new ProtocolException("Diagnostic STATUS requires a session.");
-        var frozen = payload.ToArray();
-        _ = StrictJson.Parse(frozen);
-        var frame = new byte[HeaderSize + frozen.Length];
-        "SCPY"u8.CopyTo(frame);
-        BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(4), Version);
-        BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(6), (ushort)MessageType.Status);
-        BinaryPrimitives.WriteUInt32BigEndian(frame.AsSpan(8), (uint)frozen.Length);
-        BinaryPrimitives.WriteInt64BigEndian(frame.AsSpan(16), session);
-        BinaryPrimitives.WriteInt64BigEndian(frame.AsSpan(32), -1);
-        frozen.CopyTo(frame, HeaderSize);
-        return frame;
-    }
 
     internal static async ValueTask WriteAsync(Stream stream, Message message, int version, CancellationToken cancellationToken)
     {

@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Net.NetworkInformation;
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using RedrainCast.Protocol;
 using RedrainCast.Send.Core;
 using Xunit;
@@ -420,73 +421,66 @@ public sealed class NearbyConnectionSetupTests
         var error = await Assert.ThrowsAsync<IOException>(() => RecoverySender.RunWithIntakeObservationAsync(
             Candidate(((IPEndPoint)listener.LocalEndpoint).Port).Endpoint,
             new(EnableVideo: false, EnableAudio: true), null, new UnusedAudio(), _ => { }, 1,
-            client.GetStream(), limit.Token, liveDiagnosticBridge: null,
+            client.GetStream(), limit.Token,
             setupDeadlineTimestamp: Stopwatch.GetTimestamp() - Stopwatch.Frequency));
         Assert.Contains("setup exceeded 10 seconds", error.Message);
         Assert.Equal(0, await peer.GetStream().ReadAsync(new byte[1].AsMemory(), limit.Token));
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task Ipv6ExactAndAutoFallbackPreserveOptionalDiagnosticsAndConsentAfterNetworkLoss(
-        bool automatic, bool diagnosticsAllowed)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ipv6ExactAndAutoFallbackNegotiateTelemetryAndReportNetworkLoss(bool automatic)
     {
-        var directory = Directory.CreateTempSubdirectory("RedrainCast-nearby-consent-");
+        var directory = Directory.CreateTempSubdirectory("RedrainCast-nearby-telemetry-");
         try
         {
             await using var reports = new TelemetryReportWorker(new(directory.FullName));
-            var settings = new CaptureSettings(EnableVideo: false, EnableAudio: true)
-                .WithRemoteLiveConsent(true, diagnosticsAllowed);
-            var registry = new LiveTelemetryRegistry();
-            var permission = registry.Enable(settings.AllowRemoteLiveDiagnostics);
-            try
+            var settings = new CaptureSettings(EnableVideo: false, EnableAudio: true);
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var unavailable = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            unavailable.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            using var listener = new TcpListener(IPAddress.IPv6Loopback, 0);
+            listener.Start();
+            var ipv6 = LocalCandidate(((IPEndPoint)listener.LocalEndpoint).Port, AddressFamily.InterNetworkV6);
+            using var setup = new NearbyConnectionSetup(Group([
+                LocalCandidate(((IPEndPoint)unavailable.LocalEndPoint!).Port), ipv6]), automatic ? null : ipv6);
+            ReceiverEndpoint? confirmed = null;
+            var run = new SenderSession(reports)
             {
-                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                using var unavailable = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-                unavailable.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-                using var listener = new TcpListener(IPAddress.IPv6Loopback, 0);
-                listener.Start();
-                var ipv6 = LocalCandidate(((IPEndPoint)listener.LocalEndpoint).Port, AddressFamily.InterNetworkV6);
-                using var setup = new NearbyConnectionSetup(Group([
-                    LocalCandidate(((IPEndPoint)unavailable.LocalEndPoint!).Port), ipv6]), automatic ? null : ipv6);
-                ReceiverEndpoint? confirmed = null;
-                var run = new SenderSession(reports, liveTelemetry: registry)
-                {
-                    NearbySetup = setup,
-                    ReceiverConfirmed = endpoint => confirmed = endpoint
-                }.RunAsync(setup.InitialEndpoint, settings, null, _ => { }, limit.Token, new UnusedAudio());
-                using var peer = await listener.AcceptTcpClientAsync(limit.Token);
-                var hello = await Wire.ReadAsync(peer.GetStream(), limit.Token);
-                Assert.Equal(MessageType.Hello, hello.Type);
-                Assert.True(SessionTelemetryV2.Negotiated(hello.Json()));
-                Assert.False(hello.Json().TryGetProperty("diagProxy", out _));
-                Assert.Equal(diagnosticsAllowed, Assert.IsType<LiveTelemetryRegistry.Session>(registry.Current)
-                    .DiagnosticRecordsConsentCurrent);
-                await Wire.WriteAsync(peer.GetStream(), Message.Control(MessageType.Hello, 0,
-                    JsonData.Object(("role", "receiver"), ("name", "fixture"),
-                        ("versions", JsonData.Value(new[] { Wire.Version })),
-                        ("streamRecovery", true), ("streamRecoveryVersion", 2),
-                        ("audioRecoveryCommitRevision", 2), ("videoClockVersion", 1), ("audioOnlyVersion", 1),
-                        ("sessionTelemetry", SessionTelemetryV2.Capability()),
-                        ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue))), limit.Token);
-                var request = await Wire.ReadAsync(peer.GetStream(), limit.Token);
-                Assert.Equal(MessageType.SessionRequest, request.Type);
-                Assert.False(request.Json().TryGetProperty("diagProxy", out _));
-                Assert.NotNull(confirmed);
-                Assert.Equal(ipv6.Endpoint.Address, confirmed.Address);
-                Assert.Equal(ipv6.Endpoint.Port, confirmed.Port);
-                setup.InvalidateNetwork();
-                var error = await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(limit.Token));
-                Assert.Contains("network", error.Message);
-                Assert.Null(registry.Current);
-                var next = Assert.IsType<LiveTelemetryRegistry.Session>(registry.Begin(100));
-                Assert.Equal(diagnosticsAllowed, next.DiagnosticRecordsConsentCurrent);
-                registry.Retire(next);
+                NearbySetup = setup,
+                ReceiverConfirmed = endpoint => confirmed = endpoint
+            }.RunAsync(setup.InitialEndpoint, settings, null, _ => { }, limit.Token, new UnusedAudio());
+            using var peer = await listener.AcceptTcpClientAsync(limit.Token);
+            var hello = await Wire.ReadAsync(peer.GetStream(), limit.Token);
+            Assert.Equal(MessageType.Hello, hello.Type);
+            Assert.True(SessionTelemetryV2.Negotiated(hello.Json()));
+            await Wire.WriteAsync(peer.GetStream(), Message.Control(MessageType.Hello, 0,
+                JsonData.Object(("role", "receiver"), ("name", "fixture"),
+                    ("versions", JsonData.Value(new[] { Wire.Version })),
+                    ("streamRecovery", true), ("streamRecoveryVersion", 2),
+                    ("audioRecoveryCommitRevision", 2), ("videoClockVersion", 1), ("audioOnlyVersion", 1),
+                    ("sessionTelemetry", SessionTelemetryV2.Capability()),
+                    ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue))), limit.Token);
+            var request = await Wire.ReadAsync(peer.GetStream(), limit.Token);
+            Assert.Equal(MessageType.SessionRequest, request.Type);
+            Assert.True(SessionTelemetryV2.Negotiated(request.Json()));
+            foreach (var name in new[] { "diagProxy", "liveDiagnostics", "liveDiagnosticTail", "liveSummary" })
+            {
+                Assert.False(hello.Json().TryGetProperty(name, out _));
+                Assert.False(request.Json().TryGetProperty(name, out _));
             }
-            finally { registry.Revoke(permission); }
+            Assert.NotNull(confirmed);
+            Assert.Equal(ipv6.Endpoint.Address, confirmed.Address);
+            Assert.Equal(ipv6.Endpoint.Port, confirmed.Port);
+            setup.InvalidateNetwork();
+            var error = await Assert.ThrowsAsync<IOException>(() => run.WaitAsync(limit.Token));
+            Assert.Contains("network", error.Message);
+            var reportId = Assert.Single(await reports.ListAsync());
+            using var report = JsonDocument.Parse(await reports.ReadAsync(reportId));
+            Assert.True(report.RootElement.GetProperty("final").GetBoolean());
+            Assert.NotEqual((int)TelemetryLocalFailure.None, report.RootElement.GetProperty("localFailure").GetInt32());
+            Assert.False(report.RootElement.GetProperty("receiverComplete").GetBoolean());
         }
         finally { directory.Delete(recursive: true); }
     }

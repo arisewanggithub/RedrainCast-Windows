@@ -230,14 +230,6 @@ Realtidsförhandsvisningarna är lokala och körs endast medan det här väljarf
 Mottagarens ofullständighetsflaggor (0 = komplett): {1}
 Utelämnat vid lagring: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Inget sparat lokalt fel</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>Tillåt fjärråtkomst till livetelemetri</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>Okrypterat och utan autentisering. Alla som kan nå datorn kan läsa livetelemetrin. Använd endast ett betrott nätverk och vidarebefordra aldrig porten. Värden från andra enheter är inte tillförlitliga.</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Livetelemetrins adress: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>Otillgänglig eller avstängd</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Tillåt fjärrtelemetri i realtid och diagnostikposter</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Strukturerade sessions-, återställnings- och tidsuppgifter är ännu inte tillgängliga. Om de stöds senare kan alla som kan ansluta läsa dem utan autentisering eller kryptering om du tillåter det.</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Tillåt diagnostikposter när de blir tillgängliga</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Spara för att behålla tillståndet. Diagnostikposter är ännu inte tillgängliga.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Ljudkodek</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Välj PCM eller Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Synkronisera video med ljud</value></data>

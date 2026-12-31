@@ -230,14 +230,6 @@ Canlı önizlemeler yereldir ve yalnızca bu seçici açıkken çalışır.</val
 Alıcı eksiklik bayrakları (0 = tam): {1}
 Saklama eksiltmeleri: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Kaydedilmiş yerel hata yok</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>Uzaktan canlı telemetriye izin ver</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>Şifreleme ve kimlik doğrulama yoktur. Bu bilgisayara ulaşabilen herkes canlı telemetriyi okuyabilir. Yalnızca güvenilir ağ kullanın ve bağlantı noktasını yönlendirmeyin. Diğer cihazın değerleri güvenilir değildir.</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Canlı telemetri adresi: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>Kullanılamıyor veya kapalı</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Uzaktan canlı telemetriye ve tanılama kayıtlarına izin ver</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Yapılandırılmış oturum, kurtarma ve zamanlama kayıtları henüz kullanılamıyor. Daha sonra desteklenirse izin vermeniz, bağlanabilen herkesin bunları kimlik doğrulama veya şifreleme olmadan okumasına olanak tanır.</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Kullanılabilir olduğunda tanılama kayıtlarına izin ver</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Bu izni korumak için kaydedin. Tanılama kayıtları henüz kullanılamıyor.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Ses codec bileşeni</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>PCM veya Opus seçin.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Videoyu sesle eşitle</value></data>

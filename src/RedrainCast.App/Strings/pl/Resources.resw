@@ -230,14 +230,6 @@ Podglądy na żywo są lokalne i działają tylko wtedy, gdy to okno wyboru jest
 Flagi niekompletności odbiorcy (0 = kompletne): {1}
 Pominięcia przechowywania: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Brak zapisanego błędu lokalnego</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>Zezwalaj na zdalną telemetrię na żywo</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>Bez szyfrowania i uwierzytelniania. Każdy, kto ma dostęp do tego komputera, może odczytać telemetrię na żywo. Używaj tylko zaufanej sieci i nigdy nie przekierowuj portu. Wartości od innych urządzeń są niezaufane.</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Adres telemetrii na żywo: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>Niedostępne lub wyłączone</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Zezwalaj na zdalną telemetrię na żywo i zapisy diagnostyczne</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Uporządkowane zapisy sesji, odzyskiwania i czasu nie są jeszcze dostępne. Jeśli będą później obsługiwane, zezwolenie umożliwi odczyt każdemu podłączającemu się urządzeniu bez uwierzytelniania i szyfrowania.</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Zezwalaj na zapisy diagnostyczne po ich udostępnieniu</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Zapisz, aby zachować to zezwolenie. Zapisy diagnostyczne nie są jeszcze dostępne.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Kodek dźwięku</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Wybierz PCM lub Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Synchronizuj wideo z dźwiękiem</value></data>

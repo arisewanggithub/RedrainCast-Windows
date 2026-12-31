@@ -230,14 +230,6 @@
 수신 불완전 플래그 (0 = 완전): {1}
 보관 누락: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>기록된 로컬 실패 없음</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>원격 실시간 텔레메트리 허용</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>암호화 및 인증이 없습니다. 이 PC에 접근할 수 있는 누구나 실시간 텔레메트리를 읽을 수 있습니다. 신뢰할 수 있는 네트워크에서만 사용하고 포트를 전달하지 마세요. 상대 장치의 값은 신뢰할 수 없습니다.</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>실시간 텔레메트리 주소: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>사용 불가 또는 꺼짐</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>원격 실시간 원격 측정 및 진단 기록 허용</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>구조화된 세션, 복구 및 시간 기록은 아직 사용할 수 없습니다. 나중에 지원될 때 허용하면 연결 가능한 모든 상대가 인증이나 암호화 없이 읽을 수 있습니다.</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>사용 가능할 때 진단 기록 허용</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>이 권한을 유지하려면 저장하세요. 진단 기록은 아직 사용할 수 없습니다.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>오디오 코덱</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>PCM 또는 Opus를 선택하세요.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>비디오를 오디오에 동기화</value></data>

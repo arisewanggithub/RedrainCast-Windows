@@ -12,7 +12,6 @@ public enum SenderFailureOrigin { Startup = 0, Capture = 1, ReceiverRead = 2, Re
 public sealed class SenderLocalTelemetry
 {
     private readonly ReceiverTelemetryIntake intake;
-    private readonly LiveTelemetryRegistry.Session? live;
     private bool receiverNegotiated;
     private readonly TelemetryReportWorker? reports;
     private readonly TelemetryRow configuration;
@@ -54,14 +53,12 @@ public sealed class SenderLocalTelemetry
     internal bool ReceiverTelemetrySelected { get; private set; }
 
     public SenderLocalTelemetry(ReceiverTelemetryIntake intake, CaptureSettings settings, bool receiverNegotiated = false,
-        TelemetryReportWorker? reports = null, LiveTelemetryRegistry.Session? live = null)
+        TelemetryReportWorker? reports = null)
     {
         ArgumentNullException.ThrowIfNull(intake);
         ArgumentNullException.ThrowIfNull(settings);
         this.intake = intake;
-        this.live = live;
         this.receiverNegotiated = receiverNegotiated;
-        if (receiverNegotiated) live?.ReceiverNegotiated();
         this.reports = reports;
         configuration = new(1, 2, 0, 0, startedAt, 0,
             [settings.EnableVideo ? Codec(settings.VideoCodec) : -1, settings.EnableAudio ? 4 : -1,
@@ -99,7 +96,6 @@ public sealed class SenderLocalTelemetry
                 throw new InvalidOperationException("Receiver telemetry negotiation is no longer available.");
             intake.EnableReceiverTelemetry();
             Volatile.Write(ref receiverNegotiated, true);
-            live?.ReceiverNegotiated();
         }
     }
 
@@ -228,9 +224,6 @@ public sealed class SenderLocalTelemetry
             if (message.Type == MessageType.Status)
             {
                 intake.AcceptStatus(message, now);
-                if (live is not null)
-                    live.PublishReceiver(long.Parse(message.Json().GetProperty("seq").GetString()!,
-                        System.Globalization.CultureInfo.InvariantCulture), now, message.Payload);
             }
             else { intake.AcceptTerminal(message, now); receiverTerminal = true; }
             DrainSnapshots(now);
@@ -315,7 +308,6 @@ public sealed class SenderLocalTelemetry
                 final ? events.Reader.Count : 0, 0),
                 TelemetryEndpoint.Sender, negotiated: true);
             intake.AcceptSenderStatus(payload, now);
-            live?.PublishSender(sequence, now, payload);
             DrainSnapshots(now);
             lastPublicationNs = now;
         }

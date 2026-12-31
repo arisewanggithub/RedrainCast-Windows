@@ -230,14 +230,6 @@ Pratinjau langsung bersifat lokal dan hanya berjalan selama pemilih ini terbuka.
 Flag ketidaklengkapan penerima (0 = lengkap): {1}
 Penghilangan retensi: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>Tidak ada kegagalan lokal tersimpan</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>Izinkan telemetri langsung jarak jauh</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>Tanpa enkripsi dan autentikasi. Siapa pun yang dapat menjangkau PC ini dapat membaca telemetri langsung. Gunakan hanya jaringan tepercaya dan jangan teruskan port. Nilai dari perangkat lain tidak tepercaya.</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>Alamat telemetri langsung: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>Tidak tersedia atau mati</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>Izinkan telemetri langsung jarak jauh dan rekaman diagnostik</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>Rekaman sesi, pemulihan, dan waktu terstruktur belum tersedia. Jika didukung nanti, izin ini memungkinkan perangkat yang dapat terhubung membacanya tanpa autentikasi atau enkripsi.</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Izinkan rekaman diagnostik saat tersedia</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Simpan untuk mempertahankan izin ini. Rekaman diagnostik belum tersedia.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Codec audio</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>Pilih PCM atau Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Sinkronkan video ke audio</value></data>

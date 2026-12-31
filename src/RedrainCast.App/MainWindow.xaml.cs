@@ -45,8 +45,6 @@ public sealed partial class MainWindow : Window
     private Task discovery = Task.CompletedTask;
     private Task? sending;
     private CancellationTokenSource? sendStop;
-    private readonly SenderLiveAuthority? liveAuthority;
-    private (SenderLiveAuthority Authority, SenderLiveAuthority.CastToken CastToken)? activeLiveCast;
     private OutgoingCast? outgoing;
     private IReadOnlyList<ReceiverEndpoint> discovered = [];
     private IReadOnlyList<ReceiverGroup> discoveredGroups = [];
@@ -85,11 +83,9 @@ public sealed partial class MainWindow : Window
     private static string DiagnosticDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RedrainCast", "Logs");
 
-    public MainWindow(bool isolated = false, Func<IReadOnlyList<string>>? preferredLanguages = null,
-        SenderLiveAuthority? liveAuthority = null)
+    public MainWindow(bool isolated = false, Func<IReadOnlyList<string>>? preferredLanguages = null)
     {
         this.isolated = isolated;
-        this.liveAuthority = liveAuthority;
         nearbyDirectory = new ReceiverDirectory(instanceId);
         InitializeComponent();
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "RedrainCast.ico");
@@ -191,7 +187,6 @@ public sealed partial class MainWindow : Window
         if (!isolated)
         {
             LoadSettings();
-            await ReconcileLiveTelemetryAsync();
             if (settings.EnableVideo)
             {
                 try { SetSource(WindowsVideoSource.SelectDefaultDisplay()); }
@@ -703,12 +698,8 @@ public sealed partial class MainWindow : Window
             return;
         }
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        (SenderLiveAuthority Authority, SenderLiveAuthority.CastToken CastToken)? liveCast = null;
         try
         {
-            if (liveAuthority is not null)
-                liveCast = (liveAuthority, liveAuthority.BeginCast(stop.Token));
-            activeLiveCast = liveCast;
             sendStop = stop;
             outgoing = new(endpoint);
             Problem.IsOpen = false;
@@ -756,7 +747,7 @@ public sealed partial class MainWindow : Window
                 stop.Token.ThrowIfCancellationRequested();
                 try
                 {
-                    await new SenderSession(telemetryReports, liveTelemetry: liveTelemetry)
+                    await new SenderSession(telemetryReports)
                     {
                         NearbySetup = nearbySetup,
                         ReceiverConfirmed = confirmed => DispatcherQueue.TryEnqueue(() =>
@@ -783,7 +774,7 @@ public sealed partial class MainWindow : Window
                                 RenderDevices();
                             }
                         });
-                    }, stop.Token, audio, liveCast: liveCast);
+                    }, stop.Token, audio);
                 }
                 catch (Exception error) when (error is not OperationCanceledException)
                 {
@@ -795,11 +786,9 @@ public sealed partial class MainWindow : Window
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
-            RetireLiveCast(liveCast);
         }
         catch (Exception error)
         {
-            RetireLiveCast(liveCast);
             ReportAction(error, error is UiActionException action ? action.Key :
                 error is UncappedFpsUnavailableException ||
                 error.InnerException is UncappedFpsUnavailableException ? "UncappedFpsUnavailable" :
@@ -808,7 +797,6 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
-            RetireLiveCast(liveCast);
             sendStop = null;
             outgoing = null;
             lease.Dispose();
@@ -816,18 +804,8 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void RetireLiveCast((SenderLiveAuthority Authority, SenderLiveAuthority.CastToken CastToken)? liveCast)
-    {
-        if (liveCast is not { } retiring) return;
-        retiring.Authority.RetireCast(retiring.CastToken);
-        if (activeLiveCast is { } current && ReferenceEquals(current.Authority, retiring.Authority) &&
-            ReferenceEquals(current.CastToken, retiring.CastToken))
-            activeLiveCast = null;
-    }
-
     private void StopSending()
     {
-        RetireLiveCast(activeLiveCast);
         if (outgoing is null) return;
         outgoing = outgoing.ApplyStatus("Stopping");
         RenderDevices();
@@ -1039,20 +1017,12 @@ public sealed partial class MainWindow : Window
             videoGroup.Children.Add(element);
         foreach (var element in new FrameworkElement[] { audioHeading, audioCodec, audioHint })
             audioGroup.Children.Add(element);
-        var remoteLive = new CheckBox { Name = "RemoteLiveTelemetryInput", IsChecked = settings.AllowRemoteLiveTelemetry };
-        var remoteLiveWarning = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var remoteRecordNotice = new TextBlock { Name = "RemoteLiveRecordNotice", TextWrapping = TextWrapping.Wrap };
-        var remoteRecordAccept = new Button { Name = "RemoteLiveRecordAccept" };
-        var remoteRecordGranted = new TextBlock { Name = "RemoteLiveRecordGranted", TextWrapping = TextWrapping.Wrap };
-        var remoteLiveStatus = new TextBlock { Name = "RemoteLiveTelemetryStatus", TextWrapping = TextWrapping.Wrap };
-        var remoteConsent = new CaptureSettings.RemoteLiveConsentDraft(settings);
         string? settingsErrorKey = !settings.EnableVideo ? null : codecSelection is null ? "SettingsUnavailable" :
             string.IsNullOrEmpty(codecSelection.SavedSelectionMessage(settings.VideoCodec)) ? null : "SavedCodecUnavailable";
         string? settingsErrorDetail = null;
         var errorLabel = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var content = new StackPanel { Spacing = 12, Padding = new Thickness(0, 0, 16, 0) };
-        foreach (var element in new FrameworkElement[] { mode, videoGroup, audioGroup, remoteLive, remoteLiveWarning, remoteRecordNotice,
-            remoteRecordAccept, remoteRecordGranted, remoteLiveStatus, errorLabel })
+        foreach (var element in new FrameworkElement[] { mode, videoGroup, audioGroup, errorLabel })
             content.Children.Add(element);
         var dialog = new ContentDialog
         {
@@ -1060,7 +1030,6 @@ public sealed partial class MainWindow : Window
         };
         void UpdateAudioHint() => audioHint.Text = L("AudioSourceOutput") + "\n" + L("SendAudio") +
             (mode.SelectedIndex == 1 ? "\n" + L("StatisticsUnavailable") : "");
-        void RefreshRemoteLiveStatus() => remoteLiveStatus.Text = L("RemoteLiveEndpoint", LiveTelemetryEndpoint());
         void RefreshSettingsLabels()
         {
             mode.Header = InputHeader("CastingMode");
@@ -1086,16 +1055,6 @@ public sealed partial class MainWindow : Window
             playbackStats.Content = L("ShowStatistics");
             syncVideoToAudio.Content = L("SyncVideoToAudio");
             syncVideoToAudioHint.Text = L("SyncVideoToAudioHint");
-            remoteLive.Content = L(remoteConsent.DiagnosticRecordsAccepted ? "RemoteLiveDiagnosticsConsent" : "RemoteLiveConsent");
-            remoteLiveWarning.Text = L("RemoteLiveWarning");
-            remoteRecordNotice.Text = L("RemoteLiveRecordNotice");
-            remoteRecordAccept.Content = L("RemoteLiveRecordAccept");
-            remoteRecordGranted.Text = L("RemoteLiveRecordGranted");
-            remoteRecordAccept.Visibility = remoteConsent.TelemetryAllowed && !remoteConsent.DiagnosticRecordsAccepted
-                ? Visibility.Visible : Visibility.Collapsed;
-            remoteRecordGranted.Visibility = remoteConsent.TelemetryAllowed && remoteConsent.DiagnosticRecordsAccepted
-                ? Visibility.Visible : Visibility.Collapsed;
-            RefreshRemoteLiveStatus();
             dialog.Title = L("SharingSettings");
             dialog.PrimaryButtonText = L("Save");
             dialog.SecondaryButtonText = L("TelemetryReports");
@@ -1104,22 +1063,6 @@ public sealed partial class MainWindow : Window
                 L(settingsErrorKey) +
                 (settingsErrorDetail is null ? "" : "\n" + L("TechnicalDetails", strings.LeftToRight(settingsErrorDetail)));
         }
-        remoteLive.Checked += (_, _) =>
-        {
-            remoteConsent.SetTelemetryAllowed(true);
-            RefreshSettingsLabels();
-        };
-        remoteLive.Unchecked += (_, _) =>
-        {
-            remoteConsent.SetTelemetryAllowed(false);
-            RefreshSettingsLabels();
-        };
-        remoteRecordAccept.Click += (_, _) =>
-        {
-            if (remoteLive.IsChecked != true) return;
-            remoteConsent.AcceptDiagnosticRecords();
-            RefreshSettingsLabels();
-        };
         using var labels = strings.Bind(RefreshSettingsLabels);
         var cancelled = false;
         dialog.CloseButtonClick += (_, _) => cancelled = true;
@@ -1186,7 +1129,6 @@ public sealed partial class MainWindow : Window
             mode.IsEnabled = false;
             var sizeWasEnabled = size.IsEnabled;
             size.IsEnabled = false;
-            var restoreLiveTelemetry = false;
             try
             {
                 var videoEnabled = mode.SelectedIndex is 0 or 2;
@@ -1237,30 +1179,11 @@ public sealed partial class MainWindow : Window
                     AudioCodec = selectedAudioCodec,
                     SyncVideoToAudio = syncVideoToAudio.IsChecked == true
                 };
-                next = remoteConsent.Apply(next);
                 next.Validate();
-                if (!next.AllowRemoteLiveTelemetry)
-                {
-                    restoreLiveTelemetry = settings.AllowRemoteLiveTelemetry && liveTelemetryListener is { IsRunning: true };
-                    await StopLiveTelemetryAsync();
-                    if (cancelled)
-                    {
-                        click.Cancel = true;
-                        return;
-                    }
-                    if (videoEnabled)
-                    {
-                        var currentLongEdge = SourceLongEdge(source);
-                        RefreshSizeChoices(currentLongEdge);
-                        ValidateCaptureSizeSelection(next.MaxSize, currentLongEdge);
-                    }
-                }
                 Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
                 File.WriteAllText(SettingsPath + ".tmp", JsonSerializer.Serialize(next, CaptureSettingsJsonContext.Default.CaptureSettings));
                 File.Move(SettingsPath + ".tmp", SettingsPath, true);
                 settings = next;
-                restoreLiveTelemetry = false;
-                await ReconcileLiveTelemetryAsync();
                 RefreshSourceLabel();
                 Render();
             }
@@ -1275,26 +1198,14 @@ public sealed partial class MainWindow : Window
             }
             finally
             {
-                try
-                {
-                    if (restoreLiveTelemetry) await ReconcileLiveTelemetryAsync();
-                }
-                finally
-                {
-                    dialog.IsPrimaryButtonEnabled = true;
-                    mode.IsEnabled = true;
-                    size.IsEnabled = sizeWasEnabled;
-                    deferral.Complete();
-                }
+                dialog.IsPrimaryButtonEnabled = true;
+                mode.IsEnabled = true;
+                size.IsEnabled = sizeWasEnabled;
+                deferral.Complete();
             }
         };
-        liveTelemetryEndpointChanged += RefreshRemoteLiveStatus;
-        try
-        {
-            if (await ShowDialogAsync(dialog) == ContentDialogResult.Secondary)
-                await ShowTelemetryReportsAsync();
-        }
-        finally { liveTelemetryEndpointChanged -= RefreshRemoteLiveStatus; }
+        if (await ShowDialogAsync(dialog) == ContentDialogResult.Secondary)
+            await ShowTelemetryReportsAsync();
     }
 
     private void LoadSettings()
@@ -1387,9 +1298,7 @@ public sealed partial class MainWindow : Window
         if (closing) return;
         args.Cancel = true;
         closing = true;
-        RetireLiveCast(activeLiveCast);
         currentDialog?.Hide();
-        liveTelemetryListener?.Stop();
         lifetime.Cancel();
         StopSending();
         try
@@ -1397,7 +1306,6 @@ public sealed partial class MainWindow : Window
             if (startup is not null) await startup;
             if (pickerFinished is not null) await pickerFinished.Task;
             if (sending is not null) await sending;
-            await StopLiveTelemetryAsync();
             await StopReceiverAsync();
             await discovery;
             if (telemetryReports is not null)
@@ -1484,7 +1392,6 @@ public sealed partial class MainWindow : Window
                 throw new InvalidOperationException("The FPS dropdown could not select 120 FPS.");
             settingsScroll.MaxWidth = 280;
             settingsScroll.MaxHeight = 240;
-            var telemetryWarning = inputs.OfType<TextBlock>().Single(text => text.Text == L("RemoteLiveWarning"));
             foreach (var direction in new[] { FlowDirection.LeftToRight, FlowDirection.RightToLeft })
             {
                 settingsDialog.FlowDirection = direction;
@@ -1496,7 +1403,7 @@ public sealed partial class MainWindow : Window
                     throw new InvalidOperationException($"Narrow Sharing settings did not lay out with vertical-only overflow ({direction}): " +
                         $"overflow={settingsScroll.ScrollableWidth}x{settingsScroll.ScrollableHeight}, scrollbar={scrollBar?.Visibility}/{scrollBar?.ActualWidth}.");
                 var bar = Bounds(scrollBar);
-                foreach (var input in new FrameworkElement[] { audioCodecChoice, telemetryWarning })
+                foreach (var input in new FrameworkElement[] { audioCodecChoice, bitrateChoice })
                 {
                     var bounds = Bounds(input);
                     if (bounds.Width <= 0 || (direction == FlowDirection.LeftToRight

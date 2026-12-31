@@ -230,14 +230,6 @@
 接收端不完整标志（0 = 完整）：{1}
 保留时省略数量：{2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>未记录本地故障</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>允许远程实时遥测</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>连接未加密且不验证身份。任何能访问此电脑的人都可以读取实时遥测。请仅在可信网络上使用，切勿转发端口。对端提供的数值不可信。</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>实时遥测地址：{0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>不可用或已关闭</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>允许远程实时遥测和诊断记录</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>结构化会话、恢复和时间记录目前不可用。如果将来支持，允许后任何可连接的设备都可以在未经身份验证或加密的情况下读取这些记录。</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>可用时允许诊断记录</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>保存以保留此权限。诊断记录目前不可用。</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>音频编解码器</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>请选择 PCM 或 Opus。</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>将视频同步到音频</value></data>

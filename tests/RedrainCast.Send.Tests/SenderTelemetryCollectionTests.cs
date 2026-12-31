@@ -246,8 +246,7 @@ public sealed class SenderTelemetryCollectionTests(ITestOutputHelper output)
             endpoint: new(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, "Test", false),
             settings: settings, source: null, audio: audio, status: _ => { }, session: 42L,
             control: senderControl.GetStream(), stop: timeout.Token, effectiveOptions: null,
-            telemetry: telemetry, ownerRetired: null, pairedDiagnostics: null, pairedClaim: null,
-            pairedSetupDeadlineNs: 0L);
+            telemetry: telemetry);
         var stream = receiverControl.GetStream();
         var request = await Wire.ReadAsync(stream, timeout.Token);
         Assert.Equal(MessageType.SessionRequest, request.Type);
@@ -292,8 +291,7 @@ public sealed class SenderTelemetryCollectionTests(ITestOutputHelper output)
             endpoint: new(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, "Test", false),
             settings: settings, source: null, audio: audio, status: _ => { }, session: 42L,
             control: senderControl.GetStream(), stop: stop.Token, effectiveOptions: null,
-            telemetry: telemetry, ownerRetired: null, pairedDiagnostics: null, pairedClaim: null,
-            pairedSetupDeadlineNs: 0L);
+            telemetry: telemetry);
         var stream = receiverControl.GetStream();
         var request = await Wire.ReadAsync(stream, timeout.Token);
         Assert.Equal(MessageType.SessionRequest, request.Type);

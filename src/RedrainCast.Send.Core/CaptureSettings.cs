@@ -10,28 +10,13 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
     bool ShowPlaybackStatistics = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HdrVideoFormat? VideoColor = null,
     bool EnableVideo = true,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AllowRemoteLiveTelemetry = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int RemoteLiveDisclosureRevision = 0,
     string AudioCodec = "opus",
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SyncVideoToAudio = false)
 {
-    public const int CurrentRemoteLiveDisclosureRevision = 1;
     public const int OriginalSize = 0;
     public const int MaximumOutputDimension = 3840;
     private const int ReceiverQueueLimitMs = 2000;
     private static readonly int[] SizePresets = [OriginalSize, 1280, 1920, 2560, MaximumOutputDimension];
-
-    [JsonIgnore]
-    public bool AllowRemoteLiveDiagnostics =>
-        AllowRemoteLiveTelemetry && RemoteLiveDisclosureRevision == CurrentRemoteLiveDisclosureRevision;
-
-    public CaptureSettings WithRemoteLiveConsent(bool telemetryAllowed, bool diagnosticRecordsAccepted) =>
-        this with
-        {
-            AllowRemoteLiveTelemetry = telemetryAllowed,
-            RemoteLiveDisclosureRevision = telemetryAllowed && diagnosticRecordsAccepted
-                ? CurrentRemoteLiveDisclosureRevision : 0
-        };
 
     public static IReadOnlyList<int> FpsPresets { get; } = Array.AsReadOnly<int>([0, 15, 24, 25, 30, 48, 50, 60, 90, 120]);
 
@@ -68,37 +53,6 @@ public sealed record CaptureSettings(int MaxSize = 1920, int MaxFps = 0, int Vid
         if (VideoCodec is not ("h264" or "h265" or "av1")) throw new ArgumentException("Choose H.264, H.265 or AV1.");
         VideoColor?.Validate(VideoCodec);
     }
-    public sealed class RemoteLiveConsentDraft
-    {
-        public bool TelemetryAllowed { get; private set; }
-        public bool DiagnosticRecordsAccepted { get; private set; }
-
-        public RemoteLiveConsentDraft(CaptureSettings settings)
-        {
-            ArgumentNullException.ThrowIfNull(settings);
-            TelemetryAllowed = settings.AllowRemoteLiveTelemetry;
-            DiagnosticRecordsAccepted = settings.AllowRemoteLiveDiagnostics;
-        }
-
-        public void SetTelemetryAllowed(bool allowed)
-        {
-            TelemetryAllowed = allowed;
-            if (!allowed) DiagnosticRecordsAccepted = false;
-        }
-
-        public void AcceptDiagnosticRecords()
-        {
-            if (!TelemetryAllowed) throw new InvalidOperationException("Remote telemetry must be enabled first.");
-            DiagnosticRecordsAccepted = true;
-        }
-
-        public CaptureSettings Apply(CaptureSettings settings)
-        {
-            ArgumentNullException.ThrowIfNull(settings);
-            return settings.WithRemoteLiveConsent(TelemetryAllowed, DiagnosticRecordsAccepted);
-        }
-    }
-
     public static CaptureSettings ReadSaved(string json)
     {
         using var document = JsonDocument.Parse(json);

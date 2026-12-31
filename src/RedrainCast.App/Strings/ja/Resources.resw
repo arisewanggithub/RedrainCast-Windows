@@ -230,14 +230,6 @@
 受信側の不完全フラグ (0 = 完全): {1}
 保持での省略数: {2}</value><comment>{0} local failure reason; {1} receiver incomplete flags; {2} retention omissions.</comment></data>
   <data name="TelemetryNoLocalFailure" xml:space="preserve"><value>記録されたローカル障害なし</value></data>
-  <data name="RemoteLiveConsent" xml:space="preserve"><value>リモートのライブテレメトリを許可</value></data>
-  <data name="RemoteLiveWarning" xml:space="preserve"><value>暗号化および認証はありません。この PC に接続できる人は誰でもライブテレメトリを読み取れます。信頼できるネットワークのみで使用し、ポートを転送しないでください。相手からの値は信頼できません。</value></data>
-  <data name="RemoteLiveEndpoint" xml:space="preserve"><value>ライブテレメトリの接続先: {0}</value><comment>{0} is an address and port, or unavailable.</comment></data>
-  <data name="RemoteLiveInactive" xml:space="preserve"><value>利用不可またはオフ</value></data>
-  <data name="RemoteLiveDiagnosticsConsent" xml:space="preserve"><value>リモートのライブテレメトリと診断レコードを許可</value></data>
-  <data name="RemoteLiveRecordNotice" xml:space="preserve"><value>構造化されたセッション、復旧、タイミングのレコードはまだ利用できません。今後対応した場合、許可すると接続可能な相手が認証や暗号化なしで読み取れます。</value></data>
-  <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>利用可能になったら診断レコードを許可</value></data>
-  <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>この許可を保持するには保存してください。診断レコードはまだ利用できません。</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>音声コーデック</value></data>
   <data name="AudioSettingsValidation" xml:space="preserve"><value>PCM または Opus を選択してください。</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>映像を音声に同期</value></data>
