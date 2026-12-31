@@ -294,9 +294,12 @@ static async Task VerifyDirectSenderWire(string dll, bool offerEnabled, Cancella
     var request = await Wire.ReadAsync(stream, token, version: Wire.Version);
     Require(request.Type == PacketType.SessionRequest && !request.Object().TryGetProperty("sessionTelemetry", out _),
         "sender selected telemetry");
+    var queueOptions = new ReceiverOptions(false, 2000, 2000);
+    Require(ReceiverOptionProtocol.Parse(request.Object(), ReceiverOptionCapabilities.Implemented) == queueOptions,
+        "sender did not request 2000 ms for each track");
     var acceptance = JsonData.Object(("tracks", JsonData.Value(new[] { 1, 2 })),
         ("mediaToken", invalidAcceptance ? "invalid" : new string('A', 64)),
-        ("receiverOptions", ReceiverOptionProtocol.WireValue(new(false, 250, 250))));
+        ("receiverOptions", ReceiverOptionProtocol.WireValue(queueOptions)));
     if (acceptanceKind == "unsupportedVersion")
         acceptance["sessionTelemetry"] = JsonData.Object(("version", 3), ("intervalMs", null), ("maxBatchBytes", "not inspected"));
     else if (acceptanceKind == "unsupportedParameters")
