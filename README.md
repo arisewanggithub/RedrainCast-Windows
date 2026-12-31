@@ -79,7 +79,13 @@ Send and receive screens in one native Windows application. Windows 11 22H2+,
   addresses remain restricted to that address and address family.
 - Incoming/outgoing setup races have one atomic winner; additional sessions
   cannot evict an active cast. This app excludes its own listener from discovery.
-- Settings retain maximum dimensions, FPS, video bitrate, codecs, orientation and audio.
+- Video size uses the Android presets: Original size, 1280, 1920 (default), 2560, and 3840 px on the longest edge.
+  Presets never upscale at cast start. Original size uses the starting capture dimensions with even-pixel encoder alignment
+  and is unavailable above 3840 px; select a cap for larger sources. Existing custom caps remain selectable while saved.
+  The preset list follows the selected display or window, not the display hosting RedrainCast. An active cast keeps
+  its negotiated output size; restart the cast to use a resized window's new original dimensions. In Original size
+  mode, the size measured during capture-worker preparation is the one used for the cast.
+  Settings also retain FPS, video bitrate, codecs, orientation and audio.
   Video and Audio controls are grouped by track. Disabling a track hides its
   controls without clearing its saved preferences. Audio offers PCM or Opus,
   with Opus selected by default at a fixed target of 256 kbps. Unsupported
@@ -629,8 +635,8 @@ uk, vi, zh-Hans and zh-Hant. All 22 catalogs are included. Unsupported preferenc
 Chinese regions resolve to the appropriate script and pt-PT uses pt-BR.
 
 Home controls, open app dialogs and cached playback-statistics presentation refresh
-without restarting capture or discarding form values. An open numeric form retains
-its original parsing culture. Arabic label containers use right-to-left layout;
+without restarting capture or discarding form values. Sharing settings retain
+the selected values while their labels update. Arabic label containers use right-to-left layout;
 video and thumbnails are never mirrored, and addresses/codec/numeric values retain
 left-to-right presentation. The native Windows source picker is OS-owned, so its
 language cannot be rewritten by the app. Original peer/window names and technical

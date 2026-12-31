@@ -70,7 +70,7 @@ public sealed class HighFpsWiringTests
         Assert.Contains("CaptureSettings.FpsPresets.Append(settings.MaxFps)", source);
         Assert.DoesNotContain("Capture, decode and display performance", source);
         Assert.Contains("SelectedValuePath = nameof(ComboBoxItem.Tag)", source);
-        Assert.Contains("fps.SelectedValue is int cap ? cap : null", source);
+        Assert.Contains("fps.SelectedValue is not int cap", source);
         Assert.Contains("item.Tag is 0 ? L(\"UncappedDefault\")", source);
         Assert.Contains("defaultFps != 0", source);
     }

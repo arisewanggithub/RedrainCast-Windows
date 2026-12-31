@@ -44,15 +44,15 @@ public static class CaptureWorker
                     await video.ConfigureHdrAsync(settings.VideoColor?.Hdr10 == true, stop.Token);
                     await video.PrepareAsync(stop.Token);
                     active = video;
-                    if (video.Width != width || video.Height != height)
+                    if (settings.MaxSize != CaptureSettings.OriginalSize && (video.Width != width || video.Height != height))
                         throw new IOException("Capture source dimensions changed before the worker started. Select the source again.");
                     Console.Error.WriteLine($"Capture worker encoder: {video.EncoderName}");
                     stop.Token.ThrowIfCancellationRequested();
-                    await CaptureWorkerHandshake.WriteReadyAsync(output, width, height, settings.VideoCodec, stop.Token);
+                    await CaptureWorkerHandshake.WriteReadyAsync(output, video.Width, video.Height, settings.VideoCodec, stop.Token);
                     Console.Error.WriteLine("Capture worker bootstrap: READY; capture is disabled until START.");
                     await start.Task.WaitAsync(stop.Token);
                     Console.Error.WriteLine("Capture worker bootstrap: START received; beginning capture.");
-                    var writer = new PacketPipeWriter(output, width, height);
+                    var writer = new PacketPipeWriter(output, video.Width, video.Height);
                     await foreach (var frame in video.ReadFramesAsync(stop.Token))
                         await writer.WriteAsync(frame, stop.Token);
                 }, video.DisposeAsync, Console.Error.WriteLine);

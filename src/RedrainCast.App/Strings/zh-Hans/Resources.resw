@@ -67,7 +67,9 @@
   <data name="OwnAddress" xml:space="preserve"><value>请输入其他设备的地址，而非此电脑的接收地址。</value></data>
   <data name="CopiedAddress" xml:space="preserve"><value>已复制 {0}</value><comment>{0} invariant IP : Port, never translate.</comment></data>
   <data name="SharingSettings" xml:space="preserve"><value>共享设置</value></data>
-  <data name="MaximumDimension" xml:space="preserve"><value>最大边长（64-3840 像素）</value></data>
+  <data name="MaximumDimension" xml:space="preserve"><value>视频尺寸</value></data>
+  <data name="OriginalSize" xml:space="preserve"><value>原始尺寸</value></data>
+  <data name="OriginalSizeUnavailable" xml:space="preserve"><value>此捕获源无法使用原始尺寸。请选择尺寸上限。</value></data>
   <data name="MaximumFPS" xml:space="preserve"><value>最大捕获帧率</value><comment>FPS = frames per second.</comment></data>
   <data name="VideoBitrate" xml:space="preserve"><value>视频码率（0.1-100 Mbps）</value><comment>Mbps = megabits per second. Preserve numeric limits.</comment></data>
   <data name="VideoCodec" xml:space="preserve"><value>视频编解码器</value></data>
@@ -78,7 +80,7 @@
   <data name="Portrait" xml:space="preserve"><value>纵向</value></data>
   <data name="SendAudio" xml:space="preserve"><value>向接收端发送音频（本地播放将静音）</value></data>
   <data name="ShowStatistics" xml:space="preserve"><value>在接收端显示播放统计</value></data>
-  <data name="SettingsValidation" xml:space="preserve"><value>请输入 64 到 3840 像素之间的整数边长，选择不限帧率或 1 到 120 之间的帧率上限，以及 {0} 到 100 Mbps 之间的码率（最多六位小数）。请选择支持的编解码器和画面方向。</value><comment>{0} minimum bitrate formatted using the dialog's retained input culture, even after a language change.</comment></data>
+  <data name="SettingsValidation" xml:space="preserve"><value>请选择支持的视频尺寸、帧率、码率、编解码器和画面方向。</value></data>
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>已保存的编解码器在当前捕获环境中不可用。请先明确选择受支持的编解码器，再保存设置。</value></data>
   <data name="HelpBody" xml:space="preserve"><value>在两台设备上打开 RedrainCast：可使用 Windows 电脑或兼容的 Android 设备。请将两台设备连接到同一个受信任的局域网。
 

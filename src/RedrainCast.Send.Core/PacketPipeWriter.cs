@@ -9,7 +9,8 @@ public sealed class PacketPipeWriter(Stream stream, int width, int height)
 
     public async Task WriteAsync(EncodedVideo frame, CancellationToken token)
     {
-        if (width is < 2 or > 3840 || height is < 2 or > 3840 || (width & 1) != 0 || (height & 1) != 0 ||
+        if (width is < 2 or > CaptureSettings.MaximumOutputDimension ||
+            height is < 2 or > CaptureSettings.MaximumOutputDimension || (width & 1) != 0 || (height & 1) != 0 ||
             frame.Data.Length is 0 or > 4 * 1024 * 1024 || frame.Configuration.Length > 65536 ||
             frame.PtsUs < 0 || frame.PtsUs < previousPts)
             throw new ProtocolException("Capture packet has invalid dimensions, size, configuration or timestamp.");

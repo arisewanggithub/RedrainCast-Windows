@@ -67,7 +67,9 @@
   <data name="OwnAddress" xml:space="preserve"><value>この PC の受信アドレスではなく、別のデバイスのアドレスを入力してください。</value></data>
   <data name="CopiedAddress" xml:space="preserve"><value>{0} をコピーしました</value><comment>{0} invariant IP : Port, never translate.</comment></data>
   <data name="SharingSettings" xml:space="preserve"><value>共有設定</value></data>
-  <data name="MaximumDimension" xml:space="preserve"><value>最大辺長 (64-3840 ピクセル)</value></data>
+  <data name="MaximumDimension" xml:space="preserve"><value>映像サイズ</value></data>
+  <data name="OriginalSize" xml:space="preserve"><value>元のサイズ</value></data>
+  <data name="OriginalSizeUnavailable" xml:space="preserve"><value>このキャプチャ元では元のサイズを使用できません。サイズの上限を選択してください。</value></data>
   <data name="MaximumFPS" xml:space="preserve"><value>画面取得の上限 FPS</value><comment>FPS = frames per second.</comment></data>
   <data name="VideoBitrate" xml:space="preserve"><value>映像ビットレート (0.1-100 Mbps)</value><comment>Mbps = megabits per second. Preserve numeric limits.</comment></data>
   <data name="VideoCodec" xml:space="preserve"><value>映像コーデック</value></data>
@@ -78,7 +80,7 @@
   <data name="Portrait" xml:space="preserve"><value>縦向き</value></data>
   <data name="SendAudio" xml:space="preserve"><value>受信先に音声を送信 (この PC の再生音を消音)</value></data>
   <data name="ShowStatistics" xml:space="preserve"><value>受信側に再生統計を表示</value></data>
-  <data name="SettingsValidation" xml:space="preserve"><value>最大辺長は 64 から 3840 ピクセルの整数、FPS の上限は無制限または 1 から 120、ビットレートは {0} から 100 Mbps (小数点以下 6 桁まで) で入力してください。対応するコーデックと表示方向を選択してください。</value><comment>{0} minimum bitrate formatted using the dialog's retained input culture, even after a language change.</comment></data>
+  <data name="SettingsValidation" xml:space="preserve"><value>対応する映像サイズ、フレームレート、ビットレート、コーデック、表示方向を選択してください。</value></data>
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>保存済みのコーデックは現在の画面取得環境では利用できません。対応するコーデックを明示的に選択してから保存してください。</value></data>
   <data name="HelpBody" xml:space="preserve"><value>両方のデバイス (Windows PC または対応する Android デバイス) で RedrainCast を開き、同じ信頼できるローカルネットワークに接続してください。
 

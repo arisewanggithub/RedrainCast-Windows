@@ -17,7 +17,7 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
     private Process? process;
     private OwnedProcessJob? job;
     private Task? preparation;
-    private Task? readinessRead;
+    private Task<(int Width, int Height)>? readinessRead;
     private Task? stderrTask, monitorTask, shutdownTask;
     private readonly List<Task> keyRequests = [];
     private bool retiring;
@@ -32,11 +32,22 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
     private string encoderName;
     public string EncoderName => Volatile.Read(ref encoderName);
     public virtual RedrainCast.Protocol.HdrVideoFormat ColorFormat => RedrainCast.Protocol.HdrVideoFormat.Sdr;
-    public int Width { get; }
-    public int Height { get; }
+    private sealed record Dimensions(int Width, int Height);
+    private Dimensions dimensions;
+    public (int Width, int Height) OutputSize
+    {
+        get
+        {
+            var size = Volatile.Read(ref dimensions);
+            return (size.Width, size.Height);
+        }
+    }
+    public int Width => OutputSize.Width;
+    public int Height => OutputSize.Height;
     protected abstract string Kind { get; }
     protected virtual bool ForwardDiagnostics => false;
     protected virtual bool RequiresStartCommand => false;
+    protected virtual bool UsePreparedDimensions => false;
     protected virtual CancellationToken SourceClosed => CancellationToken.None;
     protected virtual void ValidateSource() { }
     public virtual bool SupportsStreamRecovery => false;
@@ -79,8 +90,7 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
     {
         this.executable = Path.GetFullPath(executable);
         if (!File.Exists(this.executable)) throw new FileNotFoundException("Capture executable was not found.", this.executable);
-        Width = width;
-        Height = height;
+        dimensions = new(width, height);
         this.codec = codec;
         this.encoderName = encoderName;
         this.privateMemoryLimit = privateMemoryLimit;
@@ -196,9 +206,13 @@ public abstract class ProcessVideoSource : IRecoverableVideoSource
         try
         {
             StartProcess();
-            readinessRead = CaptureWorkerHandshake.ReadReadyAsync(process!.StandardOutput.BaseStream, Width, Height, codec, limit.Token);
-            await readinessRead.WaitAsync(limit.Token);
+            var (width, height) = OutputSize;
+            readinessRead = CaptureWorkerHandshake.ReadReadyAsync(process!.StandardOutput.BaseStream, width, height, codec,
+                limit.Token, allowDifferentDimensions: UsePreparedDimensions);
+            var ready = await readinessRead.WaitAsync(limit.Token);
             ValidateSource();
+            if (UsePreparedDimensions)
+                Volatile.Write(ref dimensions, new(ready.Width, ready.Height));
             diagnostic($"{Kind} READY received; metadata and encoder initialized, capture has not started.");
         }
         catch (OperationCanceledException error) when (SourceClosed.IsCancellationRequested)

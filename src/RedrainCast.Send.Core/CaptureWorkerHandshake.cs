@@ -35,7 +35,8 @@ public static class CaptureWorkerHandshake
         await stream.FlushAsync(token);
     }
 
-    public static async Task ReadReadyAsync(Stream stream, int width, int height, string codec, CancellationToken token)
+    public static async Task<(int Width, int Height)> ReadReadyAsync(Stream stream, int width, int height, string codec,
+        CancellationToken token, bool allowDifferentDimensions = false)
     {
         ValidateDimensions(width, height);
         var codecId = CodecId(codec);
@@ -45,10 +46,13 @@ public static class CaptureWorkerHandshake
             throw new ProtocolException("Capture worker preparation returned an invalid magic or revision.");
         var metadata = new byte[12];
         await stream.ReadExactlyAsync(metadata, token);
-        if (BinaryPrimitives.ReadInt32BigEndian(metadata) != width ||
-            BinaryPrimitives.ReadInt32BigEndian(metadata.AsSpan(4)) != height ||
+        var readyWidth = BinaryPrimitives.ReadInt32BigEndian(metadata);
+        var readyHeight = BinaryPrimitives.ReadInt32BigEndian(metadata.AsSpan(4));
+        ValidateDimensions(readyWidth, readyHeight);
+        if ((!allowDifferentDimensions && (readyWidth != width || readyHeight != height)) ||
             BinaryPrimitives.ReadUInt32BigEndian(metadata.AsSpan(8)) != codecId)
             throw new ProtocolException("Capture worker preparation changed its fixed codec or dimensions.");
+        return (readyWidth, readyHeight);
     }
 
     private static uint CodecId(string codec) => codec switch
@@ -61,7 +65,8 @@ public static class CaptureWorkerHandshake
 
     private static void ValidateDimensions(int width, int height)
     {
-        if (width is < 2 or > 3840 || height is < 2 or > 3840 || (width & 1) != 0 || (height & 1) != 0)
+        if (width is < 2 or > CaptureSettings.MaximumOutputDimension ||
+            height is < 2 or > CaptureSettings.MaximumOutputDimension || (width & 1) != 0 || (height & 1) != 0)
             throw new ProtocolException("Capture worker preparation requires valid even dimensions.");
     }
 }

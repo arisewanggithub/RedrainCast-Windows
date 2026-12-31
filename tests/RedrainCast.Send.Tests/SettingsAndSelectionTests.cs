@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using RedrainCast.Send.Core;
@@ -156,7 +155,6 @@ public sealed class SettingsAndSelectionTests
         Assert.Throws<ArgumentException>(() => new CaptureSettings(MaxFps: -1).Validate());
         Assert.Equal(60, CaptureSettings.ReadSaved("""{"MaxFps":60}""").MaxFps);
         Assert.Equal(0, CaptureSettings.ReadSaved("{}").MaxFps);
-        Assert.Equal(0, CaptureSettings.ParseInput("1920", "8", 0, "auto", CultureInfo.InvariantCulture).Settings!.MaxFps);
     }
 
     [Theory]
@@ -331,59 +329,27 @@ public sealed class SettingsAndSelectionTests
         Assert.Throws<FormatException>(() => settings.Request("", new(VideoQueueLimitMs: 2000, AudioQueueLimitMs: 2000)));
     }
 
-    [Theory]
-    [InlineData("", "8", true, false)]
-    [InlineData("720.5", "8", true, false)]
-    [InlineData("63", "8", true, false)]
-    [InlineData("3841", "8", true, false)]
-    [InlineData("720", "", false, true)]
-    [InlineData("720", "NaN", false, true)]
-    [InlineData("720", "Infinity", false, true)]
-    [InlineData("720", "8e1", false, true)]
-    [InlineData("720", "0.09", false, true)]
-    [InlineData("720", "100.1", false, true)]
-    [InlineData("720", "8.0000001", false, true)]
-    [InlineData("720", "1,5", false, true)]
-    public void InvalidTextIsReportedWithoutClampingOrSubstitution(string size, string mbps,
-        bool dimensionError, bool bitrateError)
+    [Fact]
+    public void SizeChoicesMatchAndroidPresetsAndRetainTheSavedCap()
     {
-        var result = CaptureSettings.ParseInput(size, mbps, 60, "auto", CultureInfo.InvariantCulture);
-        Assert.Null(result.Settings);
-        Assert.Equal(dimensionError, result.DimensionError != null);
-        Assert.Equal(bitrateError, result.BitrateError != null);
+        Assert.Equal(new[] { 0, 1280, 1920, 2560, 3840 }, CaptureSettings.SizeChoices(1920, 1920, null));
+        Assert.Equal(new[] { 0, 1280, 1920 }, CaptureSettings.SizeChoices(1920, 1920, 1600));
+        Assert.Equal(new[] { 0, 1280, 1920, 2560, 3840 }, CaptureSettings.SizeChoices(1920, 1920, 3840));
+        Assert.Equal(new[] { 1280, 1920, 2560, 3000, 3840 }, CaptureSettings.SizeChoices(3000, 1280, 5120));
+        Assert.Equal(new[] { 0, 1280, 3000 }, CaptureSettings.SizeChoices(3000, 1280, 1600));
+        Assert.Equal(new[] { 0, 1280, 1920, 2560, 3840 }, CaptureSettings.SizeChoices(0, 0, 5120));
     }
 
-    [Theory]
-    [InlineData("en-US", "8.5")]
-    [InlineData("fr-FR", "8,5")]
-    public void DecimalBitrateUsesTheUiCultureAndRetainsExactBits(string culture, string mbps)
+    [Fact]
+    public void OriginalSizePersistsAndRejectsOversizeRatherThanDownscaling()
     {
-        var input = CaptureSettings.ParseInput("720", mbps, 120, "auto", CultureInfo.GetCultureInfo(culture));
-        Assert.Equal(new CaptureSettings(720, 120, 8_500_000), input.Settings);
-        Assert.Null(input.DimensionError);
-        Assert.Null(input.BitrateError);
-        Assert.Null(input.FpsError);
-    }
-
-    [Theory]
-    [InlineData("1920", "8", 0)]
-    [InlineData("1920", "8", 1)]
-    [InlineData("64", "0.1", 15)]
-    [InlineData("3840", "100", 120)]
-    [InlineData("1920", "8.123456", 90)]
-    public void ValidBoundariesAndFractionalMbpsAreAccepted(string size, string mbps, int fps)
-    {
-        Assert.NotNull(CaptureSettings.ParseInput(size, mbps, fps, "auto", CultureInfo.InvariantCulture).Settings);
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData(-1)]
-    [InlineData(121)]
-    public void InvalidFpsChoicesFailWithoutDefaultingToUncapped(int? fps)
-    {
-        var input = CaptureSettings.ParseInput("1920", "8", fps, "auto", CultureInfo.InvariantCulture);
-        Assert.Null(input.Settings);
-        Assert.Equal("Choose Uncapped or an FPS cap from 1 to 120.", input.FpsError);
+        var preferences = CaptureSettings.ReadSaved("""{"MaxSize":0}""");
+        Assert.Equal(0, JsonSerializer.SerializeToElement(preferences.Request("Hardware")).GetProperty("video").GetProperty("maxSize").GetInt32());
+        Assert.Equal((2560, 1440), preferences.OutputSize(2560, 1440));
+        Assert.Equal((2160, 3840), preferences.OutputSize(2160, 3840));
+        Assert.Equal((1920, 1080), preferences.OutputSize(1921, 1081));
+        Assert.Throws<ArgumentException>(() => preferences.OutputSize(3841, 2160));
+        Assert.Equal((3840, 1620), (preferences with { MaxSize = 3840 }).OutputSize(5120, 2160));
+        Assert.Throws<ArgumentException>(() => (preferences with { MaxSize = -1 }).Validate());
     }
 }

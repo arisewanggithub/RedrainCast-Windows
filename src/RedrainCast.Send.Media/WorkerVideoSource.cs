@@ -34,6 +34,7 @@ public sealed class WorkerVideoSource : ProcessVideoSource, IHdrVideoSource, IWi
     protected override string Kind => "Capture worker";
     protected override bool ForwardDiagnostics => true;
     protected override bool RequiresStartCommand => true;
+    protected override bool UsePreparedDimensions => settings.MaxSize == CaptureSettings.OriginalSize;
     protected override CancellationToken SourceClosed => source.Closed;
     protected override void ValidateSource()
     {
@@ -49,8 +50,13 @@ public sealed class WorkerVideoSource : ProcessVideoSource, IHdrVideoSource, IWi
     }
 
     public WorkerVideoSource(string executable, CaptureSource source, CaptureSettings settings, Action<string> diagnostic)
-        : base(ExecutablePath(executable), settings.OutputSize(source.Item.Size.Width, source.Item.Size.Height).Width,
-            settings.OutputSize(source.Item.Size.Width, source.Item.Size.Height).Height, settings.VideoCodec,
+        : this(executable, source, settings, diagnostic, ReadOutputSize(source, settings))
+    {
+    }
+
+    private WorkerVideoSource(string executable, CaptureSource source, CaptureSettings settings, Action<string> diagnostic,
+        (int Width, int Height) outputSize)
+        : base(ExecutablePath(executable), outputSize.Width, outputSize.Height, settings.VideoCodec,
             $"Isolated hardware {settings.VideoCodec}", diagnostic, 1024L * 1024 * 1024)
     {
         settings.Validate();
@@ -66,6 +72,12 @@ public sealed class WorkerVideoSource : ProcessVideoSource, IHdrVideoSource, IWi
     }
 
     private static string ExecutablePath(string appExecutable) => Path.GetFullPath(appExecutable);
+
+    private static (int Width, int Height) ReadOutputSize(CaptureSource source, CaptureSettings settings)
+    {
+        var size = source.Item.Size;
+        return settings.OutputSize(size.Width, size.Height);
+    }
 
     protected override IEnumerable<string> Arguments() =>
     [

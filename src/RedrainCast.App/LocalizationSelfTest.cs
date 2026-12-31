@@ -257,7 +257,7 @@ public sealed partial class MainWindow
             var panel = (StackPanel)((ScrollViewer)settingsDialog.Content).Content;
             T Input<T>(string name) where T : FrameworkElement =>
                 SharingSettingsInputs(panel).OfType<T>().Single(control => control.Name == name);
-            var dimension = Input<TextBox>("MaximumDimensionInput");
+            var dimension = Input<ComboBox>("MaximumDimensionInput");
             var fps = Input<ComboBox>("VideoFpsInput");
             var bitrate = Input<ComboBox>("VideoBitrateInput");
             var codec = Input<ComboBox>("VideoCodecInput");
@@ -271,7 +271,7 @@ public sealed partial class MainWindow
             var remoteRecordNotice = Input<TextBlock>("RemoteLiveRecordNotice");
             var remoteRecordAccept = Input<Button>("RemoteLiveRecordAccept");
             var remoteRecordGranted = Input<TextBlock>("RemoteLiveRecordGranted");
-            dimension.Text = "1920";
+            dimension.SelectedValue = 1920;
             bitrate.SelectedValue = 15_000_000;
             fps.SelectedValue = 120;
             orientation.SelectedIndex = 2;
@@ -279,7 +279,6 @@ public sealed partial class MainWindow
             mode.SelectedValue = 2;
             audioCodec.SelectedValue = "raw";
             remoteLive.IsChecked = !settings.AllowRemoteLiveTelemetry;
-            dimension.Select(1, 2);
             var originalLiveListener = liveTelemetryListener;
             await using (var probe = LiveTelemetryListener.StartLoopback(new LiveTelemetryRegistry(), consent: true))
             {
@@ -297,7 +296,7 @@ public sealed partial class MainWindow
                     }
                     finally { liveTelemetryEndpointChanged -= OnEndpointChanged; }
                     if (remoteLiveStatus.Text != L("RemoteLiveEndpoint", L("RemoteLiveInactive")) ||
-                        dimension.Text != "1920" || dimension.SelectionStart != 1 || dimension.SelectionLength != 2 ||
+                        dimension.SelectedValue is not 1920 ||
                         bitrate.SelectedValue is not 15_000_000 || remoteLive.IsChecked != !settings.AllowRemoteLiveTelemetry)
                         throw new InvalidOperationException("Listener shutdown did not refresh status without changing unsaved input.");
                 }
@@ -310,8 +309,9 @@ public sealed partial class MainWindow
             foreach (var language in AppLanguages.Supported)
             {
                 await NotifyAsync(language);
-                if (!ReferenceEquals(currentDialog, settingsDialog) || dimension.Text != "1920" || bitrate.SelectedValue is not 15_000_000 ||
-                    fps.SelectedValue is not int cap || cap != 120 || orientation.SelectedIndex != 2 ||
+                if (!ReferenceEquals(currentDialog, settingsDialog) || dimension.SelectedValue is not 1920 ||
+                    ((ComboBoxItem)dimension.SelectedItem).Content?.ToString() != $"1920 {L("UnitPixels")}" ||
+                    bitrate.SelectedValue is not 15_000_000 || fps.SelectedValue is not 120 || orientation.SelectedIndex != 2 ||
                     codec.SelectedItem is not CodecChoice { Codec: "h265" } || mode.SelectedValue is not 2 ||
                     audioCodec.SelectedValue is not "raw" ||
                     remoteLive.IsChecked != !settings.AllowRemoteLiveTelemetry ||
@@ -324,12 +324,7 @@ public sealed partial class MainWindow
                     settingsDialog.Title?.ToString() != L("SharingSettings") ||
                     settingsDialog.PrimaryButtonText != L("Save") || settingsDialog.CloseButtonText != L("Cancel"))
                     throw new InvalidOperationException($"Open sharing dialog lost unsaved values or labels for {language}.");
-                var parsed = CaptureSettings.ParseInput(dimension.Text, ((int)bitrate.SelectedValue / 1_000_000m)
-                    .ToString(System.Globalization.CultureInfo.GetCultureInfo("fr")), cap, "portrait",
-                    System.Globalization.CultureInfo.GetCultureInfo("fr"), "h265", true);
-                if (parsed.Settings?.VideoBitrate != 15_000_000)
-                    throw new InvalidOperationException("The retained French edit context did not preserve the bitrate.");
-                checks.Add(JsonData.Object(("phase", "localization-settings-dialog"), ("language", language), ("editCulture", "fr"),
+                checks.Add(JsonData.Object(("phase", "localization-settings-dialog"), ("language", language),
                     ("unsavedValuesRetained", true), ("settingsWritten", false)));
                 foreach (var selectedMode in new[] { 0, 1, 2 })
                 {
@@ -340,7 +335,7 @@ public sealed partial class MainWindow
                         videoGroup.Visibility != (hasVideo ? Visibility.Visible : Visibility.Collapsed) ||
                         audioGroup.Visibility != (hasAudio ? Visibility.Visible : Visibility.Collapsed) ||
                         audioCodec.IsEnabled != hasAudio || audioCodec.SelectedValue is not "raw" ||
-                        dimension.Text != "1920" || bitrate.SelectedValue is not 15_000_000)
+                        dimension.SelectedValue is not 1920 || bitrate.SelectedValue is not 15_000_000)
                         throw new InvalidOperationException("Mode switching changed retained values or enabled the wrong inputs.");
                     CheckTextBounds(settingsDialog, language, $"settings-dialog-mode-{selectedMode}");
                 }

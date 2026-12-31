@@ -67,7 +67,9 @@
   <data name="OwnAddress" xml:space="preserve"><value>이 PC의 수신 주소가 아닌 다른 장치의 주소를 입력하세요.</value></data>
   <data name="CopiedAddress" xml:space="preserve"><value>{0} 복사됨</value><comment>{0} invariant IP : Port, never translate.</comment></data>
   <data name="SharingSettings" xml:space="preserve"><value>공유 설정</value></data>
-  <data name="MaximumDimension" xml:space="preserve"><value>최대 크기(64-3840픽셀)</value></data>
+  <data name="MaximumDimension" xml:space="preserve"><value>영상 크기</value></data>
+  <data name="OriginalSize" xml:space="preserve"><value>원본 크기</value></data>
+  <data name="OriginalSizeUnavailable" xml:space="preserve"><value>이 캡처 소스에는 원본 크기를 사용할 수 없습니다. 크기 제한을 선택하세요.</value></data>
   <data name="MaximumFPS" xml:space="preserve"><value>최대 캡처 FPS</value><comment>FPS = frames per second.</comment></data>
   <data name="VideoBitrate" xml:space="preserve"><value>비디오 비트 전송률(0.1-100 Mbps)</value><comment>Mbps = megabits per second. Preserve numeric limits.</comment></data>
   <data name="VideoCodec" xml:space="preserve"><value>비디오 코덱</value></data>
@@ -78,7 +80,7 @@
   <data name="Portrait" xml:space="preserve"><value>세로</value></data>
   <data name="SendAudio" xml:space="preserve"><value>수신 장치로 오디오 보내기(로컬 재생 음소거)</value></data>
   <data name="ShowStatistics" xml:space="preserve"><value>수신 장치에 재생 통계 표시</value></data>
-  <data name="SettingsValidation" xml:space="preserve"><value>크기는 64~3840픽셀의 정수, FPS 상한은 제한 없음 또는 1~120, 비트 전송률은 {0}~100 Mbps(소수점 이하 최대 6자리)로 입력하세요. 지원되는 코덱과 방향을 선택하세요.</value><comment>{0} minimum bitrate formatted using the dialog's retained input culture, even after a language change.</comment></data>
+  <data name="SettingsValidation" xml:space="preserve"><value>지원되는 영상 크기, 프레임 속도, 비트 전송률, 코덱 및 방향을 선택하세요.</value></data>
   <data name="SavedCodecUnavailable" xml:space="preserve"><value>현재 캡처 환경에서는 저장된 코덱을 사용할 수 없습니다. 저장하기 전에 지원되는 코덱을 직접 선택하세요.</value></data>
   <data name="HelpBody" xml:space="preserve"><value>두 장치에서 RedrainCast를 여세요. Windows PC 또는 호환되는 Android 장치를 사용할 수 있습니다. 두 장치를 신뢰할 수 있는 동일한 로컬 네트워크에 연결하세요.
 

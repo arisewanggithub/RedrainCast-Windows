@@ -719,6 +719,8 @@ public sealed partial class MainWindow : Window
             await StopReceiverAsync();
             var selected = selectedSettings.EnableVideo
                 ? source ?? throw new InvalidOperationException("Choose a display or window first.") : null;
+            if (selectedSettings.MaxSize == CaptureSettings.OriginalSize)
+                ValidateCaptureSizeSelection(selectedSettings.MaxSize, SourceLongEdge(selected));
             Diagnostic($"Sender starting: target={endpoint.Key}; source={(selected is null ? "audio output" : selected.IsWindow ? "window" : "display")}; " +
                 $"captureSize={(selected is null ? "disabled" : $"{selected.Item.Size.Width}x{selected.Item.Size.Height}")}; " +
                 $"settings={JsonSerializer.Serialize(selectedSettings, CaptureSettingsJsonContext.Default.CaptureSettings)}");
@@ -730,23 +732,24 @@ public sealed partial class MainWindow : Window
                     throw new InvalidOperationException("Synthetic peer audio is restricted to isolated self-tests.");
                 await using IAudioSource? audio = selectedSettings.EnableAudio
                     ? peerSelfTestAudioFactory?.Invoke() ?? new WindowsAudioSource(selectedSettings.AudioCodec) : null;
-                DispatcherQueue.TryEnqueue(() =>
+                string OutgoingParameters()
                 {
-                    if (!ReferenceEquals(sendStop, stop) || outgoing is null) return;
-                    if (outgoingVideo is null)
-                    {
-                        RenderDevices();
-                        return;
-                    }
+                    if (outgoingVideo is null) return "";
                     var codec = selectedSettings.VideoCodec switch
                     {
                         "h264" => "H.264", "h265" => "H.265 (HEVC)", "av1" => "AV1",
                         _ => throw new NotSupportedException("Unsupported video codec.")
                     };
+                    var (width, height) = outgoingVideo.OutputSize;
+                    var parameters = $"{codec} - {width.ToString(CultureInfo.InvariantCulture)} x {height.ToString(CultureInfo.InvariantCulture)}";
+                    return outgoingVideo.ColorFormat.Hdr10 ? parameters + " - HDR10" : parameters;
+                }
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!ReferenceEquals(sendStop, stop) || outgoing is null) return;
                     outgoing = outgoing with
                     {
-                        Parameters = $"{codec} - {outgoingVideo.Width.ToString(CultureInfo.InvariantCulture)} x {outgoingVideo.Height.ToString(CultureInfo.InvariantCulture)}",
-                        Encoder = outgoingVideo.EncoderName
+                        Parameters = OutgoingParameters(), Encoder = outgoingVideo?.EncoderName ?? ""
                     };
                     RenderDevices();
                 });
@@ -772,13 +775,10 @@ public sealed partial class MainWindow : Window
                         {
                             if (!closing && ReferenceEquals(sendStop, stop) && outgoing is not null)
                             {
-                                var parameters = outgoing.Parameters;
-                                if (outgoingVideo?.ColorFormat.Hdr10 == true && !parameters.EndsWith(" - HDR10", StringComparison.Ordinal))
-                                    parameters += " - HDR10";
                                 outgoing = outgoing.ApplyStatus(text) with
                                 {
                                     Encoder = outgoingVideo?.EncoderName ?? "",
-                                    Parameters = parameters
+                                    Parameters = OutgoingParameters()
                                 };
                                 RenderDevices();
                             }
@@ -800,7 +800,8 @@ public sealed partial class MainWindow : Window
         catch (Exception error)
         {
             RetireLiveCast(liveCast);
-            ReportAction(error, error is UncappedFpsUnavailableException ||
+            ReportAction(error, error is UiActionException action ? action.Key :
+                error is UncappedFpsUnavailableException ||
                 error.InnerException is UncappedFpsUnavailableException ? "UncappedFpsUnavailable" :
                 VideoSyncNegotiationException.Contains(error) ? "SyncVideoToAudioUnavailable" :
                 VideoSyncEncoderException.Contains(error) ? "RetryAction" : "SendingFailed");
@@ -937,10 +938,51 @@ public sealed partial class MainWindow : Window
         await ShowSharingSettingsDialogAsync(codecSelection, ReadCodecSelectionAsync);
     }
 
+    private static int? SourceLongEdge(CaptureSource? selected)
+    {
+        if (selected is null || selected.Closed.IsCancellationRequested) return null;
+        var size = selected.Item.Size;
+        return Math.Max(size.Width, size.Height);
+    }
+
+    private static void ValidateCaptureSizeSelection(int maxSize, int? sourceLongEdge)
+    {
+        if (maxSize == CaptureSettings.OriginalSize && !CaptureSettings.IsOriginalSizeAvailable(sourceLongEdge))
+            throw new UiActionException("OriginalSizeUnavailable");
+    }
+
     private async Task ShowSharingSettingsDialogAsync(CodecSelection? codecSelection, Func<Task<CodecSelection>> refreshSelection)
     {
-        var editCulture = strings.Culture;
-        var size = new TextBox { Name = "MaximumDimensionInput", Text = settings.MaxSize.ToString(editCulture), FlowDirection = FlowDirection.LeftToRight };
+        var sourceLongEdge = settings.EnableVideo ? SourceLongEdge(source) : null;
+        var savedMaxSize = settings.MaxSize;
+        ComboBoxItem[] SizeItems(int selected) => CaptureSettings.SizeChoices(savedMaxSize, selected, sourceLongEdge)
+            .Select(cap => new ComboBoxItem
+            {
+                Tag = cap, IsEnabled = cap != CaptureSettings.OriginalSize || CaptureSettings.IsOriginalSizeAvailable(sourceLongEdge)
+            }).ToArray();
+        var size = new ComboBox
+        {
+            Name = "MaximumDimensionInput", ItemsSource = SizeItems(settings.MaxSize),
+            SelectedValuePath = nameof(ComboBoxItem.Tag), SelectedValue = settings.MaxSize,
+            HorizontalAlignment = HorizontalAlignment.Stretch, FlowDirection = FlowDirection.LeftToRight
+        };
+        void RefreshSizeLabels()
+        {
+            size.Header = InputHeader("MaximumDimension");
+            foreach (var item in size.Items.Cast<ComboBoxItem>())
+                item.Content = item.Tag is CaptureSettings.OriginalSize
+                    ? (item.IsEnabled ? L("OriginalSize") : L("OriginalSizeUnavailable"))
+                    : $"{((int)item.Tag).ToString(strings.Culture)} {L("UnitPixels")}";
+        }
+        void RefreshSizeChoices(int? currentLongEdge)
+        {
+            if (sourceLongEdge == currentLongEdge || size.SelectedValue is not int selectedSize) return;
+            sourceLongEdge = currentLongEdge;
+            size.ItemsSource = SizeItems(selectedSize);
+            size.SelectedValue = selectedSize;
+            RefreshSizeLabels();
+        }
+        size.DropDownOpened += (_, _) => RefreshSizeChoices(SourceLongEdge(source));
         var fps = new ComboBox
         {
             Name = "VideoFpsInput",
@@ -1024,7 +1066,7 @@ public sealed partial class MainWindow : Window
             mode.Header = InputHeader("CastingMode");
             foreach (var item in mode.Items.Cast<ComboBoxItem>())
                 item.Content = L(item.Tag switch { 0 => "VideoOnly", 1 => "AudioOnly", _ => "VideoAndAudio" });
-            size.Header = InputHeader("MaximumDimension");
+            RefreshSizeLabels();
             fps.Header = InputHeader("MaximumFPS");
             foreach (var item in fps.Items.Cast<ComboBoxItem>())
                 item.Content = item.Tag is 0 ? L("UncappedDefault") :
@@ -1059,7 +1101,7 @@ public sealed partial class MainWindow : Window
             dialog.SecondaryButtonText = L("TelemetryReports");
             dialog.CloseButtonText = L("Cancel");
             errorLabel.Text = settingsErrorKey is null ? "" :
-                L(settingsErrorKey, 0.1m.ToString(editCulture)) +
+                L(settingsErrorKey) +
                 (settingsErrorDetail is null ? "" : "\n" + L("TechnicalDetails", strings.LeftToRight(settingsErrorDetail)));
         }
         remoteLive.Checked += (_, _) =>
@@ -1089,6 +1131,7 @@ public sealed partial class MainWindow : Window
         {
             var videoEnabled = mode.SelectedIndex is 0 or 2;
             var audioEnabled = mode.SelectedIndex is 1 or 2;
+            if (videoEnabled) RefreshSizeChoices(SourceLongEdge(source));
             foreach (var element in new Control[] { size, fps, bitrate, codec, orientation })
                 element.IsEnabled = videoEnabled;
             videoGroup.Visibility = videoEnabled ? Visibility.Visible : Visibility.Collapsed;
@@ -1098,7 +1141,7 @@ public sealed partial class MainWindow : Window
             syncVideoToAudio.IsEnabled = videoEnabled && audioEnabled;
             audioHint.Visibility = audioEnabled ? Visibility.Visible : Visibility.Collapsed;
             UpdateAudioHint();
-            if (!videoEnabled && settingsErrorKey is ("SavedCodecUnavailable" or "SettingsUnavailable"))
+            if (!videoEnabled && settingsErrorKey is ("SavedCodecUnavailable" or "SettingsUnavailable" or "OriginalSizeUnavailable"))
             {
                 settingsErrorKey = null;
                 settingsErrorDetail = null;
@@ -1141,6 +1184,9 @@ public sealed partial class MainWindow : Window
             var deferral = click.GetDeferral();
             dialog.IsPrimaryButtonEnabled = false;
             mode.IsEnabled = false;
+            var sizeWasEnabled = size.IsEnabled;
+            size.IsEnabled = false;
+            var restoreLiveTelemetry = false;
             try
             {
                 var videoEnabled = mode.SelectedIndex is 0 or 2;
@@ -1172,14 +1218,14 @@ public sealed partial class MainWindow : Window
                         0 => "auto", 1 => "landscape", 2 => "portrait",
                         _ => throw new ArgumentException("Choose a receiver orientation before saving.")
                     };
-                    var selectedBitrate = bitrate.SelectedValue is int bits
-                        ? (bits / 1_000_000m).ToString(editCulture)
-                        : throw new UiActionException("SettingsValidation");
-                    var input = CaptureSettings.ParseInput(size.Text, selectedBitrate,
-                        fps.SelectedValue is int cap ? cap : null,
-                        receiverOrientation, editCulture, videoCodec, audioEnabled, playbackStats.IsChecked == true);
-                    next = input.Settings ?? throw new ArgumentException(string.Join(" ",
-                        new[] { input.DimensionError, input.BitrateError, input.FpsError }.OfType<string>()));
+                    var currentLongEdge = SourceLongEdge(source);
+                    RefreshSizeChoices(currentLongEdge);
+                    if (size.SelectedValue is not int maxSize || bitrate.SelectedValue is not int bits ||
+                        fps.SelectedValue is not int cap)
+                        throw new UiActionException("SettingsValidation");
+                    ValidateCaptureSizeSelection(maxSize, currentLongEdge);
+                    next = new CaptureSettings(maxSize, cap, bits, audioEnabled,
+                        receiverOrientation, videoCodec, playbackStats.IsChecked == true);
                 }
                 else
                 {
@@ -1193,11 +1239,27 @@ public sealed partial class MainWindow : Window
                 };
                 next = remoteConsent.Apply(next);
                 next.Validate();
-                if (!next.AllowRemoteLiveTelemetry) await StopLiveTelemetryAsync();
+                if (!next.AllowRemoteLiveTelemetry)
+                {
+                    restoreLiveTelemetry = settings.AllowRemoteLiveTelemetry && liveTelemetryListener is { IsRunning: true };
+                    await StopLiveTelemetryAsync();
+                    if (cancelled)
+                    {
+                        click.Cancel = true;
+                        return;
+                    }
+                    if (videoEnabled)
+                    {
+                        var currentLongEdge = SourceLongEdge(source);
+                        RefreshSizeChoices(currentLongEdge);
+                        ValidateCaptureSizeSelection(next.MaxSize, currentLongEdge);
+                    }
+                }
                 Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
                 File.WriteAllText(SettingsPath + ".tmp", JsonSerializer.Serialize(next, CaptureSettingsJsonContext.Default.CaptureSettings));
                 File.Move(SettingsPath + ".tmp", SettingsPath, true);
                 settings = next;
+                restoreLiveTelemetry = false;
                 await ReconcileLiveTelemetryAsync();
                 RefreshSourceLabel();
                 Render();
@@ -1208,14 +1270,22 @@ public sealed partial class MainWindow : Window
                     error is ArgumentException ? "SettingsValidation" : "RetryAction";
                 settingsErrorDetail = error is ArgumentException ? null : error.Message;
                 RefreshSettingsLabels();
-                ReportAction(error, settingsErrorKey!, 0.1m.ToString(editCulture));
+                ReportAction(error, settingsErrorKey!);
                 click.Cancel = true;
             }
             finally
             {
-                dialog.IsPrimaryButtonEnabled = true;
-                mode.IsEnabled = true;
-                deferral.Complete();
+                try
+                {
+                    if (restoreLiveTelemetry) await ReconcileLiveTelemetryAsync();
+                }
+                finally
+                {
+                    dialog.IsPrimaryButtonEnabled = true;
+                    mode.IsEnabled = true;
+                    size.IsEnabled = sizeWasEnabled;
+                    deferral.Complete();
+                }
             }
         };
         liveTelemetryEndpointChanged += RefreshRemoteLiveStatus;
@@ -1356,10 +1426,20 @@ public sealed partial class MainWindow : Window
             await OpenDialogAsync();
             if (currentDialog is not { Content: ScrollViewer { Content: StackPanel settingsPanel } settingsScroll } settingsDialog ||
                 !SharingSettingsInputs(settingsPanel).OfType<ComboBox>().Select(combo => combo.Name)
-                    .SequenceEqual(new[] { "CastingModeInput", "VideoCodecInput", "VideoFpsInput", "VideoBitrateInput",
+                    .SequenceEqual(new[] { "CastingModeInput", "VideoCodecInput", "MaximumDimensionInput", "VideoFpsInput", "VideoBitrateInput",
                         "ReceiverOrientationInput", "AudioCodecInput" }))
-                throw new InvalidOperationException("Sharing settings must expose only the expected casting, codec, FPS, bitrate and orientation selectors.");
+                throw new InvalidOperationException("Sharing settings must expose the expected casting, codec, size, FPS, bitrate and orientation selectors.");
             var inputs = SharingSettingsInputs(settingsPanel).ToArray();
+            var sizeChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "MaximumDimensionInput");
+            var sourceLongEdge = SourceLongEdge(source);
+            var expectedSizes = new[] { 0, 1280, 1920, 2560, 3840 }
+                .Where(cap => cap == 1920 || sourceLongEdge is null ||
+                    (cap == 0 ? sourceLongEdge <= 3840 : cap <= sourceLongEdge));
+            if (sizeChoice.IsEditable || sizeChoice.SelectedValue is not 1920 ||
+                !sizeChoice.Items.Cast<ComboBoxItem>().Select(item => (int)item.Tag)
+                    .SequenceEqual(expectedSizes) ||
+                sizeChoice.Items.Cast<ComboBoxItem>().Any(item => item.Tag is 0 && item.Content?.ToString() != L("OriginalSize")))
+                throw new InvalidOperationException("The video size dropdown must offer the Android presets appropriate to the source with 1920 px selected by default.");
             var fpsChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "VideoFpsInput");
             var bitrateChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "VideoBitrateInput");
             var audioCodecChoice = inputs.OfType<ComboBox>().Single(combo => combo.Name == "AudioCodecInput");
@@ -1428,7 +1508,7 @@ public sealed partial class MainWindow : Window
             await CloseDialogAsync();
             if (settings.SyncVideoToAudio)
                 throw new InvalidOperationException("Closing settings without saving must not apply the video-to-audio sync draft.");
-            settings = settings with { MaxFps = 47, VideoBitrate = 1_500_000, AudioCodec = "opus",
+            settings = settings with { MaxSize = 1600, MaxFps = 47, VideoBitrate = 1_500_000, AudioCodec = "opus",
                 SyncVideoToAudio = true };
             await OpenDialogAsync();
             if (currentDialog?.Content is not ScrollViewer { Content: StackPanel legacySettingsPanel } ||
@@ -1437,6 +1517,9 @@ public sealed partial class MainWindow : Window
                     .SequenceEqual(CaptureSettings.FpsPresets.Append(47).Order()))
                 throw new InvalidOperationException("The FPS dropdown did not preserve the saved custom cap alongside the common presets.");
             var savedInputs = SharingSettingsInputs(legacySettingsPanel).ToArray();
+            var legacySize = savedInputs.OfType<ComboBox>().Single(combo => combo.Name == "MaximumDimensionInput");
+            if (legacySize.SelectedValue is not 1600)
+                throw new InvalidOperationException("The video size dropdown did not retain the saved custom cap.");
             if (savedInputs.OfType<CheckBox>().Single(input => input.Name == "SyncVideoToAudioInput").IsChecked != true)
                 throw new InvalidOperationException("Opening settings must preserve the saved video-to-audio sync preference.");
             var legacyBitrate = savedInputs.OfType<ComboBox>().Single(combo => combo.Name == "VideoBitrateInput");

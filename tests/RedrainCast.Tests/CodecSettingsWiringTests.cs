@@ -37,7 +37,7 @@ public sealed class CodecSettingsWiringTests
         Assert.Contains("click.Cancel = true;", source[cancel..validate]);
         Assert.Contains("error is ArgumentException ? \"SettingsValidation\" : \"RetryAction\";", source[update..]);
         Assert.Contains("RefreshSettingsLabels();", source[update..]);
-        Assert.Contains("ReportAction(error, settingsErrorKey!, 0.1m.ToString(editCulture));", source[update..]);
+        Assert.Contains("ReportAction(error, settingsErrorKey!);", source[update..]);
     }
 
     [Fact]
