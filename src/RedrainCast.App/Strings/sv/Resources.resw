@@ -237,7 +237,7 @@ Utelämnat vid lagring: {2}</value><comment>{0} local failure reason; {1} receiv
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Tillåt diagnostikposter när de blir tillgängliga</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Spara för att behålla tillståndet. Diagnostikposter är ännu inte tillgängliga.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Ljudkodek</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>Välj PCM, AAC eller Opus.</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Välj PCM eller Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Synkronisera video med ljud</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Av som standard. Gäller nästa sändning med skärm och ljud; enstaka spår förblir oberoende.</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Ingen tidsprofil för Windows-källan har överenskommits. Stäng av synkronisering av video med ljud för att sända skärm och ljud oberoende, eller sänd bara ett spår.</value></data>

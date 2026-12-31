@@ -32,7 +32,6 @@ public sealed class ManualVideoAudioSyncTests
     [Theory]
     [InlineData("raw")]
     [InlineData("opus")]
-    [InlineData("aac")]
     public void SelectedDualTracksUseOnlyTheApprovedWindowsIdentity(string codec)
     {
         var settings = new CaptureSettings(EnableAudio: true, AudioCodec: codec, SyncVideoToAudio: true);

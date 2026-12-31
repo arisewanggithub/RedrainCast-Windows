@@ -162,7 +162,7 @@ public static class RecoveryAudio
 {
     public const int Rate = 48000;
     public const int MaximumPacketFrames = Rate * 120 / 1000;
-    public static int Frames(string codec, ReadOnlySpan<byte> payload, int aacFrames = 1024)
+    public static int Frames(string codec, ReadOnlySpan<byte> payload)
     {
         if (codec == "raw")
         {
@@ -170,7 +170,6 @@ public static class RecoveryAudio
                 throw new FormatException("Recovery PCM must be aligned stereo s16le and at most 120 ms.");
             return payload.Length / 4;
         }
-        if (codec == "aac") return aacFrames is 960 or 1024 ? aacFrames : throw new FormatException("Unsupported AAC frame duration.");
         if (codec != "opus" || payload.Length == 0) throw new FormatException("Missing/unsupported recovery audio.");
         var code = payload[0] & 3;
         if (code == 1 && (payload.Length - 1) % 2 != 0) throw new FormatException("Malformed Opus CBR packet.");
@@ -190,9 +189,8 @@ public static class RecoveryAudio
     public static long End(long pts, int frames) => checked(pts + frames * 1_000_000L / Rate);
     public static int Skip(long pts, long cutoff, int frames) =>
         cutoff <= pts ? 0 : (int)Int128.Min(frames, ((Int128)(cutoff - pts) * Rate + 999_999) / 1_000_000);
-    public static long PrerollUs(string codec, int aacFrames = 1024) =>
-        codec switch { "raw" => 0, "opus" => 80_000, "aac" => aacFrames is 960 or 1024
-                ? (aacFrames * 1_000_000L + Rate - 1) / Rate : throw new FormatException("Unsupported AAC frame duration."),
+    public static long PrerollUs(string codec) =>
+        codec switch { "raw" => 0, "opus" => 80_000,
             _ => throw new FormatException("Unsupported recovery audio codec.") };
 
     public static bool Covers(IEnumerable<(long Pts, int Frames)> packets, long start, long key) =>

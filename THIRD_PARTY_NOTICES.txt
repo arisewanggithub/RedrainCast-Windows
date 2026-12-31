@@ -14,9 +14,9 @@ That revision had no standalone source license; no additional grant is inferred.
 Sender dependencies also include Vortice.MediaFoundation and
 Vortice.D3DCompiler 3.8.3 (MIT). The shader compiler dynamically uses the Windows
 system D3DCompiler component; no separate compiler binary is redistributed.
-The sender uses Windows hardware video encoding and AAC/Opus audio over custom TCP.
+The sender uses Windows hardware video encoding and PCM/Opus audio over custom TCP.
 The packaged FFmpeg avcodec, avutil and swresample libraries provide hardware
-decoding, audio conversion and AAC/libopus audio encoding.
+decoding, audio conversion and libopus audio encoding.
 
 HDR color tables are numeric BT.2390/perceptual-gamut transform outputs generated
 with an independent FFmpeg/libplacebo reference tool. The generator and manifest
@@ -65,9 +65,9 @@ Native media dependencies in this preview:
   exact build materials, configurations, provenance and checksums:
   https://github.com/arisewanggithub/RedrainCast-Native/releases/tag/redraincast-ffmpeg-7.1.3-r3
   Video uses hardware D3D11VA only; software video pixel formats are refused.
-  AAC/Opus audio decoding and PCM sample conversion use the native audio
-  components, including dynamically linked swresample. This package also enables
-  the AAC and libopus encoders, with libopus statically linked into avcodec.
+  Opus audio decoding and PCM sample conversion use the native audio
+  components, including dynamically linked swresample. Libopus is statically
+  linked into avcodec. This pinned package also includes unused AAC components.
   Dynamic DLLs remain replaceable with ABI-compatible user-built versions.
   Upstream license, credits, generated build configuration and provenance are
   shipped in native/win-{architecture}. Corresponding upstream source:

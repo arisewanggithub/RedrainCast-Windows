@@ -237,7 +237,7 @@
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Дозволити діагностичні записи, коли вони стануть доступними</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Збережіть, щоб залишити цей дозвіл. Діагностичні записи ще недоступні.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Аудіокодек</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>Виберіть PCM, AAC або Opus.</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Виберіть PCM або Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Синхронізувати відео зі звуком</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Типово вимкнено. Застосовується до наступної трансляції екрана зі звуком; окремі доріжки залишаються незалежними.</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Профіль часу джерела Windows ще не узгоджено. Вимкніть синхронізацію відео зі звуком, щоб надсилати екран і звук незалежно, або надсилайте лише одну доріжку.</value></data>

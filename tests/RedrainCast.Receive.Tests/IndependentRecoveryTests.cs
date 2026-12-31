@@ -1285,7 +1285,6 @@ public sealed partial class IndependentRecoveryTests
     [Theory]
     [InlineData("raw")]
     [InlineData("opus")]
-    [InlineData("aac")]
     public async Task InitialLargeSourceTimelineUsesNormalAudioAndUnblocksVideoReconstruction(string codec)
     {
         const long source = 1_234_567_890_000;
@@ -1295,7 +1294,7 @@ public sealed partial class IndependentRecoveryTests
         await harness.Configure(2, codec: codec);
         await harness.Present(Video(source + 2_000_000));
         Packet Sound(long pts) => codec == "raw" ? Audio(pts) :
-            new(PacketType.AudioPacket, 1, 2, 1, pts, 0, codec == "opus" ? [0x18, 1] : [1, 2, 3]);
+            new(PacketType.AudioPacket, 1, 2, 1, pts, 0, [0x18, 1]);
         var initial = Sound(source);
         await harness.Present(initial);
         Assert.Same(initial, harness.Native.Presented.Last());

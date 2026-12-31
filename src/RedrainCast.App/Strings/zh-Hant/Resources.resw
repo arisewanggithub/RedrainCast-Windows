@@ -237,7 +237,7 @@
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>可用時允許診斷記錄</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>儲存以保留此權限。診斷記錄目前無法使用。</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>音訊編解碼器</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>請選擇 PCM、AAC 或 Opus。</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>請選擇 PCM 或 Opus。</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>將影片同步至音訊</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>預設關閉。套用至下次螢幕和音訊投放；單軌投放仍獨立播放。</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG：Windows 來源時間設定尚未達成協議。請關閉「將影片同步至音訊」以獨立傳送螢幕和音訊，或僅傳送一個軌道。</value></data>

@@ -237,7 +237,7 @@ Retention omissions: {2}</value><comment>{0} local failure reason; {1} receiver 
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Allow diagnostic records when available</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Save to keep this permission. Diagnostic records are not available yet.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Audio codec</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>Choose PCM, AAC, or Opus.</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Choose PCM or Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Sync video to audio</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Off by default. Applies to the next screen + audio cast; single-track casts remain independent.</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: A Windows source timing profile has not been agreed. Turn off Sync video to audio to send screen and audio independently, or send only one track.</value></data>

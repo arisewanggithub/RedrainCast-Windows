@@ -237,7 +237,7 @@
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>उपलब्ध होने पर डायग्नोस्टिक रिकॉर्ड की अनुमति दें</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>इस अनुमति को रखने के लिए सहेजें। डायग्नोस्टिक रिकॉर्ड अभी उपलब्ध नहीं हैं।</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>ऑडियो कोडेक</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>PCM, AAC या Opus चुनें।</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>PCM या Opus चुनें।</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>वीडियो को ऑडियो से सिंक करें</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>डिफ़ॉल्ट रूप से बंद। अगली स्क्रीन और ऑडियो कास्ट पर लागू होता है; एकल ट्रैक कास्ट स्वतंत्र रहती हैं।</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Windows स्रोत टाइमिंग प्रोफ़ाइल पर अभी सहमति नहीं है। स्क्रीन और ऑडियो स्वतंत्र रूप से भेजने के लिए सिंक बंद करें, या केवल एक ट्रैक भेजें।</value></data>

@@ -135,7 +135,7 @@ public static class PlaybackStatisticsDisplay
             VideoPresentationOutput.Sdr => T("StatisticsSdrOutput", "SDR output"), _ => unavailable
         };
         var audioCodec = request.AudioCodec?.ToLowerInvariant() switch
-        { null => T("Off", "Off"), "raw" or "pcm" => "PCM", "opus" => "Opus", "aac" => "AAC", _ => unavailable };
+        { null => T("Off", "Off"), "raw" or "pcm" => "PCM", "opus" => "Opus", _ => unavailable };
         var orientation = request.ReceiverOrientation switch
         {
             "auto" => T("Auto", "Auto"), "landscape" => T("Landscape", "Landscape"), "portrait" => T("Portrait", "Portrait"),

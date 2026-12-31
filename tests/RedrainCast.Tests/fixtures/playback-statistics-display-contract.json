@@ -64,7 +64,7 @@
   ],
   "formatting": {
     "videoCodecs": { "h264": "H.264", "h265": "H.265 (HEVC)", "av1": "AV1" },
-    "audioCodecs": { "raw": "PCM", "pcm": "PCM", "opus": "Opus", "aac": "AAC" },
+    "audioCodecs": { "raw": "PCM", "pcm": "PCM", "opus": "Opus" },
     "audioOff": "Off",
     "unknown": "N/A",
     "hdrStreamExample": "HDR10 · PQ",

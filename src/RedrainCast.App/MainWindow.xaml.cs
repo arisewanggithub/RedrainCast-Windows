@@ -9,6 +9,8 @@ using RedrainCast.Protocol;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
 using RedrainCast.Core;
 using RedrainCast.Receive.Core;
 using RedrainCast.Send.Core;
@@ -972,7 +974,7 @@ public sealed partial class MainWindow : Window
         var syncVideoToAudioHint = new TextBlock { Name = "SyncVideoToAudioHint", TextWrapping = TextWrapping.Wrap };
         var audioCodecChoices = new List<ComboBoxItem>
         {
-            new() { Tag = "opus", Content = "Opus" }, new() { Tag = "aac", Content = "AAC" },
+            new() { Tag = "opus", Content = "Opus" },
             new() { Tag = "raw", Content = "PCM" }
         };
         var audioCodec = new ComboBox
@@ -1006,7 +1008,7 @@ public sealed partial class MainWindow : Window
             string.IsNullOrEmpty(codecSelection.SavedSelectionMessage(settings.VideoCodec)) ? null : "SavedCodecUnavailable";
         string? settingsErrorDetail = null;
         var errorLabel = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var content = new StackPanel { Spacing = 12 };
+        var content = new StackPanel { Spacing = 12, Padding = new Thickness(0, 0, 16, 0) };
         foreach (var element in new FrameworkElement[] { mode, videoGroup, audioGroup, remoteLive, remoteLiveWarning, remoteRecordNotice,
             remoteRecordAccept, remoteRecordGranted, remoteLiveStatus, errorLabel })
             content.Children.Add(element);
@@ -1148,7 +1150,7 @@ public sealed partial class MainWindow : Window
                 var selectedAudioCodec = settings.AudioCodec;
                 if (audioEnabled)
                 {
-                    if (audioCodec.SelectedValue is not string selected || selected is not ("aac" or "opus" or "raw"))
+                    if (audioCodec.SelectedValue is not string selected || selected is not ("opus" or "raw"))
                         throw new UiActionException("AudioSettingsValidation");
                     selectedAudioCodec = selected;
                 }
@@ -1352,7 +1354,7 @@ public sealed partial class MainWindow : Window
         {
             settings = new CaptureSettings();
             await OpenDialogAsync();
-            if (currentDialog?.Content is not ScrollViewer { Content: StackPanel settingsPanel } ||
+            if (currentDialog is not { Content: ScrollViewer { Content: StackPanel settingsPanel } settingsScroll } settingsDialog ||
                 !SharingSettingsInputs(settingsPanel).OfType<ComboBox>().Select(combo => combo.Name)
                     .SequenceEqual(new[] { "CastingModeInput", "VideoCodecInput", "VideoFpsInput", "VideoBitrateInput",
                         "ReceiverOrientationInput", "AudioCodecInput" }))
@@ -1371,9 +1373,9 @@ public sealed partial class MainWindow : Window
                 !videoGroup.Children.OfType<TextBlock>().Any(input => input.Name == "SyncVideoToAudioHint"))
                 throw new InvalidOperationException("Video-to-audio sync and its hint must appear inside the Video settings section.");
             if (audioCodecChoice.SelectedValue is not "opus" || audioGroup.Children.OfType<TextBox>().Any() ||
-                !audioCodecChoice.Items.Cast<ComboBoxItem>().Select(item => (string)item.Tag).SequenceEqual(new[] { "opus", "aac", "raw" }))
-                throw new InvalidOperationException("Audio must offer Opus by default, AAC and PCM, without a bitrate input.");
-            audioCodecChoice.SelectedValue = "aac";
+                !audioCodecChoice.Items.Cast<ComboBoxItem>().Select(item => (string)item.Tag).SequenceEqual(new[] { "opus", "raw" }))
+                throw new InvalidOperationException("Audio must offer Opus by default and PCM, without a bitrate input.");
+            audioCodecChoice.SelectedValue = "raw";
             modeChoice.SelectedValue = 2;
             syncChoice.IsChecked = true;
             foreach (var selectedMode in new[] { 0, 1, 2 })
@@ -1381,7 +1383,7 @@ public sealed partial class MainWindow : Window
                 modeChoice.SelectedValue = selectedMode;
                 if (videoGroup.Visibility != (selectedMode is 0 or 2 ? Visibility.Visible : Visibility.Collapsed) ||
                     audioGroup.Visibility != (selectedMode is 1 or 2 ? Visibility.Visible : Visibility.Collapsed) ||
-                    audioCodecChoice.SelectedValue is not "aac" ||
+                    audioCodecChoice.SelectedValue is not "raw" ||
                     syncChoice.IsChecked != true || syncChoice.IsEnabled != (selectedMode == 2))
                     throw new InvalidOperationException("Disabled track settings must be hidden without losing unsaved audio preferences.");
             }
@@ -1400,10 +1402,33 @@ public sealed partial class MainWindow : Window
             fpsChoice.SelectedValue = 120;
             if (fpsChoice.SelectedValue is not int selectedFps || selectedFps != 120)
                 throw new InvalidOperationException("The FPS dropdown could not select 120 FPS.");
+            settingsScroll.MaxWidth = 280;
+            settingsScroll.MaxHeight = 240;
+            var telemetryWarning = inputs.OfType<TextBlock>().Single(text => text.Text == L("RemoteLiveWarning"));
+            foreach (var direction in new[] { FlowDirection.LeftToRight, FlowDirection.RightToLeft })
+            {
+                settingsDialog.FlowDirection = direction;
+                await Task.Delay(100, deadline.Token);
+                settingsDialog.UpdateLayout();
+                var scrollBar = FindVerticalScrollBar(settingsScroll);
+                if (settingsScroll.ScrollableHeight <= 0 || settingsScroll.ScrollableWidth > 0.5 ||
+                    scrollBar is not { Visibility: Visibility.Visible, ActualWidth: > 0 })
+                    throw new InvalidOperationException($"Narrow Sharing settings did not lay out with vertical-only overflow ({direction}): " +
+                        $"overflow={settingsScroll.ScrollableWidth}x{settingsScroll.ScrollableHeight}, scrollbar={scrollBar?.Visibility}/{scrollBar?.ActualWidth}.");
+                var bar = Bounds(scrollBar);
+                foreach (var input in new FrameworkElement[] { audioCodecChoice, telemetryWarning })
+                {
+                    var bounds = Bounds(input);
+                    if (bounds.Width <= 0 || (direction == FlowDirection.LeftToRight
+                            ? bounds.Right > bar.Left + 0.5
+                            : bounds.Left < bar.Right - 0.5))
+                        throw new InvalidOperationException($"Sharing settings content overlaps the vertical scrollbar ({direction}): content={bounds}, scrollbar={bar}.");
+                }
+            }
             await CloseDialogAsync();
             if (settings.SyncVideoToAudio)
                 throw new InvalidOperationException("Closing settings without saving must not apply the video-to-audio sync draft.");
-            settings = settings with { MaxFps = 47, VideoBitrate = 1_500_000, AudioCodec = "aac",
+            settings = settings with { MaxFps = 47, VideoBitrate = 1_500_000, AudioCodec = "opus",
                 SyncVideoToAudio = true };
             await OpenDialogAsync();
             if (currentDialog?.Content is not ScrollViewer { Content: StackPanel legacySettingsPanel } ||
@@ -1419,7 +1444,7 @@ public sealed partial class MainWindow : Window
                 !legacyBitrate.Items.Cast<ComboBoxItem>().Select(item => (int)item.Tag)
                     .SequenceEqual(Enumerable.Range(1, 30).Select(mbps => mbps * 1_000_000).Append(1_500_000).Order()))
                 throw new InvalidOperationException("The bitrate dropdown did not preserve the saved custom bitrate.");
-            if (savedInputs.OfType<ComboBox>().Single(combo => combo.Name == "AudioCodecInput").SelectedValue is not "aac")
+            if (savedInputs.OfType<ComboBox>().Single(combo => combo.Name == "AudioCodecInput").SelectedValue is not "opus")
                 throw new InvalidOperationException("Opening settings must preserve the explicitly saved audio codec.");
             await CloseDialogAsync();
             settings = settings with { AudioCodec = "raw", EnableAudio = true };
@@ -1431,12 +1456,26 @@ public sealed partial class MainWindow : Window
             if (rawCodec.SelectedValue is not "raw")
                 throw new InvalidOperationException("Opening settings must preserve the explicitly saved PCM codec.");
             await CloseDialogAsync();
-            return "Settings group video/audio and hide disabled tracks without losing input; audio defaults to Opus, offers AAC and PCM without a bitrate input, and retains saved codecs; FPS defaults to Uncapped, allows 120 and preserves saved custom caps.";
+            return "Narrow Sharing settings keep the audio codec and telemetry text clear of the vertical scrollbar in LTR and RTL. Settings group video/audio and hide disabled tracks without losing input; audio offers Opus by default and PCM without a bitrate input, and retains saved codecs; FPS defaults to Uncapped, allows 120 and preserves saved custom caps.";
         }
         finally
         {
             currentDialog?.Hide();
             settings = originalSettings;
+        }
+
+        static Windows.Foundation.Rect Bounds(FrameworkElement element) => element.TransformToVisual(null)
+            .TransformBounds(new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+
+        static ScrollBar? FindVerticalScrollBar(DependencyObject root)
+        {
+            if (root is ScrollBar { Orientation: Orientation.Vertical } scrollBar) return scrollBar;
+            for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+            {
+                var child = VisualTreeHelper.GetChild(root, index);
+                if (child is not ScrollContentPresenter && FindVerticalScrollBar(child) is { } bar) return bar;
+            }
+            return null;
         }
 
         async Task OpenDialogAsync()

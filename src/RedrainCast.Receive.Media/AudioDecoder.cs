@@ -20,6 +20,7 @@ public sealed unsafe class AudioDecoder : IDisposable
     public static void ValidateCodec(string codec)
     {
         if (codec == "raw") return;
+        if (codec != "opus") throw new ProtocolException("Unsupported audio codec.", "UNSUPPORTED_CONFIG");
         NativeRuntime.Initialize();
         if (ffmpeg.avcodec_find_decoder_by_name(codec) == null)
             throw new NotSupportedException($"Selected {codec} audio decoder is unavailable.");
@@ -96,9 +97,6 @@ public sealed unsafe class AudioDecoder : IDisposable
                 "Audio decoder changed the accepted sample rate/channels.", "AUDIO_FAILED");
             JsonObject.Require(frame->nb_samples is > 0 and <= AudioFormat.MaximumFrames,
                 "Decoded audio exceeds 250 ms.", "CONGESTION");
-            if (format.Codec == "aac")
-                JsonObject.Require(frame->nb_samples == format.SamplesPerFrame && context->profile == ffmpeg.FF_PROFILE_AAC_LOW,
-                    "AAC decoder differs from the accepted AAC-LC configuration.", "AUDIO_FAILED");
             var actual = (AVSampleFormat)frame->format;
             if (inputFormat is null)
             {
@@ -125,7 +123,7 @@ public sealed unsafe class AudioDecoder : IDisposable
             if (SourceTimingUsable || format.WindowsEstimatedAudioLed)
             {
                 int expectedFrames;
-                try { expectedFrames = RedrainCast.Protocol.RecoveryAudio.Frames(format.Codec, packet.Payload, format.SamplesPerFrame); }
+                try { expectedFrames = RedrainCast.Protocol.RecoveryAudio.Frames(format.Codec, packet.Payload); }
                 catch (FormatException error) { throw new ProtocolException(error.Message, "AUDIO_FAILED"); }
                 var nativeMatches = frame->pts == packet.PtsUs && converted == expectedFrames &&
                     frame->nb_samples == expectedFrames;

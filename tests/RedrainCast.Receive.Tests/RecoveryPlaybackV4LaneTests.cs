@@ -215,22 +215,21 @@ public sealed class RecoveryPlaybackV4LaneTests
     private static Packet Video(long pts = 0, uint generation = 1, bool key = true) =>
         QueueAndTrackTests.Media(pts, generation: generation) with { Flags = key ? 1u : 0u };
 
-    private static Packet CompressedAudio(long pts, string codec = "opus") =>
-        QueueAndTrackTests.Media(pts, 2) with { Payload = codec == "opus" ? [0xf8, 0xff, 0xfe] : [1, 2, 3] };
+    private static Packet CompressedAudio(long pts) =>
+        QueueAndTrackTests.Media(pts, 2) with { Payload = [0xf8, 0xff, 0xfe] };
 
     [Fact]
     public async Task WindowsMissingOriginIsRejectedAtAdmissionBeforeNativeConfigureOrReady()
     {
-        await using var h = new Harness(audio: "aac", windows: true);
+        await using var h = new Harness(audio: "opus", windows: true);
         Assert.True(h.Playback.BeginLane(2, 1));
-        var config = Configuration(2, codec: "aac");
+        var config = Configuration(2, codec: "opus");
         Assert.Throws<ProtocolException>(() => h.Playback.Admit(config, 1));
         Assert.Empty(h.Native.Configured);
         Assert.DoesNotContain(h.Proofs, item => item.Type == PacketType.StreamReady);
     }
 
     [Theory]
-    [InlineData("aac")]
     [InlineData("opus")]
     public async Task WindowsCanonicalSmallOriginWithNegativeAuZeroFailsBeforeNativeConfigureOrReady(string codec)
     {
@@ -299,7 +298,6 @@ public sealed class RecoveryPlaybackV4LaneTests
     }
 
     [Theory]
-    [InlineData("aac")]
     [InlineData("opus")]
     public async Task WindowsReplacementReplaysValidatedMappingButCannotChangeSameGenerationOrigin(string codec)
     {
@@ -441,7 +439,6 @@ public sealed class RecoveryPlaybackV4LaneTests
     }
 
     [Theory]
-    [InlineData("aac")]
     [InlineData("opus")]
     public async Task CompressedCommitWaitsForReadyAndCompletesAfterDecodedOutput(string codec)
     {
@@ -469,7 +466,7 @@ public sealed class RecoveryPlaybackV4LaneTests
         h.Playback.ReadyWritten(config);
         await publication;
         h.Queue.Complete(config);
-        var first = CompressedAudio(marker, codec);
+        var first = CompressedAudio(marker);
         var early = h.Playback.WaitForAudioCommitAsync(first, 1, default).AsTask();
         Assert.False(early.IsCompleted);
         var wrongNonce = commit with { Payload = JsonData.Bytes(JsonData.Object(("incarnation", 1),
@@ -496,20 +493,18 @@ public sealed class RecoveryPlaybackV4LaneTests
     }
 
     [Theory]
-    [InlineData("aac")]
     [InlineData("opus")]
     public async Task CompressedCommitRejectsWrongFirstAccessUnit(string codec)
     {
         await using var h = new Harness(audio: codec, video: false);
         Assert.True(h.Playback.BeginLane(2, 1));
         await h.Configure(2, 1, marker: 100_000);
-        Assert.Throws<ProtocolException>(() => h.Playback.Admit(CompressedAudio(100_001, codec), 1));
+        Assert.Throws<ProtocolException>(() => h.Playback.Admit(CompressedAudio(100_001), 1));
         Assert.Empty(h.Native.Presented);
     }
 
     [Theory]
     [InlineData("raw")]
-    [InlineData("aac")]
     [InlineData("opus")]
     public async Task AudioGenerationRequiresNewLane(string codec)
     {
@@ -538,15 +533,17 @@ public sealed class RecoveryPlaybackV4LaneTests
     [Fact]
     public async Task NewAudioGenerationCannotChangeCodecConfiguration()
     {
-        await using var h = new Harness(audio: "aac", video: false);
+        await using var h = new Harness(audio: "opus", video: false);
         Assert.True(h.Playback.BeginLane(2, 1));
         await h.Configure(2, 1);
         Assert.True(h.Playback.RetireLane(2, 1));
         await h.Playback.TrackRetirementCompletion(2);
         Assert.True(h.Playback.BeginLane(2, 2));
-        var config = Configuration(2, 2, codec: "aac", incarnation: 2);
+        var config = Configuration(2, 2, codec: "opus", incarnation: 2);
         var json = JsonSerializer.SerializeToNode(config.Object())!;
-        json["csd"] = JsonData.Value(new[] { "EZQ=" });
+        var head = Convert.FromBase64String(json["csd"]![0]!.GetValue<string>());
+        head[16] = 1;
+        json["csd"] = JsonData.Value(new[] { Convert.ToBase64String(head) });
         var changed = config with { Payload = JsonSerializer.SerializeToUtf8Bytes(json) };
         Assert.Throws<ProtocolException>(() => h.Playback.Admit(changed, 2));
     }
@@ -1172,7 +1169,6 @@ public sealed class RecoveryPlaybackV4LaneTests
     }
 
     [Theory]
-    [InlineData("aac")]
     [InlineData("opus")]
     public async Task CompressedArrivalBurstDrainsWithinTheUnchangedQueueBudgetWithoutRecovery(string codec)
     {
@@ -1186,16 +1182,16 @@ public sealed class RecoveryPlaybackV4LaneTests
         Assert.Equal(0, h.Queue.WaitingSnapshot(2).Entries);
         h.Time += 300;
         Assert.Equal(0, h.Queue.WaitingSnapshot(2).Entries);
-        var frames = codec == "opus" ? 960 : 1024;
-        var queued = codec == "opus" ? 13 : 12;
+        const int frames = 960;
+        const int queued = 13;
         long Pts(int index) => index * frames * 1_000_000L / RecoveryAudio.Rate;
         for (var index = 0; index < queued; index++)
         {
-            var packet = CompressedAudio(Pts(index), codec);
+            var packet = CompressedAudio(Pts(index));
             Assert.True(h.Playback.Admit(packet, 1));
             Assert.True(await h.Playback.EnqueueAsync(packet, default));
         }
-        var next = CompressedAudio(Pts(queued), codec);
+        var next = CompressedAudio(Pts(queued));
         Assert.True(h.Playback.Admit(next, 1));
         var admission = h.Playback.EnqueueAsync(next, default).AsTask();
         Assert.False(admission.IsCompleted);
@@ -2620,22 +2616,4 @@ public sealed class RecoveryPlaybackV4LaneTests
         await h.Present(QueueAndTrackTests.Media(0, 2), 1);
     }
 
-    [Fact]
-    public async Task SameGenerationAacRestartAcceptsWarmupWithoutBlockingVideo()
-    {
-        await using var h = new Harness(audio: "aac");
-        Assert.True(h.Playback.BeginLane(1, 1));
-        Assert.True(h.Playback.BeginLane(2, 1));
-        await h.Configure(1, 1);
-        await h.Configure(2, 1);
-        await h.Present(QueueAndTrackTests.Media(0, 2), 1);
-        Assert.True(h.Playback.BeginLane(2, 2));
-        await h.Configure(2, 2, marker: 78_666);
-        await h.Present(QueueAndTrackTests.Media(78_666, 2), 2);
-        Assert.Equal(2, h.Native.Presented.Count(packet => packet.Track == 2));
-        await h.Present(Video(100_000), 1);
-        Assert.Single(h.Native.Presented, packet => packet.Track == 1);
-        await h.Present(QueueAndTrackTests.Media(100_000, 2), 2);
-        Assert.Equal(3, h.Native.Presented.Count(packet => packet.Track == 2));
-    }
 }

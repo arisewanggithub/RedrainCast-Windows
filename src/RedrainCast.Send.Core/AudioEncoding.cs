@@ -4,12 +4,12 @@ using RedrainCast.Protocol;
 
 namespace RedrainCast.Send.Core;
 
-public sealed record AudioPacketFormat(string Codec, int SamplesPerFrame = 1024)
+public sealed record AudioPacketFormat(string Codec)
 {
     public static AudioPacketFormat Parse(JsonElement configuration, string requested)
     {
         var codec = StrictJson.String(configuration, "codec", 16);
-        if (codec != requested || codec is not ("raw" or "aac" or "opus") ||
+        if (codec != requested || codec is not ("raw" or "opus") ||
             StrictJson.Integer(configuration, "sampleRate") != RecoveryAudio.Rate ||
             StrictJson.Integer(configuration, "channels") != 2 || configuration.TryGetProperty("recoveryPtsUs", out _))
             throw new ProtocolException("Source audio differs from the requested stereo 48 kHz codec.");
@@ -26,12 +26,6 @@ public sealed record AudioPacketFormat(string Codec, int SamplesPerFrame = 1024)
         byte[] data;
         try { data = Convert.FromBase64String(csd[0].GetString()!); }
         catch (FormatException error) { throw new ProtocolException($"Invalid audio codec data: {error.Message}"); }
-        if (codec == "aac")
-        {
-            if (data.Length != 2 || data[0] != 0x11 || (data[1] != 0x90 && data[1] != 0x94))
-                throw new ProtocolException("Source AAC must be canonical stereo 48 kHz AAC-LC.");
-            return new(codec, data[1] == 0x90 ? 1024 : 960);
-        }
         if (data.Length != 19 || !data.AsSpan(0, 8).SequenceEqual("OpusHead"u8) ||
             data[8] != 1 || data[9] != 2 || data[18] != 0 ||
             StrictJson.Integer(configuration, "codecDelayNs") !=
@@ -44,7 +38,7 @@ public sealed record AudioPacketFormat(string Codec, int SamplesPerFrame = 1024)
     public int Frames(ReadOnlySpan<byte> data)
     {
         if (data.Length is 0 or > 262144) throw new ProtocolException("Invalid audio access unit size.");
-        try { return RecoveryAudio.Frames(Codec, data, SamplesPerFrame); }
+        try { return RecoveryAudio.Frames(Codec, data); }
         catch (FormatException error) { throw new ProtocolException(error.Message); }
     }
 

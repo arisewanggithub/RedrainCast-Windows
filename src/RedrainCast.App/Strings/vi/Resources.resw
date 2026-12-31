@@ -237,7 +237,7 @@ Số mục bỏ qua khi lưu: {2}</value><comment>{0} local failure reason; {1} 
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Cho phép bản ghi chẩn đoán khi khả dụng</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Lưu để giữ quyền này. Bản ghi chẩn đoán chưa khả dụng.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Bộ mã hóa âm thanh</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>Chọn PCM, AAC hoặc Opus.</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Chọn PCM hoặc Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Đồng bộ video theo âm thanh</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Mặc định tắt. Áp dụng cho lần truyền màn hình kèm âm thanh tiếp theo; truyền một luồng vẫn độc lập.</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Chưa thống nhất cấu hình thời gian nguồn Windows. Tắt đồng bộ video theo âm thanh để gửi màn hình và âm thanh độc lập, hoặc chỉ gửi một luồng.</value></data>

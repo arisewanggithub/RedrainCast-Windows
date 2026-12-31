@@ -237,7 +237,7 @@ Penghilangan retensi: {2}</value><comment>{0} local failure reason; {1} receiver
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Izinkan rekaman diagnostik saat tersedia</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Simpan untuk mempertahankan izin ini. Rekaman diagnostik belum tersedia.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Codec audio</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>Pilih PCM, AAC, atau Opus.</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Pilih PCM atau Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Sinkronkan video ke audio</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Nonaktif secara bawaan. Berlaku untuk transmisi layar dan audio berikutnya; transmisi satu trek tetap independen.</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Profil waktu sumber Windows belum disepakati. Nonaktifkan sinkronisasi video ke audio untuk mengirim layar dan audio secara independen, atau kirim hanya satu trek.</value></data>

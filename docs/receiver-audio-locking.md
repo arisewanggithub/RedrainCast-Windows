@@ -107,8 +107,8 @@ and 30-second jitter maximum are not added to the overlay or telemetry contract.
 Compressed audio configurations use `audioRecovery:"deferred-v1"`. After READY,
 the ordered control commit identifies the first selected access unit and whether
 it is the encoder epoch's first. A new decoder applies Opus preSkip once for an
-initial access unit, not again for a midstream attachment; AAC retains its own
-codec initialization. Bounded codec warmup precedes ordinary output. The
+initial access unit, not again for a midstream attachment. Bounded Opus
+warmup precedes ordinary output. The
 commit timestamp is a packet marker, not a decoded PCM source cutoff, so it
 does not trim decoded PCM using an assumed encoder-to-source mapping.
 

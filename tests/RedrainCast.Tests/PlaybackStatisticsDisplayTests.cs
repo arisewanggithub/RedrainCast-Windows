@@ -259,7 +259,7 @@ public sealed class PlaybackStatisticsDisplayTests
 
     [Theory]
     [InlineData("av1", "AV1", "opus", "Opus")]
-    [InlineData("h265", "H.265 (HEVC)", "aac", "AAC")]
+    [InlineData("h265", "H.265 (HEVC)", "opus", "Opus")]
     [InlineData("h264", "H.264", "raw", "PCM")]
     public void CodecNamesFollowSharedContract(string codec, string label, string audio, string audioLabel)
     {

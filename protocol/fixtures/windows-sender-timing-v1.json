@@ -4,20 +4,6 @@
   "originUs": "5000007",
   "cases": [
     {
-      "codec": "aac",
-      "primingFrames": 2112,
-      "framesPerAu": 1024,
-      "ordinals": [0, 1024, 2048, 3072],
-      "wirePtsUs": ["4956007", "4977340", "4998673", "5020007"],
-      "captureEndUs": ["5021340", "5042673", "5064007", "5085340"],
-      "cutoffUs": "5050000",
-      "selectedOrdinals": [2048],
-      "commitPtsUs": "4998673",
-      "equalCutoffUs": "5064007",
-      "originTrimFrames": 64,
-      "remainingSourceFrames": 960
-    },
-    {
       "codec": "opus",
       "primingFrames": 312,
       "framesPerAu": 960,

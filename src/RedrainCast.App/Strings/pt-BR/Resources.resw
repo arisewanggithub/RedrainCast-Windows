@@ -237,7 +237,7 @@ Omissões de retenção: {2}</value><comment>{0} local failure reason; {1} recei
   <data name="RemoteLiveRecordAccept" xml:space="preserve"><value>Permitir registros de diagnóstico quando disponíveis</value></data>
   <data name="RemoteLiveRecordGranted" xml:space="preserve"><value>Salve para manter esta permissão. Os registros de diagnóstico ainda não estão disponíveis.</value></data>
   <data name="AudioCodec" xml:space="preserve"><value>Codec de áudio</value></data>
-  <data name="AudioSettingsValidation" xml:space="preserve"><value>Escolha PCM, AAC ou Opus.</value></data>
+  <data name="AudioSettingsValidation" xml:space="preserve"><value>Escolha PCM ou Opus.</value></data>
   <data name="SyncVideoToAudio" xml:space="preserve"><value>Sincronizar vídeo com áudio</value></data>
   <data name="SyncVideoToAudioHint" xml:space="preserve"><value>Desativado por padrão. Aplica-se à próxima transmissão de tela e áudio; transmissões de uma só faixa continuam independentes.</value></data>
   <data name="SyncVideoToAudioUnavailable" xml:space="preserve"><value>UNSUPPORTED_CONFIG: Um perfil de tempo de origem do Windows ainda não foi acordado. Desative “Sincronizar vídeo com áudio” para enviar tela e áudio independentemente ou envie apenas uma faixa.</value></data>

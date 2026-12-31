@@ -210,6 +210,48 @@ public sealed class ListenerTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task PreHelloEofLeavesReceiverReadyAndRejectsOnlyTruncatedFrames(bool truncated)
+    {
+        var notices = new ConcurrentQueue<ReceiverNotice>();
+        await using var server = new ReceiverServer("EOF test", new TestFactory(), notices.Enqueue,
+            0, IPAddress.Loopback);
+        server.Start(false);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using (var probe = await ConnectAsync(server))
+        {
+            var input = probe.GetStream();
+            if (truncated) await input.WriteAsync(new byte[] { 0x53 }, deadline.Token);
+            probe.Client.Shutdown(SocketShutdown.Send);
+            if (truncated)
+            {
+                var rejection = await Wire.ReadAsync(input, deadline.Token);
+                Assert.Equal(PacketType.Reject, rejection.Type);
+                Assert.Equal("PROTOCOL", JsonObject.Text(rejection.Object(), "code"));
+                Assert.Contains(notices, notice => notice.State == "Connection rejected");
+            }
+            else
+            {
+                Assert.Equal(0, await input.ReadAsync(new byte[1], deadline.Token));
+                Assert.Contains(notices, notice => notice.State == "Control closed" &&
+                    notice.Detail.Contains("before sending HELLO", StringComparison.Ordinal));
+            }
+        }
+
+        var state = notices.Aggregate(new ReceiverUiState { AddressesKnown = true, Addresses = ["127.0.0.1"] },
+            (current, notice) => current.Apply(notice));
+        Assert.Equal(ReceiverUiPhase.Ready, state.Phase);
+        Assert.Null(state.ProblemCode);
+        using var sender = await ConnectAsync(server);
+        await HelloAsync(sender);
+        await RequestAsync(sender);
+        Assert.Equal(PacketType.SessionAccept, (await ReadAsync(sender)).Type);
+        await SendAsync(sender, Packet.Control(PacketType.Stop, 1, new { reason = "done" }));
+        Assert.Equal(PacketType.SessionEnd, (await ReadTerminalAsync(sender)).Type);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task ControlEofAfterSessionAcceptanceDoesNotPoisonRetirement(bool observe)
     {
         var notices = new ConcurrentQueue<ReceiverNotice>();
@@ -761,12 +803,31 @@ public sealed class ListenerTests
         server.Start(false);
         using var client = await ConnectAsync(server);
         await HelloAsync(client);
-        await SendAsync(client, Packet.Control(PacketType.SessionRequest, 1, RequestTests.Settings(false, "aac", new
+        await SendAsync(client, Packet.Control(PacketType.SessionRequest, 1, RequestTests.Settings(false, "raw", new
         {
             kind = "external", url = "udp://127.0.0.1:1234"
         })));
         var rejected = await ReadAsync(client);
         Assert.Equal("UNSUPPORTED_CONFIG", JsonObject.Text(rejected.Object(), "code"));
+        Assert.Equal(0, factory.Opens);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnsupportedAudioCodecIsRejectedBeforeOpeningPlayback(bool audioEnabled)
+    {
+        var factory = new TestFactory();
+        await using var server = Server(factory);
+        server.Start(false);
+        using var client = await ConnectAsync(server);
+        await HelloAsync(client);
+        await SendAsync(client, Packet.Control(PacketType.SessionRequest, 1, RequestTests.Settings(audioEnabled, "unknown")));
+        var rejected = await ReadAsync(client);
+        Assert.Equal(PacketType.Reject, rejected.Type);
+        Assert.Equal(1, rejected.Session);
+        Assert.Equal("UNSUPPORTED_CONFIG", JsonObject.Text(rejected.Object(), "code"));
+        Assert.Equal("Unsupported audio codec.", JsonObject.Text(rejected.Object(), "message"));
         Assert.Equal(0, factory.Opens);
     }
 

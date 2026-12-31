@@ -16,7 +16,7 @@ namespace RedrainCast.Send.Tests;
 public sealed class WindowsSenderTimingTests
 {
     [Fact]
-    public void ApprovedFixturesUseCaptureFreshnessAndExactShiftedCommitForBothCodecs()
+    public void ApprovedFixtureUsesCaptureFreshnessAndExactShiftedOpusCommit()
     {
         using var fixture = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,
             "fixtures", "windows-sender-timing-v1.json")));
@@ -50,47 +50,31 @@ public sealed class WindowsSenderTimingTests
             var receiverFormat = RedrainCast.Receive.Core.AudioFormat.Parse(
                 StrictJson.Parse(JsonData.Bytes(receiverConfig)), codec, true, true);
             Assert.True(receiverFormat.WindowsEstimatedAudioLed);
-            if (codec == "aac")
-            {
-                var trim = receiverFormat.TrimEstimatedPriming(window[0].WirePtsUs, frames);
-                Assert.Equal(item.GetProperty("originTrimFrames").GetInt32(), trim.Frames);
-                Assert.Equal(item.GetProperty("remainingSourceFrames").GetInt32(), frames - trim.Frames);
-                Assert.Equal(origin, trim.PtsUs);
-            }
-            if (codec == "opus")
-            {
-                Assert.Equal(-1, CodedAudioTiming.SelectBootstrap(window[..3], codec, cutoff));
-                var next = window.Append(new CodedAudioTiming(origin, priming, 99840, frames)).ToArray();
-                var selection = CodedAudioTiming.SelectBootstrap(next, codec, window[0].CaptureEndUs);
-                Assert.Equal(1, selection);
-                Assert.Equal(7_013_507, next[selection].WirePtsUs);
-            }
+            Assert.Equal(-1, CodedAudioTiming.SelectBootstrap(window[..3], codec, cutoff));
+            var next = window.Append(new CodedAudioTiming(origin, priming, 99840, frames)).ToArray();
+            var selection = CodedAudioTiming.SelectBootstrap(next, codec, window[0].CaptureEndUs);
+            Assert.Equal(1, selection);
+            Assert.Equal(7_013_507, next[selection].WirePtsUs);
         }
     }
 
     [Fact]
-    public void MidstreamWarmupRejectsHolesAndCountsAacFramesRatherThanRoundedDuration()
+    public void MidstreamWarmupRejectsHolesAndRequiresOpusCoverage()
     {
         CodedAudioTiming Au(long ordinal) => new(5_000_007, 312, ordinal, 960);
         Assert.Throws<ProtocolException>(() => CodedAudioTiming.SelectBootstrap(
             [Au(960), Au(1920), Au(3840), Au(4800)], "opus", 0));
-        Assert.Equal(0, CodedAudioTiming.SelectBootstrap([new(5_000_007, 2112, 2048, 1024)], "aac", 5_050_000));
         Assert.Equal(0, CodedAudioTiming.SelectBootstrap([Au(0)], "opus", 0));
         Assert.Equal(-1, CodedAudioTiming.SelectBootstrap([Au(960)], "opus", 0));
     }
 
     [Theory]
-    [InlineData("aac", 0)]
-    [InlineData("aac", 8193)]
     [InlineData("opus", -1)]
     [InlineData("opus", 9601)]
     public void UnsupportedReportedPaddingFailsExplicitly(string codec, int priming) =>
-        Assert.Throws<ProtocolException>(() => new CodedAudioTiming(5_000_007, priming, 0,
-            codec == "aac" ? 1024 : 960).Validate(codec));
+        Assert.Throws<ProtocolException>(() => new CodedAudioTiming(5_000_007, priming, 0, 960).Validate(codec));
 
     [Theory]
-    [InlineData("aac", 1)]
-    [InlineData("aac", 8192)]
     [InlineData("opus", 0)]
     [InlineData("opus", 9600)]
     public void ExplicitSupportedPaddingAndMatchingConfigurationAreRequired(string codec, int priming)
@@ -113,11 +97,9 @@ public sealed class WindowsSenderTimingTests
         Assert.Throws<ProtocolException>(() => new CodedAudioTiming(5_000_007, 312, -960, 960).Validate("opus"));
         Assert.Throws<ProtocolException>(() => new CodedAudioTiming(5_000_007, 312, 961, 960).Validate("opus"));
         Assert.Throws<ProtocolException>(() => new CodedAudioTiming(5_000_007, 312, 960, 959).Validate("opus"));
-        Assert.Equal(4_998_673, new CodedAudioTiming(5_000_007, 2112, 2048, 1024).WirePtsUs);
     }
 
     [Theory]
-    [InlineData("aac")]
     [InlineData("opus")]
     public void SelectedNativeEncoderPublishesOriginOnlyAfterValidatedAuAndPreservesNativeDecode(string codec)
     {
@@ -165,7 +147,6 @@ public sealed class WindowsSenderTimingTests
     }
 
     [Theory]
-    [InlineData("aac", 2112, 2048, 5_050_000, 4_998_673)]
     [InlineData("opus", 312, 96000, 7_015_000, 6_993_507)]
     public void RecoveryQueuesExactCommitAndReplaysImmutableSourceMapping(string codec, int priming,
         long ordinal, long cutoff, long expectedCommit)
@@ -245,7 +226,7 @@ public sealed class WindowsSenderTimingTests
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var source = new DeferredAudio();
-        var sender = NewSender("aac", source);
+        var sender = NewSender("opus", source);
         var recovery = Get<object>(sender, "audioRecovery");
         Set(recovery, "Incarnation", 1);
         var task = (Task)Invoke(sender, "CaptureAudioAsync")!;
@@ -272,7 +253,7 @@ public sealed class WindowsSenderTimingTests
             var queue = Get<Queue<Message>>(sender, "audio");
             var config = Assert.Single(queue, packet => packet.Type == MessageType.StreamConfig);
             Assert.Equal("5000007", config.Json().GetProperty("estimatedSourcePcmOriginUs").GetString());
-            Assert.Equal(2112, config.Json().GetProperty("sourcePrimingFrames").GetInt32());
+            Assert.Equal(6_500_000, config.Json().GetProperty("codecDelayNs").GetInt64());
             Assert.Equal("deferred-v1", config.Json().GetProperty("audioRecovery").GetString());
             Assert.Single(queue, packet => packet.Type == MessageType.AudioPacket);
             Assert.DoesNotContain(queue, packet => packet.Type == MessageType.AudioRecoveryCommit);
@@ -290,7 +271,7 @@ public sealed class WindowsSenderTimingTests
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var source = new DeferredAudio { InvalidEvidence = missing };
-        var sender = NewSender("aac", source);
+        var sender = NewSender("opus", source);
         Set(Get<object>(sender, "audioRecovery"), "Incarnation", 1);
         var task = (Task)Invoke(sender, "CaptureAudioAsync")!;
         await source.Entered.Task.WaitAsync(limit.Token);
@@ -312,14 +293,10 @@ public sealed class WindowsSenderTimingTests
         {
             get
             {
-                var config = WindowsSenderTimingTests.Configuration("aac", 2112);
+                var config = WindowsSenderTimingTests.Configuration("opus", InvalidEvidence == "priming" ? 313 : 312);
                 if (!released || InvalidEvidence == "origin")
                 {
                     config.Remove("estimatedSourcePcmOriginUs");
-                }
-                if (!released || InvalidEvidence == "priming")
-                {
-                    config.Remove("sourcePrimingFrames");
                 }
                 return config;
             }
@@ -327,8 +304,8 @@ public sealed class WindowsSenderTimingTests
         public void Release()
         {
             released = true;
-            var timing = new CodedAudioTiming(5_000_007, 2112, InvalidEvidence == "ordinal" ? 1024 : 0, 1024);
-            Assert.True(packets.Writer.TryWrite(new([1], timing.WirePtsUs)
+            var timing = new CodedAudioTiming(5_000_007, 312, InvalidEvidence == "ordinal" ? 960 : 0, 960);
+            Assert.True(packets.Writer.TryWrite(new([0xf8, 0xff, 0xfe], timing.WirePtsUs)
                 { EncoderEpochFirstAccessUnit = InvalidEvidence != "first", CodedTiming = timing }));
         }
         public void BeginTransmission() { }
@@ -349,19 +326,14 @@ public sealed class WindowsSenderTimingTests
     {
         var config = JsonData.Object(("codec", codec), ("sampleRate", 48000), ("channels", 2),
             ("estimatedSourcePcmOriginUs", "5000007"));
-        var csd = new byte[] { 0x11, 0x90 };
-        if (codec == "aac") config["sourcePrimingFrames"] = priming;
-        else
-        {
-            csd = new byte[19];
-            "OpusHead"u8.CopyTo(csd);
-            csd[8] = 1;
-            csd[9] = 2;
-            BinaryPrimitives.WriteUInt16LittleEndian(csd.AsSpan(10), (ushort)priming);
-            BinaryPrimitives.WriteUInt32LittleEndian(csd.AsSpan(12), 48000);
-            config["codecDelayNs"] = priming * 1_000_000_000L / 48000;
-            config["seekPrerollNs"] = 80_000_000;
-        }
+        var csd = new byte[19];
+        "OpusHead"u8.CopyTo(csd);
+        csd[8] = 1;
+        csd[9] = 2;
+        BinaryPrimitives.WriteUInt16LittleEndian(csd.AsSpan(10), (ushort)priming);
+        BinaryPrimitives.WriteUInt32LittleEndian(csd.AsSpan(12), 48000);
+        config["codecDelayNs"] = priming * 1_000_000_000L / 48000;
+        config["seekPrerollNs"] = 80_000_000;
         config["csd"] = JsonData.Value(new[] { Convert.ToBase64String(csd) });
         return config;
     }
@@ -379,12 +351,11 @@ public sealed class WindowsSenderTimingTests
         Set(sender, "audioFormat", new AudioPacketFormat(codec));
         Set(sender, "audioConfiguration", JsonData.Bytes(Configuration(codec, priming)));
         var queue = Get<Queue<Message>>(sender, "audio");
-        for (var index = 0; index < (codec == "opus" ? 4 : 1); index++)
+        for (var index = 0; index < 4; index++)
         {
-            var timing = new CodedAudioTiming(5_000_007, priming, ordinal + index * (codec == "opus" ? 960 : 1024),
-                codec == "opus" ? 960 : 1024);
+            var timing = new CodedAudioTiming(5_000_007, priming, ordinal + index * 960, 960);
             var packet = new Message(MessageType.AudioPacket, 19, 2, 1, timing.WirePtsUs, 0,
-                codec == "opus" ? [0xf8, 0xff, 0xfe] : [1])
+                [0xf8, 0xff, 0xfe])
                 { EncoderEpochFirstAccessUnit = false, CodedTiming = timing };
             Invoke(sender, "Enqueue", queue, Get<SemaphoreSlim>(sender, "audioWake"), packet);
         }

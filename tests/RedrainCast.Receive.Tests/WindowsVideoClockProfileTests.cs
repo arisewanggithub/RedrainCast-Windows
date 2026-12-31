@@ -84,7 +84,6 @@ public sealed class WindowsVideoClockProfileTests
 
     [Theory]
     [InlineData("raw")]
-    [InlineData("aac")]
     [InlineData("opus")]
     public void WindowsSelectionRequiresItsExactCapabilityAndOutputSource(string codec)
     {
@@ -143,9 +142,6 @@ public sealed class WindowsVideoClockProfileTests
     }
 
     [Theory]
-    [InlineData("aac", "estimatedSourcePcmOriginUs")]
-    [InlineData("aac", "sourcePrimingFrames")]
-    [InlineData("aac", "audioRecovery")]
     [InlineData("opus", "estimatedSourcePcmOriginUs")]
     [InlineData("opus", "audioRecovery")]
     public void MissingWindowsConfigMappingFailsInsteadOfTakingAndroidOmissionPath(string codec, string missing)
@@ -154,8 +150,7 @@ public sealed class WindowsVideoClockProfileTests
         config.Remove(missing);
         Assert.Throws<ProtocolException>(() => AudioFormat.Parse(JsonSerializer.SerializeToElement(config),
             codec, estimatedAudioLed: true, windowsEstimatedAudioLed: true));
-        if (missing != "audioRecovery" && missing != "estimatedSourcePcmOriginUs")
-            Assert.NotNull(AudioFormat.Parse(JsonSerializer.SerializeToElement(config), codec, estimatedAudioLed: true));
+        Assert.NotNull(AudioFormat.Parse(JsonSerializer.SerializeToElement(config), codec, estimatedAudioLed: true));
     }
 
     [Theory]
@@ -183,31 +178,23 @@ public sealed class WindowsVideoClockProfileTests
     [InlineData("5000007 ")]
     public void WindowsOriginIsCanonicalPositiveNotAnOptionalHint(string origin)
     {
-        var config = Configuration("aac");
+        var config = Configuration("opus");
         config["estimatedSourcePcmOriginUs"] = origin;
-        Assert.Throws<ProtocolException>(() => AudioFormat.Parse(JsonSerializer.SerializeToElement(config), "aac", true, true));
+        Assert.Throws<ProtocolException>(() => AudioFormat.Parse(JsonSerializer.SerializeToElement(config), "opus", true, true));
     }
 
     [Theory]
-    [InlineData("aac", 2112, 43999L, false)]
-    [InlineData("aac", 2112, 44000L, true)]
     [InlineData("opus", 312, 6499L, false)]
     [InlineData("opus", 312, 6500L, true)]
-    [InlineData("aac", 1, 20L, false)]
-    [InlineData("aac", 1, 21L, true)]
     [InlineData("opus", 1, 20L, false)]
     [InlineData("opus", 1, 21L, true)]
     public void WindowsConfigRequiresANonnegativeAuZeroButAllowsExactZero(string codec, int priming, long origin, bool valid)
     {
         var config = Configuration(codec);
-        if (codec == "aac") config["sourcePrimingFrames"] = priming;
-        else
-        {
-            var head = Convert.FromBase64String(config["csd"]![0]!.GetValue<string>());
-            BinaryPrimitives.WriteUInt16LittleEndian(head.AsSpan(10), (ushort)priming);
-            config["csd"] = JsonData.Value(new[] { Convert.ToBase64String(head) });
-            config["codecDelayNs"] = priming * 1_000_000_000L / 48000;
-        }
+        var head = Convert.FromBase64String(config["csd"]![0]!.GetValue<string>());
+        BinaryPrimitives.WriteUInt16LittleEndian(head.AsSpan(10), (ushort)priming);
+        config["csd"] = JsonData.Value(new[] { Convert.ToBase64String(head) });
+        config["codecDelayNs"] = priming * 1_000_000_000L / 48000;
         config["estimatedSourcePcmOriginUs"] = origin.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (valid)
             Assert.NotNull(AudioFormat.Parse(JsonSerializer.SerializeToElement(config), codec, true, true));
@@ -218,8 +205,6 @@ public sealed class WindowsVideoClockProfileTests
     }
 
     [Theory]
-    [InlineData("aac", 4956007L, 1024, true, 0L)]
-    [InlineData("aac", 4998673L, 1024, false, 2048L)]
     [InlineData("opus", 4993507L, 960, true, 0L)]
     [InlineData("opus", 6993507L, 960, false, 96000L)]
     public void WindowsCodedMappingUsesExactSignedFloorAndValidatedCumulativeOrdinals(
@@ -237,7 +222,6 @@ public sealed class WindowsVideoClockProfileTests
     {
         var config = JsonSerializer.SerializeToNode(QueueAndTrackTests.Configuration(2, codec: codec).Object())!.AsObject();
         config["estimatedSourcePcmOriginUs"] = "5000007";
-        if (codec == "aac") config["sourcePrimingFrames"] = 2112;
         config["audioRecovery"] = "deferred-v1";
         config.Remove("recoveryPtsUs");
         return config;

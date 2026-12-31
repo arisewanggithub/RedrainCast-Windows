@@ -277,7 +277,7 @@ public sealed partial class MainWindow
             orientation.SelectedIndex = 2;
             codec.SelectedItem = codecChoices.Find("h265");
             mode.SelectedValue = 2;
-            audioCodec.SelectedValue = "aac";
+            audioCodec.SelectedValue = "raw";
             remoteLive.IsChecked = !settings.AllowRemoteLiveTelemetry;
             dimension.Select(1, 2);
             var originalLiveListener = liveTelemetryListener;
@@ -313,7 +313,7 @@ public sealed partial class MainWindow
                 if (!ReferenceEquals(currentDialog, settingsDialog) || dimension.Text != "1920" || bitrate.SelectedValue is not 15_000_000 ||
                     fps.SelectedValue is not int cap || cap != 120 || orientation.SelectedIndex != 2 ||
                     codec.SelectedItem is not CodecChoice { Codec: "h265" } || mode.SelectedValue is not 2 ||
-                    audioCodec.SelectedValue is not "aac" ||
+                    audioCodec.SelectedValue is not "raw" ||
                     remoteLive.IsChecked != !settings.AllowRemoteLiveTelemetry ||
                     remoteLive.Content?.ToString() != L("RemoteLiveConsent") ||
                     remoteRecordNotice.Text != L("RemoteLiveRecordNotice") ||
@@ -339,7 +339,7 @@ public sealed partial class MainWindow
                     if (dimension.IsEnabled != hasVideo || codec.IsEnabled != hasVideo ||
                         videoGroup.Visibility != (hasVideo ? Visibility.Visible : Visibility.Collapsed) ||
                         audioGroup.Visibility != (hasAudio ? Visibility.Visible : Visibility.Collapsed) ||
-                        audioCodec.IsEnabled != hasAudio || audioCodec.SelectedValue is not "aac" ||
+                        audioCodec.IsEnabled != hasAudio || audioCodec.SelectedValue is not "raw" ||
                         dimension.Text != "1920" || bitrate.SelectedValue is not 15_000_000)
                         throw new InvalidOperationException("Mode switching changed retained values or enabled the wrong inputs.");
                     CheckTextBounds(settingsDialog, language, $"settings-dialog-mode-{selectedMode}");
