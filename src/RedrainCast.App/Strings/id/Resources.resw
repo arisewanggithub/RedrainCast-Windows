@@ -241,4 +241,6 @@ Penghilangan retensi: {2}</value><comment>{0} local failure reason; {1} receiver
   <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>Data waktu tidak tersedia</value></data>
   <data name="VideoClockAudioLost" xml:space="preserve"><value>Audio hilang</value></data>
   <data name="VideoClockIndependent" xml:space="preserve"><value>Independen</value></data>
+  <data name="Statistics_requestedQ5Speed" xml:space="preserve"><value>Kecepatan Q5 diminta</value></data>
+  <data name="StatisticsQ5CatchingUp" xml:space="preserve"><value>{0} · Mengejar ketertinggalan</value><comment>{0} is the culture-formatted commanded multiplier including ×, for example 1.08×. Preserve the placeholder.</comment></data>
 </root>

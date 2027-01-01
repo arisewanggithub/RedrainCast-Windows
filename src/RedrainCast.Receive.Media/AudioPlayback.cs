@@ -106,6 +106,8 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
     private long lastPts, receivedFrames;
     private long maximumGateWaitUs, maximumDecodePushUs, lastPacketAt, maximumPacketGapMs;
     private long maximumOutputLoopGapMs, maximumOutputWriteUs;
+    private int requestedQ5ExtraRate;
+    internal Func<long> Q5NowMs { get; set; } = () => Environment.TickCount64;
     private long recoveryCutoff = -1, firstRecoverySourcePts = -1;
     private TaskCompletionSource firstSourceSubmitted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public long? FirstRecoverySourcePtsUs => Interlocked.Read(ref firstRecoverySourcePts) is var pts && pts >= 0 ? pts : null;
@@ -170,6 +172,8 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
         lock (startGate)
         {
             suspended = true;
+            Volatile.Write(ref requestedQ5ExtraRate, 0);
+            Volatile.Write(ref cachedStatistics, null);
             clock.BeginAudioRecovery();
             if (telemetry is not null)
                 mapping = Mapping(installedGeneration, ReceiverTelemetryMappingReason.RecoveryBegin, NowNs(),
@@ -181,6 +185,8 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
     {
         PresentationAdmission.Stop();
         Interlocked.Or(ref outputState, SessionStopRequested);
+        Volatile.Write(ref requestedQ5ExtraRate, 0);
+        Volatile.Write(ref cachedStatistics, null);
         Volatile.Read(ref audioClockEpoch)?.Retire();
     }
 
@@ -329,7 +335,7 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
             {
                 nextDecoder = new AudioDecoder(format);
                 if (midstream && format.Codec != "raw") nextDecoder.SetRecoveryBootstrap(false);
-                nextRegulator = new AudioRegulator();
+                nextRegulator = new AudioRegulator(mapWaveformSupport: estimatedAudioLed);
                 nextRegulator.Buffer.PreserveStartupSource(midstream);
                 nextOutput = output ?? new WasapiOutput();
                 nextOutput.ClockTestEnabled = clockTestDiagnostics is not null;
@@ -460,8 +466,16 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                     var decoded = currentDecoder.Decode(packet);
                     if (estimatedAudioLed && !currentDecoder.SourceTimingUsable)
                     {
-                        audioClockEpoch?.Retire();
-                        Volatile.Write(ref sourceTimingUsable, 0);
+                        lock (startGate)
+                        {
+                            audioClockEpoch?.Retire();
+                            Volatile.Write(ref sourceTimingUsable, 0);
+                            currentRegulator.Buffer.SetCatchUp(0, null);
+                            Volatile.Write(ref requestedQ5ExtraRate, 0);
+                            if (Volatile.Read(ref cachedStatistics) is { } statistics)
+                                Interlocked.CompareExchange(ref cachedStatistics,
+                                    statistics with { RequestedQ5ExtraRate = 0 }, statistics);
+                        }
                     }
                     token.ThrowIfCancellationRequested();
                     if (suspended || IsSessionStopped) return;
@@ -515,6 +529,12 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
             long traceSourcePts = -1, traceContentFrames = 0;
             long nativeContentFrames = 0;
             long? previousNativeFrames = null;
+            var q5 = new AudioQ5CatchUp();
+            long silenceEnd = 0;
+            long? q5SourceEnd = null;
+            bool Q5TimingAvailable(long nowUs) => !estimatedAudioLed || SourceTimingUsable &&
+                    PresentationAdmission.VideoClock is { Native: not null } audioClock &&
+                    ReferenceEquals(audioClock.Raw.Epoch, epoch) && audioClock.Position(nowUs) is not null;
             while (true)
             {
                 var loopAt = Environment.TickCount64;
@@ -529,6 +549,9 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                 var devicePlayed = output.PlayedFrames();
                 var nativeSnapshot = output.NativeSnapshot;
                 var native = nativeSnapshot.Clock;
+                var deviceBracket = estimatedAudioLed &&
+                    native is not null && PresentationAdmission.VideoClock?.Native is { } previousNative
+                    ? position.CaptureDeviceBracket(previousNative, native) : null;
                 var region = NativeAudioMappingRegion.NotObserved;
                 long? nativeMappedPts = null;
                 ConfirmedAudioRegion? continuity = null;
@@ -537,7 +560,7 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                 if (estimatedAudioLed && native is null)
                     position.NativeCurrent(Math.Max(0, devicePlayed - AudioFormat.Rate / 10));
                 var deviceObservedAt = Environment.TickCount64;
-                var played = position.Current(devicePlayed);
+                var played = position.Current(devicePlayed, out var recoverySource);
                 var playedObservedNs = NowNs();
                 ReceiverTelemetryCheckpoint? mapping = null;
                 var publication = AudioClockTestReason.NotCurrentOutput;
@@ -552,14 +575,15 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                             played.ContentFrames > 0 ? FirstRecoverySourcePtsUs : null));
                         if (estimatedAudioLed && SourceTimingUsable)
                             publication = PresentationAdmission.ObserveNative(epoch, native, region, nativeMappedPts,
-                                continuity, contentAdvance, presentationNowUs());
+                                continuity, contentAdvance, presentationNowUs(),
+                                deviceFrameTiming: true, bracket: deviceBracket);
                         else if (clockTestDiagnostics is not null)
                             publication = !epoch.Active ? AudioClockTestReason.RetiredEpoch :
                                 AudioClockTestReason.TimingUnavailable;
                         nativeContentFrames = Math.Max(nativeContentFrames, nativePlayed.ContentFrames);
                         if (played.PtsUs is { } presentedPts)
                         {
-                            clock.ObserveAudio(presentedPts);
+                            clock.ObserveAudio(presentedPts, recoverySource);
                             var at = NowNs();
                             if (telemetry is not null)
                                 mapping = Mapping(generation, audioMappingAttached ? ReceiverTelemetryMappingReason.Packet :
@@ -607,6 +631,21 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                 var padding = output.BufferedFrames;
                 if (buffer.Draining && buffer.Frames == 0 && padding == 0) return;
                 var available = checked((int)(output.Capacity - padding));
+                var q5At = Q5NowMs();
+                var nativeAgeUs = native is null ? -1 : presentationNowUs() - native.ObservedAtUs;
+                var nativeAt = native is null ? -1 : nativeAgeUs < 0 ? q5At + 1 :
+                    q5At - (nativeAgeUs + 999) / 1000;
+                if (!Q5TimingAvailable(presentationNowUs()) || recoveryCatchup || !output.Started || buffer.Draining ||
+                    q5SourceEnd is { } sourceEnd && buffer.HeadPtsUs is { } sourceStart &&
+                        Math.Abs(sourceStart - sourceEnd) > 1 ||
+                    (q5.ExtraRate > 0 || q5.SlowdownCap is not null) &&
+                    !q5.CanApply(q5At, buffer.LastInputAt, native?.Frames, nativeAt,
+                        output.Written, silenceEnd, (int)output.Capacity))
+                {
+                    q5.Reset();
+                    buffer.SetCatchUp(0, null);
+                    Volatile.Write(ref requestedQ5ExtraRate, 0);
+                }
                 if (available > 0)
                 {
                     if (MediaTiming.Enabled)
@@ -616,6 +655,13 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                             a: available, b: before.Frames, c: padding, d: before.Target);
                     }
                     var block = buffer.Pull(available);
+                    var q5SourceContinuous = block.Frames == available &&
+                        block.Spans.Sum(span => span.Frames) == block.Frames &&
+                        block.Spans.All(span => span.SourceRegion == buffer.SourceRegion) &&
+                        (q5SourceEnd is null || block.Spans.Length > 0 &&
+                            Math.Abs(block.Spans[0].FirstPtsUs - q5SourceEnd.Value) <= 1) &&
+                        block.Spans.Zip(block.Spans.Skip(1)).All(pair =>
+                            Math.Abs(pair.First.EndPtsUs - pair.Second.FirstPtsUs) <= 1);
                     if (MediaTiming.Enabled)
                     {
                         var content = 0;
@@ -683,6 +729,9 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                             if (written != block.Frames) throw new IOException("WASAPI did not accept the reserved output block.");
                             boundary = ReceiverTelemetryOutputBoundary.CallEnd;
                             position.Submit(start, block);
+                            var contentFrames = block.Spans.Sum(span => span.Frames);
+                            if (contentFrames < block.Frames) silenceEnd = start + block.Frames;
+                            q5SourceEnd = block.Spans.Length == 0 ? null : block.Spans[^1].EndPtsUs;
                             if (!IsSessionStopped && !suspended && !token.IsCancellationRequested)
                             {
                                 if (!output.Started)
@@ -696,6 +745,31 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                                 if (!IsSessionStopped && !suspended && !token.IsCancellationRequested &&
                                     Environment.TickCount64 - deviceObservedAt <= 100)
                                     buffer.ObserveOutput(devicePlayed);
+                                AudioQ5ReserveObservation? q5Evidence = null;
+                                if (Q5TimingAvailable(presentationNowUs()) && !recoveryCatchup &&
+                                    !buffer.Draining && q5SourceContinuous &&
+                                    ReferenceEquals(this.output, output) && installedGeneration == generation && epoch.Active)
+                                {
+                                    var reserve = output.ObserveQ5Reserve() with { SilenceEndFrames = silenceEnd };
+                                    q5Evidence = reserve;
+                                    var decisionAt = Q5NowMs();
+                                    var decisionUs = presentationNowUs();
+                                    var freshNativeAgeUs = reserve.Native is { } fresh
+                                        ? decisionUs - fresh.ObservedAtUs : -1;
+                                    var freshNativeAt = freshNativeAgeUs < 0 ? decisionAt + 1 :
+                                        decisionAt - (freshNativeAgeUs + 999) / 1000;
+                                    if (AudioQ5OutputEvidence.HasFreshSource(reserve, decisionUs))
+                                        q5.Observe(decisionAt, buffer.Frames,
+                                            !suspended && !IsSessionStopped && !token.IsCancellationRequested && output.Started,
+                                            buffer.LastInputAt, reserve.Native?.Frames, freshNativeAt, reserve.WrittenFrames,
+                                            silenceEnd, (int)output.Capacity, buffer.Target);
+                                    else q5.Reset();
+                                }
+                                else q5.Reset();
+                                if (!buffer.SetCatchUp(q5.ExtraRate, q5.SlowdownCap,
+                                    block.Spans.Length > 0 ? block.Spans[0].SourceRegion : null, q5Evidence))
+                                    q5.Reset();
+                                Volatile.Write(ref requestedQ5ExtraRate, q5.ExtraRate);
                                 if (!IsSessionStopped && !suspended && !token.IsCancellationRequested &&
                                     ReferenceEquals(this.output, output) && block.Spans.Length > 0)
                                 {
@@ -759,6 +833,8 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
         }
         finally
         {
+            Volatile.Write(ref requestedQ5ExtraRate, 0);
+            buffer.SetCatchUp(0, null);
             void Cleanup(Action action)
             {
                 try { action(); }
@@ -793,7 +869,8 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
             if (configuring || suspended || IsSessionStopped || token.IsCancellationRequested ||
                 !ReferenceEquals(this.output, output)) return;
             Volatile.Write(ref cachedStatistics, device is { } current
-                ? new(snapshot.Frames, snapshot.Target, current.Padding, current.Played, snapshot.Silence, snapshot.Dropped)
+                ? new(snapshot.Frames, snapshot.Target, current.Padding, current.Played, snapshot.Silence, snapshot.Dropped,
+                    buffer.Regulation.ExtraRate)
                 : null);
         }
     }
@@ -895,8 +972,9 @@ public sealed class AudioPlayback : IAsyncDisposable, IReceiverTelemetryPlayback
                 firstInputAt = null;
                 try
                 {
-                    if (!recovery && ownedOutput is not null && position?.Current(ownedOutput.PlayedFrames()).PtsUs is { } pts)
-                        clock.ObserveAudio(pts);
+                    if (!recovery && ownedOutput is not null && position is not null &&
+                        position.Current(ownedOutput.PlayedFrames(), out var recoverySource).PtsUs is { } pts)
+                        clock.ObserveAudio(pts, recoverySource);
                 }
                 catch (Exception error) { Failed(error, ReceiverTelemetryRetirementResource.Output); }
                 Retire(() => clock.DetachAudio(), ReceiverTelemetryRetirementResource.Clock);

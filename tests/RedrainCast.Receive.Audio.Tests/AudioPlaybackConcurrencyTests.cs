@@ -10,6 +10,89 @@ namespace RedrainCast.Receive.Audio.Tests;
 public sealed class AudioPlaybackConcurrencyTests
 {
     [Theory]
+    [InlineData(false, false, true, 300)]
+    [InlineData(false, false, false, 0)]
+    [InlineData(true, false, true, 0)]
+    [InlineData(true, true, true, 0)]
+    public async Task Q5WorkerEnablesIndependentButRejectsUnqualifiedEstimatedCadence(
+        bool audioLed, bool windowsProfile, bool nativeAvailable, int expectedRate)
+    {
+        long now = 1000;
+        AudioRegulator.BufferClock = () => Interlocked.Read(ref now);
+        try
+        {
+            await using var playback = new AudioPlayback("raw", () => Interlocked.Read(ref now) * 1000,
+                estimatedAudioLed: audioLed, windowsEstimatedAudioLed: windowsProfile)
+            { Q5NowMs = () => Interlocked.Read(ref now) };
+            await playback.ConfigureAsync(Configuration(), default);
+            var output = WasapiOutput.Instances[^1];
+            await playback.PresentAsync(Pcm(1_000_000), default);
+            await Written(output);
+            await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+            var buffer = AudioRegulator.Instances[^1].Buffer;
+            buffer.PreserveStartupSource(true);
+            await playback.PresentAsync(Pcm(1_050_000, frames: 12000), default);
+            buffer.PreserveStartupSource(false);
+            for (var step = 1; step <= 7; step++)
+            {
+                Interlocked.Exchange(ref now, 1000 + step * 20);
+                output.NativeClock = nativeAvailable ? new(Math.Max(0, output.Written - 480), now * 1000) : null;
+                output.Consume(240);
+                await Written(output);
+                await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+            }
+            Assert.Equal(expectedRate, playback.Statistics!.RequestedQ5ExtraRate);
+            Assert.Equal(0, buffer.Snapshot.Silence);
+            playback.SuspendForRecovery();
+            Assert.Null(playback.Statistics);
+        }
+        finally { AudioRegulator.BufferClock = null; }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Q5WorkerEnablesEstimatedWithDeviceBracketAndClearsBeforeUnusableSourceConversion(bool windowsProfile)
+    {
+        long now = 1000;
+        AudioRegulator.BufferClock = () => Interlocked.Read(ref now);
+        try
+        {
+            await using var playback = new AudioPlayback("raw", () => Interlocked.Read(ref now) * 1000,
+                estimatedAudioLed: true, windowsEstimatedAudioLed: windowsProfile)
+            { Q5NowMs = () => Interlocked.Read(ref now) };
+            await playback.ConfigureAsync(Configuration(), default);
+            var output = WasapiOutput.Instances[^1];
+            await playback.PresentAsync(Pcm(1_000_000), default);
+            await Written(output);
+            await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+            var buffer = AudioRegulator.Instances[^1].Buffer;
+            buffer.PreserveStartupSource(true);
+            await playback.PresentAsync(Pcm(1_050_000, frames: 12000), default);
+            await playback.PresentAsync(Pcm(1_300_000, frames: 12000), default);
+            buffer.PreserveStartupSource(false);
+            for (var step = 1; step <= 16; step++)
+            {
+                Interlocked.Exchange(ref now, 1000 + step * 10);
+                output.NativeClock = new(output.Written, now * 1000);
+                output.Consume();
+                await Written(output);
+                await output.Waits.Reader.ReadAsync().AsTask().WaitAsync(Deadline);
+            }
+            Assert.InRange(playback.Statistics!.RequestedQ5ExtraRate, 300, 1000);
+            Assert.NotNull(playback.PresentationAdmission.VideoClock!.Position(now * 1000));
+            AudioDecoder.Instances[^1].SourceTimingUsable = false;
+            await playback.PresentAsync(Pcm(1_550_000, frames: 480), default);
+            Assert.Equal(0, buffer.Regulation.ExtraRate);
+            Assert.Equal(0, playback.Statistics!.RequestedQ5ExtraRate);
+            Assert.Null(playback.PlayedSourceClock);
+            playback.SuspendForRecovery();
+            Assert.Null(playback.Statistics);
+        }
+        finally { AudioRegulator.BufferClock = null; }
+    }
+
+    [Theory]
     [InlineData(true, false)]
     [InlineData(false, false)]
     [InlineData(true, true)]
@@ -438,6 +521,9 @@ public sealed class AudioPlaybackConcurrencyTests
         await playback.PresentAsync(Pcm(1_000_000), default);
         Assert.Equal(result, await Written(output));
         await Assert.ThrowsAsync<IOException>(() => Worker(playback).WaitAsync(Deadline));
+        Assert.Equal(result, output.Written);
+        Assert.Equal(0, playback.CachedPosition.ContentFrames);
+        Assert.Null(playback.Statistics);
         Assert.Null(playback.FirstRecoverySourcePtsUs);
         await playback.RetireRecoveryAsync();
     }

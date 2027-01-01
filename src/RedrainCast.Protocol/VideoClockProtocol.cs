@@ -7,8 +7,8 @@ public static class VideoClockProtocol
 {
     public const int EstimatedVersion = 2;
     public const string EstimatedProfile = "android-projection-estimated-pcm";
-    public const int WindowsEstimatedVersion = 1;
-    public const string WindowsEstimatedProfile = "windows-wgc-process-loopback-estimated-pcm-v1";
+    public const int WindowsEstimatedVersion = 2;
+    public const string WindowsEstimatedProfile = "windows-wgc-process-loopback-estimated-pcm-v2";
     public const string WindowsAv1Sdr = "videoClock.windows.av1.sdr.v1";
     public const string WindowsHevcHdr10 = "videoClock.windows.hevc.hdr10.v1";
     public static OptionalFeatureCapabilities WindowsCombinations { get; } = new(WindowsAv1Sdr, WindowsHevcHdr10);

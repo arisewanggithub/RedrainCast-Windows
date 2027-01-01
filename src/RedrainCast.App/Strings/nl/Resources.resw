@@ -241,4 +241,6 @@ Bewaarweglatingen: {2}</value><comment>{0} local failure reason; {1} receiver in
   <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>Tijdgegevens niet beschikbaar</value></data>
   <data name="VideoClockAudioLost" xml:space="preserve"><value>Audio verloren</value></data>
   <data name="VideoClockIndependent" xml:space="preserve"><value>Onafhankelijk</value></data>
+  <data name="Statistics_requestedQ5Speed" xml:space="preserve"><value>Aangevraagde Q5-snelheid</value></data>
+  <data name="StatisticsQ5CatchingUp" xml:space="preserve"><value>{0} · Bezig met inhalen</value><comment>{0} is the culture-formatted commanded multiplier including ×, for example 1.08×. Preserve the placeholder.</comment></data>
 </root>

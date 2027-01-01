@@ -148,15 +148,170 @@ Protocol selection is not a testing switch: ordinary casts also use v4.
 Deliberate lane replacement and fault-injection tests remain explicit test
 operations, not automatic test activation in the app.
 
+### Receiver Q5 catch-up qualification
+
+The Windows receiver has a bounded, streaming post-SWR/pre-Q5 PCM stretcher
+for independent and Android estimated audio-led playback, separate from the native 48 kHz WASAPI output rate and unchanged
+WASAPI initialization. Ordinary refill does not compress queued PCM.
+Qualified residual Q5 at or above 180 ms for
+100 ms requests +3% compression, slewing up to +10%; at 150 ms it slews back
+to nominal. Source activity and actual native-head progress must remain fresh,
+with no observation gap over 100 ms. Entry requires successful, fully mapped
+source refill and the native head must have passed all older generated silence.
+Startup, recovery, drain and source gaps retain nominal PCM.
+Consumed source intervals remain in presentation
+accounting; compression is not reported as discarded PCM.
+During compression the regulator's drift compensation is nominal; after a
+qualified ordinary exit its slowdown target is capped at 150 ms until the
+retention target falls or rises again. This does not lower the FIFO's retention
+ceiling. The stretcher uses 15 ms hops and waveform-matched 5 ms crossfades,
+with fractional skip carry: at +10%, 792 post-SWR frames produce 720 Q5 frames.
+Only unrepresented PCM is retained, bounded below 792 frames; no consumed
+overlap history is replayed. Its fixed 792-frame PCM storage is reserved
+inside the existing FIFO ceiling while allocated, not added to that ceiling.
+The nominal path allocates no stretcher.
+
+Original source is accounted in millionths of a frame, independently of
+emitted PCM count. FIFO partial pulls/trims preserve those units; pending tail,
+accepted output and discarded source are distinct. Regions are marked before
+SWR using the original source interval's unrounded one-microsecond continuity
+bound and carried through delayed mapping. Stale region commands are rejected.
+Continuous cancellation/exit drains the tail nominally before newer converted
+PCM and before drift resumes; recovery/source transitions retire it with
+explicit original-source discard accounting. Ordinary refill cannot generate
+silence ahead of a pending producer-owned tail: it cancels acceleration and
+submits only available source, leaving settlement to the producer's next
+conversion or ordered drain. Epoch teardown discards any remaining tail.
+This avoids taking the producer/native-conversion gate on the output worker.
+
+Independent playback uses a **practical Q5 cushion policy**, not the former
+hard 10 ms unread-WASAPI reserve guarantee. It does not require a separate
+discrete-engine-drain bound or a vendor/device allowlist. After accepted source
+refill, the worker samples accurate native position, padding and written frames
+on that same output. The read bracket and native timestamp must be ordered and
+fresh within 100 ms, with actual native advance and source activity within
+250 ms. Native positions beyond accepted output are invalid; older generated
+silence must have passed the raw native head. The producer rechecks immutable
+evidence before future stretch conversion. Output, generation, epoch and source
+region ownership remain fenced. Device invalidation or a detected default
+endpoint change fails the existing session rather than transferring eligibility.
+Unknown/stale progress, source shortage or recovery cancels acceleration.
+
+The sustained decoded-PCM cushion supplies the practical buffering margin.
+No atomic native reserve, processing-quantum bound, acoustic/DAC guarantee or
+physical-route certification is claimed. Native buffer size and initialization
+remain unchanged; a matching virtual endpoint is not physically distinguished
+by API progress alone. A zero/partial native write still fails the output epoch
+without publishing that block's source presentation or recovery proof.
+
+Profile scope under the unchanged contracts:
+
+- **Independent PCM/Opus:** enabled on the existing default outlet when the
+  activity/refill/cushion guards qualify; no sender changes or opt-in flag.
+- **Android and Windows estimated audio-led v2:** enabled with usable original-source timing
+  and a fresh confirmed device-frame scheduling bracket. Consumed source units,
+  forward continuity and audible branch positions are separate. During a blend,
+  the oldest contributing source bounds video pacing; the final right-only sample
+  advances to the forward branch. The receiver interpolates native device frames,
+  then resolves their accepted waveform support, never a consumed-interval slope
+  across the splice. Native brackets require contiguous mapped output in one
+  source region, nominal device cadence and at most 80 ms between anchors;
+  the existing 36 ms presentation delay, 100 ms freshness and final owner/epoch
+  admission fences remain. Missing proof holds video and cancels catch-up without
+  an independent fallback. Source-timing loss clears command before conversion.
+  Windows retains its exact captured RAW QPC anchors and coded origin/AU lattice.
+  Legitimate +3–10% source advancement is resolved through accepted device frames
+  and actual support, without v1's independent 80 ms source-gap cap. The native
+  80 ms cadence bound remains. Neither estimated blend support nor independent
+  consumed-interval compression advances the destructive audio-recovery floor;
+  ordinary copied source can reanchor that separate floor.
+- **Attested/qualified source clocks:** not offered or accepted by this Windows
+  receiver; estimated v2 does not supply acoustic or splice attestation.
+
+The intended, not-yet-verified Android parity policy proposes default-on splice catch-up for
+LEGACY and Android ESTIMATED PCM/valid-coded-origin Opus, not ATTESTED or
+WINDOWS_ESTIMATED. Its runtime route guard requires one observed known physical
+sink and rejects unknown, virtual/submix, broadcast/multiple and invalidated routes;
+without a static model/codec/speaker qualification allowlist. Android also carries separate
+forward-position/crossfade-support metadata. Windows uses the corresponding
+receiver-local device-frame/support scheduler for both estimated v2 identities;
+the Windows identity is an intentional sender/receiver wire break, not acoustic
+timing attestation.
+The signed public Android v0.5.31 and current standard debug builds enable zero
+Q5 rules. Historical phone tests covered built-in-speaker independent playback
+or Android-specific estimated sync, not attested or Windows-estimated v1.
+
+There is a platform admission difference: Windows pins one default render
+endpoint's identity and output lifetime, rejects missing/invalid native output,
+and fails on a detected default-endpoint change (the existing health check is
+throttled to 500 ms). That identity does not establish a known physical sink,
+exclude a virtual endpoint or expose multiple downstream sinks/route changes
+behind the same endpoint. No existing receiver signal supplies Android's device
+type/count/route-generation proof; names and driver guesses are not used.
+Windows therefore retains its verified default-outlet practical policy, not
+exact Android physical-route admission parity. Android's intended practical reserve
+subtracts sample age and native-head stall debt from post-refill surplus,
+including a small remaining cushion. Windows instead requires sustained Q5,
+fresh accepted-source/native observations and bounded native-progress age;
+it does not claim that native surplus/cushion calculation or a hard drain bound.
+Android rollout and final reserve guards remain unsettled; independent Windows
+validation does not depend on their release or qualification.
+
+A bounded default-outlet independent zero-PCM production probe observed a 5.77%
+peak command, accepted source/output ratio up to 1.056944 (above SWR's nominal
+2% drift envelope), a fresh ordinary return to zero command near 150 ms, and
+subsequent nominal refill. Original-source conservation was exact; recovery and
+stop cleared the command/cache with no later writes. Accepted presentation spans
+are not native release-packet boundaries, and this is runtime regression evidence,
+not acoustic or physical-route qualification.
+
+A corresponding Android-estimated-v2 zero-PCM probe observed a 6.44% peak
+command and 48 complete accepted 720-frame hops: 36,167 post-SWR input frames
+produced 34,560 output frames (ratio 1.046499), with exact original-source units.
+At least 38 samples combined positive command with a valid cached device-frame
+position; 57 later nominal samples retained valid positions with zero command
+and pending tail. Original-source conservation and recovery/stop fences passed.
+Local blend accounting ratios are not realized tempo. These bounded raw-PCM
+probes do not qualify acoustic output or an Opus/physical-route combination.
+
+A corresponding Windows-estimated-v2 passive raw-PCM probe observed a 6.44%
+peak command, with all 44 positive-command samples retaining valid cached device
+positions. Its 48 complete accepted 720-frame hops consumed 36,135 post-SWR
+input frames for 34,560 output (ratio 1.045573), with exact original-source
+conservation. Forty-one later nominal samples retained zero command, no pending
+tail and valid positions. A bounded natural input pause demonstrated nominal
+mapped-proof loss and fresh reanchoring; recovery/stop fences admitted no later
+writes. Isolated software checks proved recovery-floor freeze/reanchor and actual
+valid-origin Opus decoding. The passive runtime samples did not establish an
+uninterrupted ineligible-floor interval or active-Q5 proof-loss cancellation.
+This used test PCM/QPC, not process-loopback capture, full network/video playback,
+physical-route or acoustic qualification; native Opus catch-up was not exercised.
+
+Playback statistics appends **Requested Q5 speed** after the existing audio/sync
+fields, preserving their priority. It is the commanded multiplier (`1.00×` nominal),
+not a measured output-speed or latency estimate; absent audio is N/A. The UI
+reads the existing worker-published cache, without native queries or added
+diagnostic locks.
+Normal, compact, exported and accessibility values share Android's value format:
+positive commands append localized **Catching up**, for example `1.08× · Catching up`
+at 800 basis points. Commands from 1 through 49 basis points use four decimals
+(`1.0001×` at 1); other values use two, with midpoint rounding away from zero
+(`1.01×` at 50). Numeric formatting follows the selected culture, while neutral
+exports are invariant. Missing/cleared audio remains localized N/A.
+
 ### Optional video following audio
 
 The sender's **Video → Sync video to audio** checkbox defaults off and is saved
 for the next screen-and-audio cast. Single-track casts stay independent.
 Windows sender selection uses the separate exact capability
-`windowsEstimatedAudioLedPresentationVersion:1` and
-`sourceTiming:"windows-wgc-process-loopback-estimated-pcm-v1"`. This is additive
+`windowsEstimatedAudioLedPresentationVersion:2` and
+`sourceTiming:"windows-wgc-process-loopback-estimated-pcm-v2"`. This is additive
 to V4, recovery v2, audio recovery COMMIT revision 2 and video clock v1;
-an Android estimated-v2 ACK is not a substitute. Missing base features or
+an Android estimated-v2 ACK is not a substitute. Windows v1 offers receive no
+Windows timing ACK; v1 ACKs and source selections are rejected, without alias,
+downgrade or backward compatibility. The selection envelope stays
+`{version:1,mode:"audio-led",sourceTiming:"windows-wgc-process-loopback-estimated-pcm-v2"}`.
+Missing base features or
 Windows support fails before capture/media setup, without downgrade, a hidden
 override, or independent fallback. Current Android peers do not support this
 new Windows profile. Missing selected-profile prerequisites use the localized
@@ -173,10 +328,10 @@ vendor, device or Media Foundation CLSID allowlist:
 
 | Actual WGC source | Encoded output | Additional live combination agreement |
 | --- | --- | --- |
-| SDR | H.264 / HEVC SDR | Existing Windows timing v1 only |
+| SDR | H.264 / HEVC SDR | Windows timing v2 only |
 | SDR | AV1 Profile 0, 8-bit 4:2:0 SDR | `videoClock.windows.av1.sdr.v1` |
 | HDR display | HEVC Main10 HDR10 | `videoClock.windows.hevc.hdr10.v1` and existing usable HDR-v1 negotiation |
-| HDR display/window | H.264 / HEVC sender-tone-mapped SDR | Existing Windows timing v1 only (identical SDR wire output) |
+| HDR display/window | H.264 / HEVC sender-tone-mapped SDR | Windows timing v2 only (identical SDR wire output) |
 
 The two additive exact, case-sensitive versioned feature IDs use the existing
 bounded `optionalFeatures` HELLO intersection and SESSION_ACCEPT envelope.
@@ -185,9 +340,12 @@ The sender requires the selected combination in both its live offer and the
 receiver's live HELLO ACK **before** capture preparation, START or SESSION_REQUEST,
 then requires it again in SESSION_ACCEPT before capture starts. Receiver request
 admission and actual factory/playback support enforce the same intersection.
-Discovery is never agreement. Old Windows timing-v1 peers remain usable for
-H.264/HEVC SDR output, including sender tone mapping; Android behavior and the
-Windows v1 timing layout are unchanged.
+Discovery is never agreement. Retired Windows timing-v1 peers cannot select
+audio-led presentation; independent and single-track behavior remain unchanged.
+Android's existing exact capability revision 2 and unversioned source identity
+`android-projection-estimated-pcm` remain unchanged; there is no active Android-v1
+compatibility path. Independently versioned combination/HDR/recovery metadata
+and the base video-clock envelope retain their own versions.
 
 AUTO chooses native versus SDR output once from that live HELLO and the existing
 initial native-HDR eligibility (whole HDR display, HEVC/P010 hardware candidate).
@@ -384,7 +542,7 @@ enum used by the visible statistics row (initial state plus 100-ms samples;
 shorter transitions can be missed). `PublishedVideoComplete` comes from existing
 current-owner successful COMPLETE write settlement, not presentation counters,
 scanout, or proof of peer receipt. Queue drops make the evidence incomplete.
-Both selected Android-v2 and Windows-v1 runs require latched `AudioLedPresentation`
+Both selected Android-v2 and Windows-v2 runs require latched `AudioLedPresentation`
 evidence as well as protected COMPLETE; protected proof alone cannot pass a
 selected audio-led run. The latch comes only after a successful ordinary
 presentation using its actual admitted audio epoch/video owner, checked together
@@ -462,6 +620,11 @@ strictly newer incarnations without wrapping. Media HELLO carries
 READY must match session, track, source generation and lane incarnation.
 Recovery STATUS proofs carry the same lane identity. A source generation replay
 cannot change its configuration.
+Audio proofs from an already retired, canceled or failed writer attempt cannot
+complete its replacement or be checked against the replacement's source cutoff,
+including the short interval before its newer incarnation attaches. This applies
+to PCM and Opus alike. Current-owner source-window validation and malformed or
+future protocol-identity failures remain unchanged.
 
 Recoverable media transport and native playback faults retire the affected lane,
 not the healthy sibling or control connection. Native ownership must actually

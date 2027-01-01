@@ -9,8 +9,15 @@ public sealed unsafe class AudioRegulator : IDisposable
     private readonly AudioRateControl control = new();
     private AudioCompensation? compensation;
     private int lastInputFrames;
+    private bool catchUpActive;
     private readonly AudioConversionTimeline sourceTimeline = new();
+    private AudioBacklogStretcher? stretcher;
+    private readonly bool mapWaveformSupport;
+    private Int128? lastInputEndUnits;
+    private long pendingSourceUnits;
+    private bool draining;
     public AudioBuffer Buffer { get; } = new();
+    public long PendingSourceUnits => Interlocked.Read(ref pendingSourceUnits);
     public string Diagnostics
     {
         get
@@ -22,8 +29,9 @@ public sealed unsafe class AudioRegulator : IDisposable
         }
     }
 
-    public AudioRegulator()
+    public AudioRegulator(bool mapWaveformSupport = false)
     {
+        this.mapWaveformSupport = mapWaveformSupport;
         NativeRuntime.Initialize();
         try
         {
@@ -45,7 +53,25 @@ public sealed unsafe class AudioRegulator : IDisposable
         var inputFrames = decoded.Data.Length / 4;
         if (inputFrames == 0) return;
         lastInputFrames = inputFrames;
-        sourceTimeline.Append(decoded.PtsUs, inputFrames);
+        if (Buffer.Snapshot.PreservingSource) RetireTail();
+        var inputStartUnits = (Int128)decoded.PtsUs * AudioFormat.Rate;
+        if (lastInputEndUnits is { } previous &&
+            Int128.Abs(inputStartUnits - previous) > AudioFormat.Rate)
+        {
+            RetireTail();
+            Buffer.BeginSourceRegion();
+        }
+        lastInputEndUnits = inputStartUnits + inputFrames * 1_000_000L;
+        var extraRate = QualifiedRate();
+        if (extraRate == 0) DrainTail();
+        if ((extraRate > 0) != catchUpActive)
+        {
+            NativeRuntime.Check(ffmpeg.swr_set_compensation(converter, 0, 0), "Set nominal Q5 regulation");
+            Volatile.Write(ref compensation, null);
+            control.Rebase(Buffer.Frames);
+            catchUpActive = extraRate > 0;
+        }
+        sourceTimeline.Append(decoded.PtsUs, inputFrames, Buffer.SourceRegion);
         var capacity = ffmpeg.swr_get_out_samples(converter, inputFrames);
         JsonObject.Require(capacity is > 0 and <= AudioBuffer.MaximumConvertedFrames,
             "Regulated audio exceeds the converted-frame bound.", "CONGESTION");
@@ -64,20 +90,84 @@ public sealed unsafe class AudioRegulator : IDisposable
             var retained = ffmpeg.swr_get_delay(converter, AudioFormat.Rate);
             JsonObject.Require(retained >= 0 && retained < sourceTimeline.PendingFrames,
                 "Audio regulator reported an impossible source delay.", "AUDIO_FAILED");
-            sourceTimeline.Submit(Buffer, data.AsSpan(0, converted * 4).ToArray(), checked((int)retained));
+            Submit(data.AsSpan(0, converted * 4).ToArray(), checked((int)retained));
         }
         var snapshot = Buffer.Snapshot;
         var next = control.Observe(snapshot.Frames, inputFrames, converted, snapshot.Silence, snapshot.Dropped,
-            snapshot.Target, snapshot.PreservingSource);
-        if (next is not null)
+            snapshot.Target, snapshot.PreservingSource, Buffer.Regulation.TargetCap);
+        if (next is not null && !catchUpActive && Buffer.Regulation.ExtraRate == 0)
         {
             NativeRuntime.Check(ffmpeg.swr_set_compensation(converter, next.Samples, next.Distance), "Apply audio clock compensation");
             Volatile.Write(ref compensation, next);
         }
     }
 
+    private int QualifiedRate()
+    {
+        if (draining) return 0;
+        var regulation = Buffer.Regulation;
+        if (regulation.ExtraRate == 0 && regulation.TargetCap is null) return 0;
+        var nowUs = (long)((Int128)System.Diagnostics.Stopwatch.GetTimestamp() * 1_000_000 /
+            System.Diagnostics.Stopwatch.Frequency);
+        if (regulation.Evidence is { } evidence && AudioQ5OutputEvidence.HasFreshSource(evidence, nowUs))
+            return regulation.ExtraRate;
+        Buffer.SetCatchUp(0, null);
+        return 0;
+    }
+
+    private AudioBlock Transform(AudioBlock mapped)
+    {
+        if (mapped.Spans[0].SourceRegion != Buffer.SourceRegion || Buffer.Snapshot.PreservingSource)
+        {
+            RetireTail();
+            return mapped;
+        }
+        var rate = catchUpActive ? QualifiedRate() : 0;
+        if (rate > 0)
+        {
+            stretcher ??= new(mapWaveformSupport);
+            Buffer.SetUpstreamPending(stretcher.PendingFrames, AudioBacklogStretcher.MaximumPendingFrames);
+            var output = stretcher.Process(mapped, rate);
+            Buffer.SetUpstreamPending(stretcher.PendingFrames, AudioBacklogStretcher.MaximumPendingFrames);
+            Interlocked.Exchange(ref pendingSourceUnits, stretcher.PendingSourceUnits);
+            return output;
+        }
+        DrainTail();
+        return mapped;
+    }
+
+    private void DrainTail()
+    {
+        if (stretcher is { PendingFrames: > 0 }) Buffer.DrainUpstream(stretcher.Drain());
+        else Buffer.SetUpstreamPending(0, 0);
+        stretcher = null;
+        Interlocked.Exchange(ref pendingSourceUnits, 0);
+    }
+
+    private void RetireTail()
+    {
+        if (stretcher is not null)
+        {
+            var tail = stretcher.Discard();
+            Buffer.RecordTailDiscard(tail.Frames, tail.SourceUnits);
+            stretcher = null;
+        }
+        Buffer.SetUpstreamPending(0, 0);
+        Interlocked.Exchange(ref pendingSourceUnits, 0);
+    }
+
+    private void Submit(byte[] data, int retained)
+    {
+        var before = sourceTimeline.UnrepresentedSourceFrames;
+        sourceTimeline.Submit(Buffer, data, retained, Transform);
+        Buffer.RecordTailDiscard(0, (sourceTimeline.UnrepresentedSourceFrames - before) * 1_000_000);
+    }
+
     public void BeginDrain()
     {
+        draining = true;
+        DrainTail();
+        Buffer.SetCatchUp(0, null);
         if (lastInputFrames > 0)
         {
             var capacity = ffmpeg.swr_get_out_samples(converter, 0);
@@ -95,7 +185,7 @@ public sealed unsafe class AudioRegulator : IDisposable
                 NativeRuntime.Check(converted, "Drain audio regulator");
                 if (converted > 0)
                 {
-                    sourceTimeline.Submit(Buffer, data.AsSpan(0, converted * 4).ToArray(), 0);
+                    Submit(data.AsSpan(0, converted * 4).ToArray(), 0);
                 }
             }
         }
@@ -106,6 +196,8 @@ public sealed unsafe class AudioRegulator : IDisposable
     {
         var owned = converter;
         converter = null;
+        RetireTail();
+        if (owned != null) Buffer.RecordTailDiscard(0, sourceTimeline.PendingFrames * 1_000_000L);
         if (owned != null) ffmpeg.swr_free(&owned);
     }
 }

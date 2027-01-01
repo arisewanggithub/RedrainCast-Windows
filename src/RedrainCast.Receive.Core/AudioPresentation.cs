@@ -2,21 +2,24 @@ namespace RedrainCast.Receive.Core;
 
 public sealed class AudioPresentation(bool nativeTiming = false)
 {
-    private sealed record Span(long Start, int Frames, long FirstPtsUs, long EndPtsUs, ConfirmedAudioRegion? Continuity)
+    internal sealed record Span(long Start, int Frames, long FirstPtsUs, long EndPtsUs, ConfirmedAudioRegion? Continuity,
+        long SourceUnits, AudioMixedSource? MixedSource, bool RecoverySource)
     {
         public long End => Start + Frames;
-        public long Pts(long offset) => checked(FirstPtsUs + (EndPtsUs - FirstPtsUs) * offset / Frames);
+        public long Pts(long offset) => MixedSource is { } mixed ? mixed.Position(checked((int)offset)) :
+            checked(FirstPtsUs + (EndPtsUs - FirstPtsUs) * offset / Frames);
     }
     private readonly object gate = new();
     private readonly Queue<Span> spans = new();
     private readonly Queue<Span>? nativeSpans = nativeTiming ? new() : null;
     private long submitted, played, completedContent;
     private long? lastPts;
+    private bool lastRecoverySource;
     private long nativePlayed, nativeCompletedContent;
     private long? nativeLastPts;
     private (long ContentFrames, long? PtsUs) nativeResult;
     private (long Position, long Pts, ConfirmedAudioRegion Continuity)? nativeMappedPoint;
-    private (long End, long EndPtsUs, ConfirmedAudioRegion Continuity)? nativeSubmittedTail;
+    private (long End, long EndPtsUs, ConfirmedAudioRegion Continuity, long SourceRegion)? nativeSubmittedTail;
 
     public void Submit(long outputPosition, AudioBlock block)
     {
@@ -29,7 +32,11 @@ public sealed class AudioPresentation(bool nativeTiming = false)
             foreach (var span in block.Spans)
             {
                 JsonObject.Require(span.Offset == end && span.Frames > 0 &&
-                    span.Frames <= block.Frames - end && span.FirstPtsUs >= 0 && span.EndPtsUs >= span.FirstPtsUs,
+                    span.Frames <= block.Frames - end && span.FirstPtsUs >= 0 && span.EndPtsUs >= span.FirstPtsUs &&
+                    (span.SourceFrames is null || span.SourceFrames > 0) &&
+                    (span.SourceUnits is null || span.SourceUnits > 0) &&
+                    (span.MixedSource is null || span.MixedSource.Offset >= 0 &&
+                        span.Frames <= span.MixedSource.Support.Frames - span.MixedSource.Offset),
                     "Invalid source-audio presentation span.", "AUDIO_FAILED");
                 end += span.Frames;
             }
@@ -44,10 +51,15 @@ public sealed class AudioPresentation(bool nativeTiming = false)
                 {
                     // Independent integer-us rounding at a PCM boundary can differ by one microsecond.
                     continuity = nativeSubmittedTail is { } tail && tail.End == start &&
-                        Math.Abs(span.FirstPtsUs - tail.EndPtsUs) <= 1 ? tail.Continuity : new();
-                    nativeSubmittedTail = (start + span.Frames, span.EndPtsUs, continuity);
+                        tail.SourceRegion == span.SourceRegion &&
+                        Math.Abs((span.MixedSource?.ContinuityStart ?? span.FirstPtsUs) - tail.EndPtsUs) <= 1
+                        ? tail.Continuity : new();
+                    nativeSubmittedTail = (start + span.Frames,
+                        span.MixedSource?.ContinuityEnd(span.Frames) ?? span.EndPtsUs, continuity, span.SourceRegion);
                 }
-                var entry = new Span(start, span.Frames, span.FirstPtsUs, span.EndPtsUs, continuity);
+                var entry = new Span(start, span.Frames, span.FirstPtsUs, span.EndPtsUs, continuity,
+                    span.SourceUnits ?? (long)(span.SourceFrames ?? span.Frames) * 1_000_000, span.MixedSource,
+                    span.RecoverySource && span.MixedSource is null);
                 spans.Enqueue(entry);
                 nativeSpans?.Enqueue(entry);
             }
@@ -55,11 +67,44 @@ public sealed class AudioPresentation(bool nativeTiming = false)
         }
     }
 
-    public (long ContentFrames, long? PtsUs) Current(long outputPosition)
+    public AudioDeviceFrameBracket? CaptureDeviceBracket(NativeAudioClock left, NativeAudioClock right)
+    {
+        if (!AudioDeviceFrameBracket.HasCadence(left, right)) return null;
+        lock (gate)
+        {
+            if (nativeSpans is null) throw new InvalidOperationException("Native source mapping was not enabled.");
+            if (right.Frames > submitted) return null;
+            var captured = new List<Span>();
+            var end = left.Frames;
+            ConfirmedAudioRegion? continuity = null;
+            foreach (var span in nativeSpans)
+            {
+                if (span.End <= left.Frames) continue;
+                if (span.Start >= right.Frames) break;
+                if (span.Start > end || continuity is not null && !ReferenceEquals(continuity, span.Continuity))
+                    return null;
+                continuity = span.Continuity;
+                captured.Add(span);
+                end = span.End;
+                if (end >= right.Frames) break;
+            }
+            return end < right.Frames || captured.Count == 0 || continuity is null
+                ? null : new(left, right, captured.ToArray(), continuity);
+        }
+    }
+
+    public (long ContentFrames, long? PtsUs) Current(long outputPosition) => Current(outputPosition, out _);
+
+    public (long ContentFrames, long? PtsUs) Current(long outputPosition, out bool recoverySource)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(outputPosition);
         lock (gate)
-            return Current(spans, outputPosition, ref played, ref completedContent, ref lastPts);
+        {
+            var result = Current(spans, outputPosition, ref played, ref completedContent, ref lastPts,
+                trackRecovery: true);
+            recoverySource = lastRecoverySource;
+            return result;
+        }
     }
 
     public (long ContentFrames, long? PtsUs) NativeCurrent(long outputPosition) =>
@@ -117,22 +162,24 @@ public sealed class AudioPresentation(bool nativeTiming = false)
     }
 
     private (long ContentFrames, long? PtsUs) Current(Queue<Span> history, long outputPosition,
-        ref long position, ref long completed, ref long? pts)
+        ref long position, ref long completed, ref long? pts, bool trackRecovery = false)
     {
         position = Math.Max(position, Math.Min(outputPosition, submitted));
         while (history.TryPeek(out var span) && span.End <= position)
         {
-            completed += span.Frames;
+            completed += span.SourceUnits;
             pts = span.EndPtsUs;
+            if (trackRecovery) lastRecoverySource = span.RecoverySource;
             history.Dequeue();
         }
         var content = completed;
         if (history.TryPeek(out var current) && current.Start < position)
         {
             var count = position - current.Start;
-            content += count;
+            content += count * current.SourceUnits / current.Frames;
             pts = current.Pts(count);
+            if (trackRecovery) lastRecoverySource = current.RecoverySource;
         }
-        return (content, pts);
+        return (content / 1_000_000, pts);
     }
 }

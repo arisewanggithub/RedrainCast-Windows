@@ -32,7 +32,7 @@ public sealed record ReceiveStatistics(long Session, TrackStatistics Video, Trac
     long? ControlAgeMs, ReceiverRecoveryState? Recovery, int QueueByteBudget = ReceiveQueue.MaximumBytes,
     WaitingQueueStatistics? VideoWaitingQueue = null, WaitingQueueStatistics? AudioWaitingQueue = null);
 public sealed record AudioStatistics(int BufferedFrames, int TargetFrames, uint DevicePaddingFrames,
-    long DevicePlayedFrames, long SilenceFrames, long DiscardedFrames);
+    long DevicePlayedFrames, long SilenceFrames, long DiscardedFrames, int RequestedQ5ExtraRate = 0);
 public sealed record PlaybackStatistics(long Epoch, uint Generation, long Received, long Decoded, long Presented,
     long Skipped, int EncodedWidth, int EncodedHeight, int RotationDegrees, bool Occluded,
     AudioStatistics? Audio, AvTimingSample? Sync, long PeakAbsoluteSkewUs,

@@ -241,4 +241,6 @@
   <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>时间信息不可用</value></data>
   <data name="VideoClockAudioLost" xml:space="preserve"><value>音频已丢失</value></data>
   <data name="VideoClockIndependent" xml:space="preserve"><value>独立</value></data>
+  <data name="Statistics_requestedQ5Speed" xml:space="preserve"><value>请求的 Q5 速度</value></data>
+  <data name="StatisticsQ5CatchingUp" xml:space="preserve"><value>{0} · 正在追赶</value><comment>{0} is the culture-formatted commanded multiplier including ×, for example 1.08×. Preserve the placeholder.</comment></data>
 </root>

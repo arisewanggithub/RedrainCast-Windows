@@ -241,4 +241,6 @@
   <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>타이밍 정보 없음</value></data>
   <data name="VideoClockAudioLost" xml:space="preserve"><value>오디오 손실</value></data>
   <data name="VideoClockIndependent" xml:space="preserve"><value>독립</value></data>
+  <data name="Statistics_requestedQ5Speed" xml:space="preserve"><value>요청된 Q5 속도</value></data>
+  <data name="StatisticsQ5CatchingUp" xml:space="preserve"><value>{0} · 지연 따라잡는 중</value><comment>{0} is the culture-formatted commanded multiplier including ×, for example 1.08×. Preserve the placeholder.</comment></data>
 </root>

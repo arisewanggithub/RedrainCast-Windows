@@ -38,13 +38,14 @@ public sealed class PlaybackClock(Func<long>? milliseconds = null, bool audioExp
         }
     }
 
-    public void ObserveAudio(long ptsUs)
+    public void ObserveAudio(long ptsUs, bool recoverySource = true)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(ptsUs);
         lock (gate)
         {
             // Opus source PTS may reverse; recovery must retain the furthest presented audio, not the video clock.
-            Volatile.Write(ref audioRecoveryPosition, Math.Max(audioRecoveryPosition, ptsUs));
+            if (recoverySource)
+                Volatile.Write(ref audioRecoveryPosition, Math.Max(audioRecoveryPosition, ptsUs));
             anchor = Math.Max(ptsUs, CurrentUs ?? ptsUs);
             last = anchor; anchoredAt = now(); audioAttached = true;
             audioEverPlayed = true; recoveringAudio = false;

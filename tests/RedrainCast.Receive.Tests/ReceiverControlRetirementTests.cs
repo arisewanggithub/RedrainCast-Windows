@@ -402,16 +402,16 @@ public sealed class ReceiverControlRetirementTests
     [InlineData("android-v2", false, true, "deadline")]
     [InlineData("android-v2", true, false, "deadline")]
     [InlineData("android-v2", true, true, "deadline")]
-    [InlineData("windows-v1", false, false, "deadline")]
-    [InlineData("windows-v1", false, true, "deadline")]
-    [InlineData("windows-v1", true, false, "deadline")]
-    [InlineData("windows-v1", true, true, "deadline")]
-    [InlineData("windows-v1", false, false, "stale")]
-    [InlineData("windows-v1", false, true, "stale")]
-    [InlineData("windows-v1", false, false, "external")]
-    [InlineData("windows-v1", false, true, "session")]
-    [InlineData("windows-v1", true, true, "started-failure")]
-    [InlineData("windows-v1", true, true, "started-timeout")]
+    [InlineData("windows-v2", false, false, "deadline")]
+    [InlineData("windows-v2", false, true, "deadline")]
+    [InlineData("windows-v2", true, false, "deadline")]
+    [InlineData("windows-v2", true, true, "deadline")]
+    [InlineData("windows-v2", false, false, "stale")]
+    [InlineData("windows-v2", false, true, "stale")]
+    [InlineData("windows-v2", false, false, "external")]
+    [InlineData("windows-v2", false, true, "session")]
+    [InlineData("windows-v2", true, true, "started-failure")]
+    [InlineData("windows-v2", true, true, "started-timeout")]
     public async Task QueuedVideoReadyCancellationClassifiesOnlyCurrentPreStartLocalExpiry(
         string profile, bool established, bool telemetry, string scenario)
     {
@@ -430,7 +430,7 @@ public sealed class ReceiverControlRetirementTests
         long time = 0;
         await using var recovery = new RecoveryPlayback(new Factory(),
             new("h264", "raw", 60, "auto", EstimatedAudioLed: profile != "independent",
-                WindowsEstimatedAudioLed: profile == "windows-v1"), new Playback(), queue, 1,
+                WindowsEstimatedAudioLed: profile == "windows-v2"), new Playback(), queue, 1,
             (_, _) => Task.CompletedTask, _ => { }, default, () => Interlocked.Read(ref time),
             validateVideo: (_, _, _, _, _) => { });
         recovery.BeginSetup();

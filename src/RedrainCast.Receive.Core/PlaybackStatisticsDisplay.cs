@@ -58,7 +58,8 @@ public static class PlaybackStatisticsDisplay
         new("audioCodec", "Audio format"), new("audioBitrate", "Audio bitrate", "kbps"),
         new("pcmBufferTarget", "PCM buffer / target", "ms"), new("devicePadding", "Device padding", "ms"),
         new("insertedSilence", "Inserted silence", "ms"), new("discardedPcm", "Discarded PCM", "ms"),
-        new("avSkew", "A/V skew", "ms"), new("peakObservedSkew", "Peak observed skew", "ms")
+        new("avSkew", "A/V skew", "ms"), new("peakObservedSkew", "Peak observed skew", "ms"),
+        new("requestedQ5Speed", "Requested Q5 speed", "×")
     ];
     private static readonly StatisticsField[] TotalFields =
         [new("decodedTotal", "Decoded"), new("presentedTotal", "Presented"), new("skippedTotal", "Skipped")];
@@ -93,6 +94,17 @@ public static class PlaybackStatisticsDisplay
             fields.Select((f, i) => new StatisticsCell(f, values[i])).ToArray();
         string AudioTotal(long? frames, double? delta) => frames is null ? unavailable :
             $"{N(frames / 48.0)} (+{N(delta)}) {Unit("ms")}";
+        string Q5Speed(AudioStatistics? audio)
+        {
+            if (audio is null) return unavailable;
+            var extra = audio.RequestedQ5ExtraRate;
+            var decimals = extra is > 0 and < 50 ? 4 : 2;
+            var multiplier = decimal.Round(1 + extra / 10_000m, decimals, MidpointRounding.AwayFromZero);
+            var speed = multiplier.ToString(decimals == 4 ? "F4" : "F2", formatCulture) + "×";
+            return extra > 0
+                ? string.Format(formatCulture, T("StatisticsQ5CatchingUp", "{0} · Catching up"), speed)
+                : speed;
+        }
         string QueueSize(long bytes)
         {
             var kibibytes = bytes / 1024.0;
@@ -167,7 +179,8 @@ public static class PlaybackStatisticsDisplay
                      WithUnit(audio?.DevicePaddingFrames / 48.0, "ms"),
                      AudioTotal(audio?.SilenceFrames, rates.SilenceMs), AudioTotal(audio?.DiscardedFrames, rates.DiscardedMs),
                      skew is null ? unavailable : $"{Number(skew, compact, signed: true, culture: formatCulture)} {Unit("ms")}",
-                     WithUnit(observedPeakMs, "ms")]))
+                     WithUnit(observedPeakMs, "ms"),
+                     Q5Speed(audio)]))
             ],
             [Media(T("ChannelVideo", "Video"), request.HasVideo ? r.VideoWaitingQueue : null, r.Video.LastPacketAgeMs),
              Media(T("ChannelAudio", "Audio"), request.HasAudio ? r.AudioWaitingQueue : null, r.Audio.LastPacketAgeMs),

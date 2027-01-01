@@ -233,6 +233,32 @@ public sealed class LocalizationTests
     }
 
     [Fact]
+    public void Q5ValuesUseEveryCatalogTemplateAndMissingAudioRemainsLocalized()
+    {
+        var request = new CastRequest("h264", "raw", 60, "auto");
+        var playback = new PlaybackStatistics(1, 1, 100, 90, 80, 10, 1920, 1080, 0, false,
+            new(4800, 7200, 480, 9600, 0, 0, 800), null, 0);
+        var receive = new ReceiveStatistics(1, new(100, 1000, 1), new(100, 1000, 1),
+            new(0, 0, 0), new(0, 0, 0), null, null, null);
+        var rates = new PlaybackRates(null, null, null, null, null, null, null, null);
+        foreach (var language in AppLanguages.Supported)
+        {
+            var catalog = CatalogText.Validate(XDocument.Load(Path.Combine(AppContext.BaseDirectory,
+                "fixtures", "Strings", language, "Resources.resw")));
+            var culture = CultureInfo.GetCultureInfo(language);
+            foreach (var compact in new[] { false, true })
+            {
+                string Value(PlaybackStatistics snapshot) => PlaybackStatisticsDisplay.Create(request, snapshot,
+                    receive, rates, 520, 420, null, compact, key => catalog[key], culture)
+                    .Groups[1].Cells.Single(cell => cell.Field.Id == "requestedQ5Speed").Value;
+                Assert.Equal(string.Format(culture, catalog["StatisticsQ5CatchingUp"],
+                    1.08m.ToString("F2", culture) + "×"), Value(playback));
+                Assert.Equal(catalog["NotAvailable"], Value(playback with { Audio = null }));
+            }
+        }
+    }
+
+    [Fact]
     public void LanguageReprojectionPreservesCounterDeltasAndObservedPeak()
     {
         var playback = new PlaybackStatistics(1, 1, 100, 90, 80, 10, 1920, 1080, 0, false, null,

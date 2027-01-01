@@ -123,7 +123,7 @@ public sealed class ReceiverSessionV4Tests
         if (windowsEstimatedAudioLed)
         {
             var body = JsonSerializer.SerializeToNode(offer.Object())!.AsObject();
-            body["windowsEstimatedAudioLedPresentationVersion"] = 1;
+            body["windowsEstimatedAudioLedPresentationVersion"] = 2;
             offer = Packet.Control(PacketType.Hello, 0, body);
         }
         await Wire.WriteAsync(stream, offer, token);
@@ -147,7 +147,7 @@ public sealed class ReceiverSessionV4Tests
     }
 
     [Fact]
-    public async Task WindowsEstimatedV1NegotiatesWithoutSelectingAndroidIdentity()
+    public async Task WindowsEstimatedV2NegotiatesWithoutSelectingAndroidIdentity()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var diagnostics = new ReceiverClockTestDiagnostics();
@@ -156,7 +156,7 @@ public sealed class ReceiverSessionV4Tests
         server.Start(false);
         using var control = await Connect(server, timeout.Token);
         var offer = JsonSerializer.SerializeToNode(Hello().Object())!.AsObject();
-        offer["windowsEstimatedAudioLedPresentationVersion"] = 1;
+        offer["windowsEstimatedAudioLedPresentationVersion"] = 2;
         await Wire.WriteAsync(control.GetStream(), Packet.Control(PacketType.Hello, 0, offer), timeout.Token);
         var hello = await Wire.ReadAsync(control.GetStream(), timeout.Token);
         VideoClockProtocol.RequireWindowsAcknowledgement(hello.Object(), true);
@@ -170,9 +170,36 @@ public sealed class ReceiverSessionV4Tests
         Assert.Equal(PacketType.SessionEnd, (await ReadControl(control.GetStream(), timeout.Token)).Type);
         Assert.True(diagnostics.TryRead(out var observation));
         Assert.Equal(VideoClockProtocol.WindowsEstimatedProfile, observation!.Profile);
-        Assert.Equal(1, observation.WindowsEstimatedVersion);
+        Assert.Equal(2, observation.WindowsEstimatedVersion);
         Assert.Null(observation.EstimatedVersion);
         Assert.Equal(2, observation.RecoveryVersion);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RetiredWindowsOfferOrSelectionCannotReachPlayback(bool retiredOffer)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var factory = new Factory();
+        await using var server = new ReceiverServer("Test", factory, _ => { }, bindAddress: IPAddress.Loopback);
+        server.Start(false);
+        using var control = await Connect(server, timeout.Token);
+        var offer = JsonSerializer.SerializeToNode(Hello().Object())!.AsObject();
+        offer["windowsEstimatedAudioLedPresentationVersion"] = retiredOffer ? 1 : 2;
+        await Wire.WriteAsync(control.GetStream(), Packet.Control(PacketType.Hello, 0, offer), timeout.Token);
+        var hello = await Wire.ReadAsync(control.GetStream(), timeout.Token);
+        Assert.Equal(PacketType.Hello, hello.Type);
+        Assert.Equal(!retiredOffer, VideoClockProtocol.WindowsEstimatedCapability(hello.Object()));
+        var request = JsonSerializer.SerializeToNode(RequestTests.Settings())!.AsObject();
+        request["videoClock"] = VideoClockProtocol.WindowsEstimatedSelection;
+        if (!retiredOffer)
+            request["videoClock"]!["sourceTiming"] = "windows-wgc-process-loopback-estimated-pcm-v1";
+        await Wire.WriteAsync(control.GetStream(), Packet.Control(PacketType.SessionRequest, 9, request), timeout.Token);
+        var reply = await Wire.ReadAsync(control.GetStream(), timeout.Token);
+        Assert.Equal(PacketType.Reject, reply.Type);
+        Assert.Equal("UNSUPPORTED_CONFIG", JsonObject.Text(reply.Object(), "code"));
+        Assert.Equal(0, factory.OpenCalls);
     }
 
     [Theory]
@@ -198,7 +225,7 @@ public sealed class ReceiverSessionV4Tests
         using var control = await Connect(server, timeout.Token);
         var stream = control.GetStream();
         var hello = JsonSerializer.SerializeToNode(Hello().Object())!.AsObject();
-        hello["windowsEstimatedAudioLedPresentationVersion"] = 1;
+        hello["windowsEstimatedAudioLedPresentationVersion"] = 2;
         hello["hdrVideoVersion"] = 1;
         if (offered) hello["optionalFeatures"] = new OptionalFeatureCapabilities(feature).WireValue;
         await Wire.WriteAsync(stream, Packet.Control(PacketType.Hello, 0, hello), timeout.Token);

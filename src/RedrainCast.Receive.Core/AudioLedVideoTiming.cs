@@ -24,43 +24,58 @@ public sealed class AudioLedVideoClock
     private readonly ConfirmedAudioPoint[]? history;
     private readonly ConfirmedAudioPoint? publication;
     public PlayedAudioClock Raw { get; }
+    public NativeAudioClock? Native { get; }
     public ConfirmedAudioRegion? Continuity { get; }
     internal ConfirmedAudioRegion? Mapping { get; }
 
     internal AudioLedVideoClock(PlayedAudioClock raw) => Raw = raw;
 
     private AudioLedVideoClock(PlayedAudioClock raw, ConfirmedAudioRegion? mapping,
-        ConfirmedAudioRegion? continuity, ConfirmedAudioPoint[] history)
+        ConfirmedAudioRegion? continuity, ConfirmedAudioPoint[] history, NativeAudioClock? native = null,
+        AudioDeviceFrameBracket? bracket = null)
     {
         Raw = raw;
         Mapping = mapping;
         Continuity = continuity;
         this.history = history;
+        Native = native;
         if (continuity is not null)
-            publication = ReferenceEquals(history[^1].Clock, raw) ? history[^1] : new(raw, continuity);
+            publication = ReferenceEquals(history[^1].Clock, raw) ? history[^1] : new(raw, continuity, native, bracket);
     }
 
     internal static AudioLedVideoClock Confirm(AudioLedVideoClock? current, PlayedAudioClock point,
-        ConfirmedAudioRegion mapping, long nowUs)
+        ConfirmedAudioRegion mapping, long nowUs, NativeAudioClock? native = null,
+        AudioDeviceFrameBracket? bracket = null)
     {
         if (current?.history is not { Length: > 0 } previous || !ReferenceEquals(current.Mapping, mapping) ||
-            !AudioLedVideoTiming.FreshObservation(current.Raw, nowUs))
+            !AudioLedVideoTiming.FreshObservation(current.Raw, nowUs) ||
+            (current.Native is null) != (native is null) ||
+            native is not null && (bracket is null || !bracket.Connects(current.Native, native, mapping)))
         {
             var region = new ConfirmedAudioRegion();
-            return new(point, mapping, region, [new(point, region)]);
+            return new(point, mapping, region, [new(point, region, native, bracket)], native, bracket);
         }
 
         var start = Math.Max(0,
             ConfirmedAudioInterpolation.LowerBound(previous, nowUs - ConfirmedAudioInterpolation.DelayUs) - 1);
         var retained = previous.Length - start;
         var continuity = previous[^1].Region;
+        if (native is not null && previous[^1].Native != current.Native && bracket is { } incoming)
+        {
+            bracket = current.publication?.Bracket?.Append(incoming);
+            if (bracket is null)
+            {
+                var region = new ConfirmedAudioRegion();
+                return new(point, mapping, region, [new(point, region, native)], native);
+            }
+        }
         // A producer delayed before CAS cannot replace any bracket a reader could already have used.
         if (retained == ConfirmedAudioInterpolation.MaximumAnchors)
-            return new(point, mapping, continuity, previous);
+            return new(point, mapping, continuity, previous, native, bracket);
         var next = new ConfirmedAudioPoint[retained + 1];
         Array.Copy(previous, start, next, 0, retained);
-        next[^1] = new(point, continuity);
-        return new(point, mapping, continuity, next);
+        next[^1] = new(point, continuity, native, bracket);
+        return new(point, mapping, continuity, next, native, bracket);
     }
 
     public long? Position(long nowUs) => Position(nowUs, checkEpoch: true);
@@ -83,10 +98,10 @@ public sealed class AudioLedVideoClock
         protectedPicture || clock?.Position(nowUs) is { } position && ptsUs <= position;
 
     internal AudioLedVideoClock Invalidate() => Continuity is null && history is not null
-        ? this : new(Raw, Mapping, null, []);
+        ? this : new(Raw, Mapping, null, [], Native);
 
-    internal static AudioLedVideoClock Unconfirmed(PlayedAudioClock raw, ConfirmedAudioRegion mapping) =>
-        new(raw, mapping, null, []);
+    internal static AudioLedVideoClock Unconfirmed(PlayedAudioClock raw, ConfirmedAudioRegion mapping,
+        NativeAudioClock? native = null) => new(raw, mapping, null, [], native);
 }
 
 public sealed class AudioVideoAdmission
@@ -148,7 +163,7 @@ public sealed class AudioVideoAdmission
 
     public AudioClockTestReason ObserveNative(AudioClockEpoch epoch, NativeAudioClock? native,
         NativeAudioMappingRegion region, long? mappedSourcePtsUs, ConfirmedAudioRegion? continuity,
-        long contentAdvance, long nowUs)
+        long contentAdvance, long nowUs, bool deviceFrameTiming = false, AudioDeviceFrameBracket? bracket = null)
     {
         var gap = native is not null && mappedSourcePtsUs is null &&
             region is NativeAudioMappingRegion.NoSourceSpans or NativeAudioMappingRegion.BeforeFirstSource or
@@ -167,13 +182,17 @@ public sealed class AudioVideoAdmission
             {
                 var point = new PlayedAudioClock(pts, native.ObservedAtUs, epoch);
                 var ordered = (timestamp is null || point.ObservedAtUs > timestamp) &&
-                    (clock is null || changedRegion || point.PtsUs > clock.Raw.PtsUs);
+                    (clock is null || changedRegion || point.PtsUs > clock.Raw.PtsUs ||
+                        deviceFrameTiming && point.PtsUs == clock.Raw.PtsUs && clock.Native is { } lastNative &&
+                        native.Frames > lastNative.Frames) &&
+                    (!deviceFrameTiming || clock?.Native is not { } previous || changedRegion || native.Frames > previous.Frames);
                 if (ordered && point.ObservedAtUs >= 0 && point.ObservedAtUs <= nowUs)
                 {
                     timestamp = point.ObservedAtUs;
                     next = AudioLedVideoTiming.FreshObservation(point, nowUs)
-                        ? AudioLedVideoClock.Confirm(clock, point, continuity, nowUs)
-                        : AudioLedVideoClock.Unconfirmed(point, continuity);
+                        ? AudioLedVideoClock.Confirm(clock, point, continuity, nowUs,
+                            deviceFrameTiming ? native : null, bracket)
+                        : AudioLedVideoClock.Unconfirmed(point, continuity, deviceFrameTiming ? native : null);
                     reason = AudioClockTestReason.Published;
                 }
                 else

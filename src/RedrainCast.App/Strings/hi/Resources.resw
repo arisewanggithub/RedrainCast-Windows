@@ -241,4 +241,6 @@
   <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>टाइमिंग उपलब्ध नहीं</value></data>
   <data name="VideoClockAudioLost" xml:space="preserve"><value>ऑडियो खो गया</value></data>
   <data name="VideoClockIndependent" xml:space="preserve"><value>स्वतंत्र</value></data>
+  <data name="Statistics_requestedQ5Speed" xml:space="preserve"><value>अनुरोधित Q5 गति</value></data>
+  <data name="StatisticsQ5CatchingUp" xml:space="preserve"><value>{0} · विलंब की भरपाई जारी</value><comment>{0} is the culture-formatted commanded multiplier including ×, for example 1.08×. Preserve the placeholder.</comment></data>
 </root>

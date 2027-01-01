@@ -803,16 +803,16 @@ public sealed class RecoveryPlaybackV4LaneTests
     [InlineData("android-v2", true, "mark")]
     [InlineData("android-v2", true, "start")]
     [InlineData("android-v2", true, "settle")]
-    [InlineData("windows-v1", false, "mark")]
-    [InlineData("windows-v1", false, "start")]
-    [InlineData("windows-v1", false, "settle")]
-    [InlineData("windows-v1", true, "mark")]
-    [InlineData("windows-v1", true, "start")]
-    [InlineData("windows-v1", true, "settle")]
+    [InlineData("windows-v2", false, "mark")]
+    [InlineData("windows-v2", false, "start")]
+    [InlineData("windows-v2", false, "settle")]
+    [InlineData("windows-v2", true, "mark")]
+    [InlineData("windows-v2", true, "start")]
+    [InlineData("windows-v2", true, "settle")]
     public async Task CurrentVideoReadyExpiryUsesInitialRetryOrCanonicalOriginalBudget(
         string profile, bool established, string phase)
     {
-        await using var h = new Harness(estimated: profile == "android-v2", windows: profile == "windows-v1");
+        await using var h = new Harness(estimated: profile == "android-v2", windows: profile == "windows-v2");
         Assert.True(h.Playback.BeginLane(1, 1));
         var incarnation = 1;
         if (established)
@@ -875,11 +875,11 @@ public sealed class RecoveryPlaybackV4LaneTests
     [InlineData("independent", true)]
     [InlineData("android-v2", false)]
     [InlineData("android-v2", true)]
-    [InlineData("windows-v1", false)]
-    [InlineData("windows-v1", true)]
+    [InlineData("windows-v2", false)]
+    [InlineData("windows-v2", true)]
     public async Task TimelyVideoReadySettlementPreservesCurrentCompleteAuthority(string profile, bool established)
     {
-        await using var h = new Harness(estimated: profile == "android-v2", windows: profile == "windows-v1");
+        await using var h = new Harness(estimated: profile == "android-v2", windows: profile == "windows-v2");
         Assert.True(h.Playback.BeginLane(1, 1));
         var incarnation = 1;
         if (established)
@@ -910,11 +910,11 @@ public sealed class RecoveryPlaybackV4LaneTests
     [InlineData("independent", true)]
     [InlineData("android-v2", false)]
     [InlineData("android-v2", true)]
-    [InlineData("windows-v1", false)]
-    [InlineData("windows-v1", true)]
+    [InlineData("windows-v2", false)]
+    [InlineData("windows-v2", true)]
     public async Task StaleVideoReadySettlementCannotExpireOrAdmitTheReplacementOwner(string profile, bool established)
     {
-        await using var h = new Harness(estimated: profile == "android-v2", windows: profile == "windows-v1");
+        await using var h = new Harness(estimated: profile == "android-v2", windows: profile == "windows-v2");
         Assert.True(h.Playback.BeginLane(1, 1));
         var config = await h.Configure(1, 1, publishReady: false);
         Assert.True(h.Playback.TryMarkReady(config));
@@ -951,13 +951,13 @@ public sealed class RecoveryPlaybackV4LaneTests
     [InlineData("android-v2", false, true)]
     [InlineData("android-v2", true, false)]
     [InlineData("android-v2", true, true)]
-    [InlineData("windows-v1", false, false)]
-    [InlineData("windows-v1", false, true)]
-    [InlineData("windows-v1", true, false)]
-    [InlineData("windows-v1", true, true)]
+    [InlineData("windows-v2", false, false)]
+    [InlineData("windows-v2", false, true)]
+    [InlineData("windows-v2", true, false)]
+    [InlineData("windows-v2", true, true)]
     public async Task ActualVideoReadyWriterFailureIsNotLocalReadinessExpiry(string profile, bool established, bool timeout)
     {
-        await using var h = new Harness(estimated: profile == "android-v2", windows: profile == "windows-v1");
+        await using var h = new Harness(estimated: profile == "android-v2", windows: profile == "windows-v2");
         Assert.True(h.Playback.BeginLane(1, 1));
         var incarnation = 1;
         if (established)
@@ -1059,10 +1059,10 @@ public sealed class RecoveryPlaybackV4LaneTests
     [Theory]
     [InlineData("independent")]
     [InlineData("android-v2")]
-    [InlineData("windows-v1")]
+    [InlineData("windows-v2")]
     public async Task CurrentPeerAudioTerminalLossNotifiesAfterFencingExactlyOnce(string profile)
     {
-        await using var h = new Harness(estimated: profile == "android-v2", windows: profile == "windows-v1");
+        await using var h = new Harness(estimated: profile == "android-v2", windows: profile == "windows-v2");
         Assert.True(h.Playback.BeginLane(1, 1));
         Assert.True(h.Playback.BeginLane(2, 1));
         await h.Configure(1, 1);
@@ -1092,10 +1092,10 @@ public sealed class RecoveryPlaybackV4LaneTests
     [Theory]
     [InlineData("independent")]
     [InlineData("android-v2")]
-    [InlineData("windows-v1")]
+    [InlineData("windows-v2")]
     public async Task RecoverableAudioRetirementAndStaleFailureNeverPublishTerminalLoss(string profile)
     {
-        await using var h = new Harness(estimated: profile == "android-v2", windows: profile == "windows-v1");
+        await using var h = new Harness(estimated: profile == "android-v2", windows: profile == "windows-v2");
         Assert.True(h.Playback.BeginLane(2, 1));
         await h.Configure(2, 1);
         await h.Present(QueueAndTrackTests.Media(0, 2), 1);

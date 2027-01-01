@@ -19,8 +19,11 @@ public sealed class WindowsSenderTimingTests
     public void ApprovedFixtureUsesCaptureFreshnessAndExactShiftedOpusCommit()
     {
         using var fixture = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,
-            "fixtures", "windows-sender-timing-v1.json")));
+            "fixtures", "windows-sender-timing-v2.json")));
         var root = fixture.RootElement;
+        Assert.True(VideoClockProtocol.WindowsEstimatedCapability(root));
+        Assert.True(VideoClockProtocol.IsWindowsSelection(root));
+        Assert.True(VideoClockProtocol.Selection(root, true, true, true, false, "opus", "output", true));
         var origin = long.Parse(root.GetProperty("originUs").GetString()!, CultureInfo.InvariantCulture);
         Assert.Equal(origin, long.Parse(root.GetProperty("firstPacketQpc100ns").GetString()!,
             CultureInfo.InvariantCulture) / 10);
