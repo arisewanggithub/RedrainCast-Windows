@@ -1,5 +1,5 @@
 {
-  "displayContractVersion": 3,
+  "displayContractVersion": 4,
   "wireContractChanged": false,
   "title": "Playback statistics",
   "kpis": [
@@ -39,7 +39,8 @@
         { "id": "insertedSilence", "label": "Inserted silence", "unit": "ms", "meaning": "Total plus recent sample delta, not acoustic-silence measurement." },
         { "id": "discardedPcm", "label": "Discarded PCM", "unit": "ms", "meaning": "Total plus recent sample delta, not compressed packet drops." },
         { "id": "avSkew", "label": "A/V skew", "unit": "ms", "meaning": "Video source PTS minus played-source audio PTS. Positive means video ahead." },
-        { "id": "peakObservedSkew", "label": "Peak observed skew", "unit": "ms", "meaning": "Maximum absolute valid 1-Hz overlay sample in the current session/generation/playback epoch. Native diagnostic maxima remain separate." }
+        { "id": "peakObservedSkew", "label": "Peak observed skew", "unit": "ms", "meaning": "Maximum absolute valid 1-Hz overlay sample in the current session/generation/playback epoch. Native diagnostic maxima remain separate." },
+        { "id": "requestedQ5Speed", "label": "Requested Q5 speed", "unit": "×", "meaning": "Commanded Q5 compression multiplier, not measured native output speed; 1.00× nominal, positive command appends localized Catching up, N/A without audio. Appended after existing accessibility-priority fields." }
       ]
     }
   ],

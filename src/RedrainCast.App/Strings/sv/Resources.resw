@@ -241,4 +241,6 @@ Utelämnat vid lagring: {2}</value><comment>{0} local failure reason; {1} receiv
   <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>Tidsdata saknas</value></data>
   <data name="VideoClockAudioLost" xml:space="preserve"><value>Ljud förlorat</value></data>
   <data name="VideoClockIndependent" xml:space="preserve"><value>Oberoende</value></data>
+  <data name="Statistics_requestedQ5Speed" xml:space="preserve"><value>Begärd Q5-hastighet</value></data>
+  <data name="StatisticsQ5CatchingUp" xml:space="preserve"><value>{0} · Hämtar in</value><comment>{0} is the culture-formatted commanded multiplier including ×, for example 1.08×. Preserve the placeholder.</comment></data>
 </root>

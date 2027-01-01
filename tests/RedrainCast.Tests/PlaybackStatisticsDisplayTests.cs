@@ -9,6 +9,63 @@ namespace RedrainCast.Tests;
 public sealed class PlaybackStatisticsDisplayTests
 {
     [Theory]
+    [InlineData(0, "1.00×")]
+    [InlineData(1, "1.0001× · Catching up")]
+    [InlineData(25, "1.0025× · Catching up")]
+    [InlineData(49, "1.0049× · Catching up")]
+    [InlineData(50, "1.01× · Catching up")]
+    [InlineData(149, "1.01× · Catching up")]
+    [InlineData(150, "1.02× · Catching up")]
+    [InlineData(300, "1.03× · Catching up")]
+    [InlineData(650, "1.07× · Catching up")]
+    [InlineData(800, "1.08× · Catching up")]
+    [InlineData(1000, "1.10× · Catching up")]
+    public void Q5SpeedIsCommandedAndAppendedWithoutReplacingExistingFields(int rate, string expected)
+    {
+        var playback = Playback();
+        var request = new CastRequest("h264", "raw", 60, "auto");
+        playback = playback with { Audio = playback.Audio! with { RequestedQ5ExtraRate = rate } };
+        foreach (var compact in new[] { false, true })
+        {
+            var display = PlaybackStatisticsDisplay.Create(request, playback, Receive(), Rates(), 100, 100, null, compact);
+            Assert.Equal(expected, Cell(display, "requestedQ5Speed").Value);
+            Assert.Equal("requestedQ5Speed", display.Groups[1].Cells[^1].Field.Id);
+            Assert.Equal("peakObservedSkew", display.Groups[1].Cells[^2].Field.Id);
+        }
+        Assert.Contains("Requested Q5 speed: " + expected,
+            PlaybackStatisticsText.Format(request, playback, Receive(), Rates(), 100, 100, 100, 100));
+        Assert.Contains("Requested Q5 speed: " + expected,
+            PlaybackStatisticsText.FormatCompact(request, playback, Receive(), Rates(), 100, 100, 100, 100));
+    }
+
+    [Theory]
+    [InlineData(0, "1,00×")]
+    [InlineData(1, "1,0001× · Rattrapage")]
+    [InlineData(50, "1,01× · Rattrapage")]
+    [InlineData(800, "1,08× · Rattrapage")]
+    public void Q5MultiplierUsesCultureAndLocalizedTemplateAndClearsWithMissingAudio(int rate, string expected)
+    {
+        string Localize(string key) => key switch
+        {
+            "StatisticsQ5CatchingUp" => "{0} · Rattrapage",
+            "NotAvailable" => "Indisponible",
+            _ => RedrainCast.Core.EnglishCatalog.Get(key)
+        };
+        var playback = Playback();
+        var request = new CastRequest("h264", "raw", 60, "auto");
+        foreach (var compact in new[] { false, true })
+        {
+            StatisticsDisplay Display(AudioStatistics? audio) => PlaybackStatisticsDisplay.Create(request,
+                playback with { Audio = audio }, Receive(), Rates(), 100, 100, null, compact,
+                Localize, CultureInfo.GetCultureInfo("fr-FR"));
+            Assert.Equal(expected, Cell(Display(playback.Audio! with { RequestedQ5ExtraRate = rate }), "requestedQ5Speed").Value);
+            Assert.Equal("Indisponible", Cell(Display(null), "requestedQ5Speed").Value);
+            Assert.Equal(expected, Cell(Display(playback.Audio! with { RequestedQ5ExtraRate = rate }), "requestedQ5Speed").Value);
+        }
+        Assert.Contains("Requested Q5 speed: N/A", PlaybackStatisticsText.Format(request,
+            playback with { Audio = null }, Receive(), Rates(), 100, 100, 100, 100));
+    }
+    [Theory]
     [InlineData(VideoClockStatus.Independent, "Independent")]
     [InlineData(VideoClockStatus.FollowingAudio, "Following audio")]
     [InlineData(VideoClockStatus.WaitingForAudio, "Waiting for audio")]

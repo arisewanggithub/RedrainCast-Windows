@@ -11,15 +11,25 @@ public sealed class AudioRateControl
     private int sinceAdjustment;
     private bool active;
 
+    public void Rebase(int bufferedFrames)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(bufferedFrames);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(bufferedFrames, AudioBuffer.MaximumBufferedFrames);
+        average = bufferedFrames;
+        sinceAdjustment = 0;
+        active = false;
+    }
+
     public AudioCompensation? Observe(int bufferedFrames, int inputFrames, int outputFrames, long silence, long dropped,
-        int targetFrames = AudioBuffer.TargetFrames, bool preservingSource = false)
+        int targetFrames = AudioBuffer.TargetFrames, bool preservingSource = false, int? targetCapFrames = null)
     {
         JsonObject.Require(targetFrames is >= AudioBuffer.TargetFrames and <= AudioBuffer.MaximumTargetFrames &&
             bufferedFrames >= 0 && bufferedFrames <= (preservingSource ? AudioBuffer.MaximumBufferedFrames :
                 targetFrames * 11 / 10 + AudioFormat.Rate * 60 / 1000) &&
             inputFrames is > 0 and <= AudioFormat.MaximumFrames &&
             outputFrames is >= 0 and <= AudioBuffer.MaximumConvertedFrames &&
-            silence >= previousSilence && dropped >= previousDropped,
+            silence >= previousSilence && dropped >= previousDropped &&
+            (targetCapFrames is null || targetCapFrames is >= AudioBuffer.TargetFrames and <= AudioBuffer.MaximumTargetFrames),
             "Invalid audio regulator observation.", "AUDIO_FAILED");
         average = Math.Max(0, average + outputFrames - inputFrames +
             (silence - previousSilence) - (dropped - previousDropped));
@@ -29,7 +39,7 @@ public sealed class AudioRateControl
         sinceAdjustment += outputFrames;
         if (sinceAdjustment < AudioFormat.Rate) return null;
         sinceAdjustment %= AudioFormat.Rate;
-        var difference = targetFrames - average;
+        var difference = Math.Min(targetFrames, targetCapFrames ?? targetFrames) - average;
         var threshold = active ? AudioFormat.Rate / 1000 : AudioFormat.Rate * 4 / 1000;
         if (Math.Abs(difference) < threshold || difference < 0 && bufferedFrames < targetFrames)
             difference = 0;

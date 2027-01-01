@@ -68,6 +68,16 @@ public sealed unsafe partial class WasapiOutput : IDisposable
     }
     public bool Started { get { lock (gate) return started; } }
     public long Written { get { lock (gate) return written; } }
+    internal AudioQ5ReserveObservation ObserveQ5Reserve()
+    {
+        lock (gate)
+        {
+            var begin = (long)((Int128)Stopwatch.GetTimestamp() * 1_000_000 / Stopwatch.Frequency);
+            _ = PlayedFrames();
+            var end = (long)((Int128)Stopwatch.GetTimestamp() * 1_000_000 / Stopwatch.Frequency);
+            return new(written, lastPadding, NativeClock, begin, end, Capacity);
+        }
+    }
     public (uint Padding, long Played)? CachedStatistics
     {
         get { lock (gate) return disposed || !started ? null : (lastPadding, lastPlayed); }

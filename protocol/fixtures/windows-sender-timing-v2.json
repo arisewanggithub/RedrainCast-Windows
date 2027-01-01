@@ -1,5 +1,12 @@
 {
-  "sourceTiming": "windows-wgc-process-loopback-estimated-pcm-v1",
+  "windowsEstimatedAudioLedPresentationVersion": 2,
+  "videoClockVersion": 1,
+  "videoClock": {
+    "version": 1,
+    "mode": "audio-led",
+    "sourceTiming": "windows-wgc-process-loopback-estimated-pcm-v2"
+  },
+  "sourceTiming": "windows-wgc-process-loopback-estimated-pcm-v2",
   "firstPacketQpc100ns": "50000079",
   "originUs": "5000007",
   "cases": [

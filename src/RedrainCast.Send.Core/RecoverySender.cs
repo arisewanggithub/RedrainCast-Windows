@@ -2144,7 +2144,8 @@ internal sealed class RecoverySender
                     throw new ProtocolException("Future recovery proof incarnation.");
                 if (proofGeneration > recovery.Generation) throw new ProtocolException("Future recovery proof generation.");
                 if (proofGeneration < recovery.Generation) return;
-                if (track == 2 && audioFormat.Codec != "raw" &&
+                // Retirement can advance the cutoff before the replacement incarnation attaches.
+                if (track == 2 &&
                     (audioWriteFailed || recovery.AttemptEnded.IsCancellationRequested ||
                     recovery.RestartLane?.Task.IsCompleted == true)) return;
                 if (state == StreamRecovery.Request)

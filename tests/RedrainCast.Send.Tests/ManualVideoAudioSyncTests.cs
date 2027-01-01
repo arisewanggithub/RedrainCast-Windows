@@ -59,6 +59,7 @@ public sealed class ManualVideoAudioSyncTests
     [InlineData("audioRecoveryCommitRevision")]
     [InlineData("streamRecoveryVersion")]
     [InlineData("videoClockVersion")]
+    [InlineData("windows-v1")]
     public async Task UnsupportedPeerIsRejectedBeforeCaptureMediaSetupOrMuting(string missing)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -77,8 +78,10 @@ public sealed class ManualVideoAudioSyncTests
         var acknowledgement = JsonData.Object(("role", "receiver"), ("versions", JsonData.Value(new[] { 4 })),
                 ("name", "Synthetic"), ("uncappedFps", true), ("audioRecoveryCommitRevision", 2),
                 ("streamRecovery", true), ("streamRecoveryVersion", 2), ("videoClockVersion", 1),
-                ("windowsEstimatedAudioLedPresentationVersion", 1));
-        acknowledgement.Remove(missing);
+                ("windowsEstimatedAudioLedPresentationVersion", 2));
+        if (missing == "windows-v1")
+            acknowledgement["windowsEstimatedAudioLedPresentationVersion"] = 1;
+        else acknowledgement.Remove(missing);
         await Wire.WriteAsync(peer.GetStream(), Message.Control(MessageType.Hello, 0, acknowledgement), limit.Token);
         var error = await Assert.ThrowsAsync<IOException>(() => cast.WaitAsync(limit.Token));
         Assert.IsType<VideoSyncNegotiationException>(error.InnerException);
@@ -100,7 +103,7 @@ public sealed class ManualVideoAudioSyncTests
     {
         var hello = JsonData.Object(("audioRecoveryCommitRevision", 2), ("streamRecovery", true),
             ("streamRecoveryVersion", 2), ("videoClockVersion", 1),
-            ("windowsEstimatedAudioLedPresentationVersion", 1));
+            ("windowsEstimatedAudioLedPresentationVersion", 2));
         hello[field] = JsonNode.Parse(value);
         var error = Assert.Throws<ProtocolException>(() =>
             VideoSyncNegotiationException.RequireAcknowledgement(JsonSerializer.SerializeToElement(hello), true));
@@ -127,14 +130,15 @@ public sealed class ManualVideoAudioSyncTests
     }
 
     [Theory]
-    [InlineData("windowsEstimatedAudioLedPresentationVersion", 2)]
+    [InlineData("windowsEstimatedAudioLedPresentationVersion", 1)]
+    [InlineData("windowsEstimatedAudioLedPresentationVersion", 3)]
     [InlineData("streamRecoveryVersion", 3)]
     [InlineData("videoClockVersion", 2)]
     public void WellFormedWrongSelectedRevisionRetainsUnavailableClassification(string field, int revision)
     {
         var hello = JsonData.Object(("audioRecoveryCommitRevision", 2), ("streamRecovery", true),
             ("streamRecoveryVersion", 2), ("videoClockVersion", 1),
-            ("windowsEstimatedAudioLedPresentationVersion", 1), ("uncappedFps", true));
+            ("windowsEstimatedAudioLedPresentationVersion", 2), ("uncappedFps", true));
         hello[field] = revision;
         var error = Assert.Throws<VideoSyncNegotiationException>(() =>
             VideoSyncNegotiationException.RequireAcknowledgement(JsonSerializer.SerializeToElement(hello), true));
@@ -148,7 +152,7 @@ public sealed class ManualVideoAudioSyncTests
     {
         var hello = JsonData.Object(("audioRecoveryCommitRevision", 2), ("streamRecovery", true),
             ("streamRecoveryVersion", 2), ("videoClockVersion", 1),
-            ("windowsEstimatedAudioLedPresentationVersion", 1),
+            ("windowsEstimatedAudioLedPresentationVersion", 2),
             ("receiveCapabilities", new HdrReceiverCapabilities(true, true, true).WireValue));
         var color = new HdrVideoFormat(hdr);
         Assert.Throws<VideoSyncNegotiationException>(() => VideoSyncNegotiationException.RequireCombination(

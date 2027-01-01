@@ -171,7 +171,7 @@ public sealed class RecoverySenderLifecycleTests
                 ("name", "Test receiver"), ("uncappedFps", true), ("streamRecovery", true),
                 ("streamRecoveryVersion", 2), ("audioRecoveryCommitRevision", 2), ("videoClockVersion", 1),
                 ("receiverOptions", ReceiverOptionCapabilities.Implemented.WireValue));
-            if (selected) acknowledgement["windowsEstimatedAudioLedPresentationVersion"] = 1;
+            if (selected) acknowledgement["windowsEstimatedAudioLedPresentationVersion"] = 2;
             await Wire.WriteAsync(Control, Message.Control(MessageType.Hello, 0, acknowledgement), Limit.Token);
             var request = await ReadControlAsync();
             Assert.Equal(MessageType.SessionRequest, request.Type);

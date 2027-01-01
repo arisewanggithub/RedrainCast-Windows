@@ -12,6 +12,148 @@ public sealed class ConfirmedAudioInterpolationTests(ITestOutputHelper output)
 
     private ConfirmedAudioPoint Point(long at, long pts) => new(new(pts, at, epoch), region);
 
+    [Theory]
+    [InlineData(80_000, 82_400, true)]
+    [InlineData(80_000, 88_000, true)]
+    [InlineData(80_001, 82_400, false)]
+    public void WindowsV2AllowsCatchUpSourceAdvanceButRequiresBoundedNativeDeviceBrackets(
+        long nativeGap, long sourceGap, bool valid)
+    {
+        var mapping = new AudioPresentation(nativeTiming: true);
+        mapping.Submit(0, new(new byte[4320 * 4],
+            [new(0, 4320, 1_000_000 - sourceGap / 8, 1_000_000 + sourceGap)]));
+        var admission = new AudioVideoAdmission();
+        var current = admission.BeginAudioEpoch();
+        var owner = new object();
+        Assert.True(admission.BeginVideoOwner(owner));
+        var left = new NativeAudioClock(480, 10_000);
+        var first = mapping.NativeCurrent(left.Frames, out var firstRegion, out var firstPts, out var continuity);
+        Assert.Equal(AudioClockTestReason.Published, admission.ObserveNative(current, left,
+            firstRegion, firstPts, continuity, first.ContentFrames, left.ObservedAtUs, deviceFrameTiming: true));
+        var before = admission.VideoClock!.Continuity;
+        var right = new NativeAudioClock(4320, left.ObservedAtUs + nativeGap);
+        var bracket = mapping.CaptureDeviceBracket(left, right);
+        var second = mapping.NativeCurrent(right.Frames, out var secondRegion, out var secondPts, out continuity);
+        Assert.Equal(AudioClockTestReason.Published, admission.ObserveNative(current, right,
+            secondRegion, secondPts, continuity, second.ContentFrames - first.ContentFrames,
+            right.ObservedAtUs, deviceFrameTiming: true, bracket: bracket));
+        Assert.Equal(valid, ReferenceEquals(before, admission.VideoClock!.Continuity));
+        Assert.Equal(valid, admission.VideoClock.Position(right.ObservedAtUs) is not null);
+        Assert.Equal(valid, admission.TryAdmit(owner, 1_000_000, false, () => right.ObservedAtUs));
+        Assert.NotNull(admission.VideoClock.Native);
+        Assert.Null(admission.VideoClock.Position(right.ObservedAtUs + 100_001));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CatchUpSchedulingAndConsumedUnitsCannotAdvanceDestructiveRecoveryProof(bool estimated)
+    {
+        var source = new AudioBlock(new byte[792 * 4],
+            [new(0, 792, 1_000_000, 1_016_500, SourceUnits: 792_000_000)]);
+        var stretched = new AudioBacklogStretcher(mapWaveformSupport: estimated).Process(source, 1000);
+        var buffer = new AudioBuffer();
+        buffer.Start();
+        buffer.Push(stretched);
+        var mapping = new AudioPresentation();
+        for (var start = 0; start < 720; start += 37)
+            mapping.Submit(start, buffer.Pull(Math.Min(37, 720 - start)));
+        var clock = new PlaybackClock();
+        var prefix = mapping.Current(120, out var prefixProof);
+        clock.ObserveAudio(prefix.PtsUs!.Value, prefixProof);
+        var before = clock.AudioRecoveryPositionUs;
+        var mixed = mapping.Current(360, out var mixedProof);
+        Assert.False(mixedProof);
+        clock.ObserveAudio(mixed.PtsUs!.Value, mixedProof);
+        Assert.Equal(before, clock.AudioRecoveryPositionUs);
+        mapping.Submit(720, new(new byte[240 * 4], [new(0, 240, 1_016_500, 1_021_500)]));
+        var nominal = mapping.Current(800, out var nominalProof);
+        Assert.True(nominalProof);
+        clock.ObserveAudio(nominal.PtsUs!.Value, nominalProof);
+        Assert.Equal(nominal.PtsUs, clock.AudioRecoveryPositionUs);
+    }
+
+    [Fact]
+    public void DenseDevicePublicationsRetainAlreadyUsableSupportBracketsWithinBoundedHistory()
+    {
+        var mapping = new AudioPresentation(nativeTiming: true);
+        mapping.Submit(0, new(new byte[9600 * 4], [new(0, 9600, 0, 200_000)]));
+        var admission = new AudioVideoAdmission();
+        var current = admission.BeginAudioEpoch();
+        long content = 0;
+        for (var stamp = 100; stamp <= 50_000; stamp += 100)
+        {
+            var before = admission.VideoClock?.Position(stamp);
+            var native = new NativeAudioClock(stamp * 48 / 1000, stamp);
+            var bracket = admission.VideoClock?.Native is { } previous
+                ? mapping.CaptureDeviceBracket(previous, native) : null;
+            var played = mapping.NativeCurrent(native.Frames, out var mappedRegion, out var pts, out var continuity);
+            Assert.Equal(AudioClockTestReason.Published, admission.ObserveNative(current, native, mappedRegion, pts,
+                continuity, played.ContentFrames - content, stamp, deviceFrameTiming: true, bracket: bracket));
+            content = played.ContentFrames;
+            if (before is not null) Assert.Equal(before, admission.VideoClock!.Position(stamp));
+            if (stamp >= 36_100)
+                Assert.InRange(Assert.IsType<long>(admission.VideoClock!.Position(stamp)),
+                    stamp - 36_000 - 42, stamp - 36_000);
+        }
+    }
+
+    [Fact]
+    public void EstimatedDeviceInterpolationResolvesOldestSupportNotConsumedIntervalSlope()
+    {
+        var source = new AudioBlock(new byte[792 * 4],
+            [new(0, 792, 1_000_000, 1_016_500, SourceUnits: 792_000_000)]);
+        var stretched = new AudioBacklogStretcher(mapWaveformSupport: true).Process(source, 1000);
+        var buffer = new AudioBuffer();
+        buffer.Start();
+        buffer.Push(stretched);
+        var mapping = new AudioPresentation(nativeTiming: true);
+        for (var start = 0; start < 720; start += 37)
+            mapping.Submit(start, buffer.Pull(Math.Min(37, 720 - start)));
+        var admission = new AudioVideoAdmission();
+        var current = admission.BeginAudioEpoch();
+        var left = new NativeAudioClock(120, 2_500);
+        var first = mapping.NativeCurrent(left.Frames, out var firstRegion, out var firstPts, out var firstContinuity);
+        Assert.Equal(AudioClockTestReason.Published, admission.ObserveNative(current, left, firstRegion, firstPts,
+            firstContinuity, first.ContentFrames, left.ObservedAtUs, deviceFrameTiming: true));
+        var right = new NativeAudioClock(480, 10_000);
+        var bracket = Assert.IsType<AudioDeviceFrameBracket>(mapping.CaptureDeviceBracket(left, right));
+        var second = mapping.NativeCurrent(right.Frames, out var secondRegion, out var secondPts, out var secondContinuity);
+        Assert.Same(firstContinuity, secondContinuity);
+        Assert.Equal(AudioClockTestReason.Published, admission.ObserveNative(current, right, secondRegion, secondPts,
+            secondContinuity, second.ContentFrames - first.ContentFrames, right.ObservedAtUs,
+            deviceFrameTiming: true, bracket: bracket));
+        var snapshot = Assert.IsType<AudioLedVideoClock>(admission.VideoClock);
+        Assert.Equal(1_004_166, snapshot.Position(40_167));
+        Assert.NotEqual(1_004_500, snapshot.Position(40_167));
+        Assert.Null(snapshot.Position(46_001));
+        mapping.NativeCurrent(720);
+        Assert.Equal(1_004_166, snapshot.Position(40_167));
+        var owner = new object();
+        Assert.True(admission.BeginVideoOwner(owner));
+        Assert.True(admission.TryAdmit(owner, 1_004_166, false, () => 40_167));
+        Assert.False(admission.TryAdmit(owner, 1_004_167, false, () => 40_167));
+        current.Retire();
+        Assert.Null(snapshot.Position(40_167));
+        Assert.False(admission.TryAdmit(owner, 1_004_166, false, () => 40_167));
+    }
+
+    [Fact]
+    public void DeviceBracketsRejectSilenceSourceRegionChangesAndUnqualifiedNativeCadence()
+    {
+        var mapping = new AudioPresentation(nativeTiming: true);
+        mapping.Submit(0, new(new byte[960 * 4], [new(0, 480, 0, 10_000)]));
+        mapping.Submit(960, new(new byte[960 * 4], [new(0, 960, 20_000, 40_000)]));
+        Assert.Null(mapping.CaptureDeviceBracket(new(240, 5_000), new(1200, 25_000)));
+        Assert.Null(mapping.CaptureDeviceBracket(new(240, 5_000), new(400, 5_001)));
+        Assert.Null(mapping.CaptureDeviceBracket(new(240, 5_000), new(400, 85_001)));
+        var changed = new AudioPresentation(nativeTiming: true);
+        changed.Submit(0, new(new byte[960 * 4],
+            [new(0, 480, 0, 10_000), new(480, 480, 10_000, 20_000, SourceRegion: 1)]));
+        Assert.Null(changed.CaptureDeviceBracket(new(240, 5_000), new(720, 15_000)));
+        Assert.Null(changed.CaptureDeviceBracket(new(240, 5_000), new(1000, 20_000)));
+    }
+
     [Fact]
     public void UsesOnlyTheConfirmedBracketAndRoundsDownWithoutRefreshingAuthority()
     {

@@ -128,7 +128,7 @@ public sealed class HdrNegotiationTests
         Assert.False(source.Configured);
         Assert.False(source.Prepared);
         var response = Hello();
-        response["windowsEstimatedAudioLedPresentationVersion"] = 1;
+        response["windowsEstimatedAudioLedPresentationVersion"] = 2;
         response["receiveCapabilities"] = new HdrReceiverCapabilities(true, nativeReceiver, receiverMapping).WireValue;
         if (acknowledged is not null)
             response["optionalFeatures"] = new OptionalFeatureCapabilities(acknowledged).WireValue;
@@ -173,7 +173,7 @@ public sealed class HdrNegotiationTests
         using var peer = await listener.AcceptTcpClientAsync(limit.Token);
         var stream = peer.GetStream();
         var response = Hello();
-        response["windowsEstimatedAudioLedPresentationVersion"] = 1;
+        response["windowsEstimatedAudioLedPresentationVersion"] = 2;
         response["receiveCapabilities"] = new HdrReceiverCapabilities(true, true).WireValue;
         response["optionalFeatures"] = VideoClockProtocol.WindowsCombinations.WireValue;
         await ReplyHello(stream, response, limit.Token);
@@ -211,7 +211,7 @@ public sealed class HdrNegotiationTests
         using var peer = await listener.AcceptTcpClientAsync(limit.Token);
         var stream = peer.GetStream();
         var response = Hello();
-        response["windowsEstimatedAudioLedPresentationVersion"] = 1;
+        response["windowsEstimatedAudioLedPresentationVersion"] = 2;
         await ReplyHello(stream, response, limit.Token);
         var request = await Wire.ReadAsync(stream, limit.Token);
         Assert.Equal(MessageType.SessionRequest, request.Type);
@@ -242,7 +242,7 @@ public sealed class HdrNegotiationTests
             source, _ => { }, limit.Token, audio);
         using var peer = await listener.AcceptTcpClientAsync(limit.Token);
         var response = Hello();
-        response["windowsEstimatedAudioLedPresentationVersion"] = 1;
+        response["windowsEstimatedAudioLedPresentationVersion"] = 2;
         response["receiveCapabilities"] = new HdrReceiverCapabilities(true, true).WireValue;
         response["optionalFeatures"] = VideoClockProtocol.WindowsCombinations.WireValue;
         await ReplyHello(peer.GetStream(), response, limit.Token);
@@ -296,7 +296,7 @@ public sealed class HdrNegotiationTests
             Assert.False(source.TimingEnabled);
             Assert.False(audio.TimingEnabled);
             var response = Hello();
-            response["windowsEstimatedAudioLedPresentationVersion"] = 1;
+            response["windowsEstimatedAudioLedPresentationVersion"] = 2;
             if (extendedAck) response["receiveCapabilities"] = HdrReceiverCapabilities.None.WireValue;
             await Wire.WriteAsync(stream, Message.Control(MessageType.Hello, 0, response), limit.Token);
             await source.PreparationStarted.Task.WaitAsync(limit.Token);

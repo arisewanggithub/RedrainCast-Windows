@@ -6,7 +6,8 @@ public sealed class ConfirmedAudioRegion
 }
 
 // The producer must certify the entire region between points, not just that both endpoints map.
-internal sealed record ConfirmedAudioPoint(PlayedAudioClock Clock, ConfirmedAudioRegion Region);
+internal sealed record ConfirmedAudioPoint(PlayedAudioClock Clock, ConfirmedAudioRegion Region,
+    NativeAudioClock? Native = null, AudioDeviceFrameBracket? Bracket = null);
 
 internal static class ConfirmedAudioInterpolation
 {
@@ -28,12 +29,30 @@ internal static class ConfirmedAudioInterpolation
         var high = right.Clock.PtsUs;
         if (start < 0 || end <= start || end - start > AudioLedVideoTiming.MaximumAgeUs ||
             targetUs < start || targetUs > end || end > current.Clock.ObservedAtUs ||
-            low < 0 || high <= low ||
-            (end == current.Clock.ObservedAtUs ? high != current.Clock.PtsUs : high >= current.Clock.PtsUs) ||
+            low < 0 ||
             !AudioLedVideoTiming.FreshObservation(left.Clock, nowUs) ||
             !AudioLedVideoTiming.FreshObservation(current.Clock, nowUs) || checkEpoch && !current.Clock.Epoch.Active)
             return null;
 
+        if (left.Native is { } nativeLeft && right.Native is { } nativeRight && current.Native is { } latest)
+        {
+            if (right.Bracket is not { } bracket ||
+                nativeLeft.ObservedAtUs != start || nativeRight.ObservedAtUs != end ||
+                latest.ObservedAtUs != current.Clock.ObservedAtUs ||
+                !bracket.Matches(nativeLeft, nativeRight) ||
+                high < low || current.Clock.PtsUs < high ||
+                (end == latest.ObservedAtUs ? nativeRight.Frames != latest.Frames :
+                    nativeRight.Frames >= latest.Frames))
+                return null;
+            var frame = nativeLeft.Frames +
+                (long)((Int128)(nativeRight.Frames - nativeLeft.Frames) * (targetUs - start) / (end - start));
+            var position = frame == nativeLeft.Frames ? low : frame == nativeRight.Frames ? high : bracket.Position(frame);
+            return Math.Min(position, current.Clock.PtsUs);
+        }
+        if (left.Native is not null || right.Native is not null || current.Native is not null ||
+            high <= low ||
+            (end == current.Clock.ObservedAtUs ? high != current.Clock.PtsUs : high >= current.Clock.PtsUs))
+            return null;
         return low + (long)((Int128)(high - low) * (targetUs - start) / (end - start));
     }
 

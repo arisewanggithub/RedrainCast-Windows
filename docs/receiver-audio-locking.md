@@ -11,6 +11,8 @@ write/submit/start. It contains no decode or swresample work. `AudioBuffer`
 retains its own bounded FIFO guard; the producer and worker share only those
 short FIFO operations. Lock order is producer, control, then FIFO/device or
 presentation. No path acquires the producer gate from the control gate.
+Android estimated source-timing loss retires its clock and clears the Q5 command
+under the control gate before the producer converts any more PCM.
 
 Health and diagnostic requests acquire explicit observation leases, then perform
 WASAPI health work and regulator/output diagnostic callbacks outside the
@@ -122,6 +124,20 @@ Audio replacement uses a new media incarnation with one configuration per
 lane. Replacement is native midstream reconstruction even without an explicit
 RAW cutoff, and requires fresh incarnation-owned presentation proof; replacing
 the transport alone does not increment the sender's encoder generation.
+
+Windows estimated audio-led presentation negotiates only capability revision 2
+and `windows-wgc-process-loopback-estimated-pcm-v2`. Android estimated v2 retains
+its own identity. Both use fresh accepted-native device-frame brackets and oldest
+audible splice support for ordinary video, with bounded native cadence and no
+independent fallback. The retired Windows-v1 source-gap cap is not applied to
+legitimate Q5 advancement; exact Windows capture/coded-origin metadata remains.
+An internal source-recovery marker survives FIFO slicing: blended support and
+independent consumed-interval compression cannot advance the destructive recovery
+floor. A later ordinary copied source span can reanchor it. Native submission
+still establishes lifecycle progress, not acoustic or estimated-support proof.
+Catch-up cancellation and generation drain atomically replace the upstream-tail
+reservation with queued PCM under the FIFO lock, avoiding double-charged retention
+and preventing padding from overtaking the retained source.
 
 The audio coordinator tests link the production `AudioPlayback` against
 deterministic native-boundary doubles and run as a separate CI test project:

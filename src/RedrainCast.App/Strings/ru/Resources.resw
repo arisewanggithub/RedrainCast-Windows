@@ -241,4 +241,6 @@
   <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>Данные времени недоступны</value></data>
   <data name="VideoClockAudioLost" xml:space="preserve"><value>Звук потерян</value></data>
   <data name="VideoClockIndependent" xml:space="preserve"><value>Независимые</value></data>
+  <data name="Statistics_requestedQ5Speed" xml:space="preserve"><value>Запрошенная скорость Q5</value></data>
+  <data name="StatisticsQ5CatchingUp" xml:space="preserve"><value>{0} · Сокращение задержки</value><comment>{0} is the culture-formatted commanded multiplier including ×, for example 1.08×. Preserve the placeholder.</comment></data>
 </root>

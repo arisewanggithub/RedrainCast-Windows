@@ -110,7 +110,7 @@ public sealed class WindowsVideoClockProfileTests
     {
         var hello = JsonData.Object(("streamRecovery", true), ("streamRecoveryVersion", 2),
             ("audioRecoveryCommitRevision", 2), ("videoClockVersion", 1),
-            ("windowsEstimatedAudioLedPresentationVersion", 1));
+            ("windowsEstimatedAudioLedPresentationVersion", 2));
         VideoClockProtocol.RequireWindowsAcknowledgement(JsonSerializer.SerializeToElement(hello), true);
         hello.Remove(missing);
         Assert.Throws<FormatException>(() =>
@@ -118,9 +118,9 @@ public sealed class WindowsVideoClockProfileTests
     }
 
     [Theory]
-    [InlineData("1.0")]
-    [InlineData("1e0")]
-    [InlineData("\"1\"")]
+    [InlineData("2.0")]
+    [InlineData("2e0")]
+    [InlineData("\"2\"")]
     [InlineData("null")]
     [InlineData("0")]
     [InlineData("2147483648")]
@@ -130,15 +130,28 @@ public sealed class WindowsVideoClockProfileTests
         Assert.Throws<FormatException>(() => VideoClockProtocol.WindowsEstimatedCapability(document.RootElement));
     }
 
-    [Fact]
-    public void WindowsAckRejectsUnsolicitedOrDifferentRevisionWithoutDowngrading()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void WindowsAckRejectsUnsolicitedOrDifferentRevisionWithoutDowngrading(int revision)
     {
-        using var exact = JsonDocument.Parse("""{"windowsEstimatedAudioLedPresentationVersion":1}""");
-        using var newer = JsonDocument.Parse("""{"windowsEstimatedAudioLedPresentationVersion":2}""");
+        using var exact = JsonDocument.Parse("""{"windowsEstimatedAudioLedPresentationVersion":2}""");
+        using var incompatible = JsonDocument.Parse($$"""{"windowsEstimatedAudioLedPresentationVersion":{{revision}}}""");
         Assert.Throws<FormatException>(() => VideoClockProtocol.RequireWindowsAcknowledgement(exact.RootElement, false));
-        Assert.False(VideoClockProtocol.WindowsEstimatedCapability(newer.RootElement));
-        Assert.Throws<FormatException>(() => VideoClockProtocol.WindowsEstimatedCapability(newer.RootElement,
+        Assert.False(VideoClockProtocol.WindowsEstimatedCapability(incompatible.RootElement));
+        Assert.Throws<FormatException>(() => VideoClockProtocol.WindowsEstimatedCapability(incompatible.RootElement,
             acknowledgement: true));
+    }
+
+    [Fact]
+    public void RetiredWindowsV1SelectionCannotBecomeAndroidOrIndependent()
+    {
+        var root = JsonSerializer.SerializeToNode(RequestTests.Settings())!.AsObject();
+        root["videoClock"] = VideoClockProtocol.WindowsEstimatedSelection;
+        root["videoClock"]!["sourceTiming"] = "windows-wgc-process-loopback-estimated-pcm-v1";
+        Assert.Throws<ProtocolException>(() => CastRequest.Parse(JsonSerializer.SerializeToElement(root),
+            ReceiverOptionCapabilities.Implemented, independentVideoClock: true,
+            estimatedAudioLed: true, windowsEstimatedAudioLed: true));
     }
 
     [Theory]

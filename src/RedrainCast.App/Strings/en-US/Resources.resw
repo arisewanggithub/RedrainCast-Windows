@@ -177,6 +177,8 @@ Live previews are local and run only while this picker is open.</value></data>
   <data name="NotAvailable" xml:space="preserve"><value>N/A</value></data>
   <data name="Off" xml:space="preserve"><value>Off</value></data>
   <data name="Recovering" xml:space="preserve"><value>Recovering</value></data>
+  <data name="Statistics_requestedQ5Speed" xml:space="preserve"><value>Requested Q5 speed</value><comment>Commanded Q5 PCM compression multiplier, not measured playback speed. 1.00× is nominal. Preserve Q5 identifier.</comment></data>
+  <data name="StatisticsQ5CatchingUp" xml:space="preserve"><value>{0} · Catching up</value><comment>{0} is the culture-formatted commanded multiplier including ×, for example 1.08×. Preserve the placeholder.</comment></data>
   <data name="Playing" xml:space="preserve"><value>Playing</value></data>
   <data name="Yes" xml:space="preserve"><value>Yes</value></data>
   <data name="No" xml:space="preserve"><value>No</value></data>

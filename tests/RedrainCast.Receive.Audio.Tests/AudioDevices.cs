@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using System.Diagnostics;
 using RedrainCast.Receive.Core;
 
 namespace RedrainCast.Receive.Media;
@@ -61,7 +62,7 @@ public sealed class AudioRegulator : IDisposable
     public Action? Converting;
     public int Disposals, Drains;
     private bool converting;
-    public AudioRegulator() { Instances.Add(this); Creating?.Invoke(); }
+    public AudioRegulator(bool mapWaveformSupport = false) { Instances.Add(this); Creating?.Invoke(); }
     public void Push(DecodedAudio decoded)
     {
         ObjectDisposedException.ThrowIf(Disposals != 0, this);
@@ -127,6 +128,15 @@ public sealed class WasapiOutput : IDisposable
         }
     }
     public (uint Padding, long Played)? CachedStatistics { get { lock (gate) return (padding, played); } }
+    internal AudioQ5ReserveObservation ObserveQ5Reserve()
+    {
+        lock (gate)
+        {
+            var native = Volatile.Read(ref nativeSnapshot).Clock;
+            var at = native?.ObservedAtUs ?? (long)((Int128)Stopwatch.GetTimestamp() * 1_000_000 / Stopwatch.Frequency);
+            return new(Written, padding, native, at, at, Capacity);
+        }
+    }
     private NativeAudioClockSnapshot nativeSnapshot = new(null);
     public Action? NativeSnapshotRead;
     private NativeAudioClockSnapshot ReadNativeSnapshot()
@@ -182,6 +192,8 @@ public sealed class WasapiOutput : IDisposable
             WorkerThread = Environment.CurrentManagedThreadId;
             if (WriteResult is { } result)
             {
+                Written += result;
+                padding += (uint)result;
                 Writes.Writer.TryWrite(result);
                 return result;
             }
@@ -208,9 +220,14 @@ public sealed class WasapiOutput : IDisposable
         }
         return result;
     }
-    public void Consume()
+    public void Consume(int? frames = null)
     {
-        lock (gate) { played = Written; padding = 0; }
+        lock (gate)
+        {
+            var count = Math.Min(padding, (uint)(frames ?? (int)padding));
+            played += count;
+            padding -= count;
+        }
         ready.Set();
     }
     public void Wake() => ready.Set();

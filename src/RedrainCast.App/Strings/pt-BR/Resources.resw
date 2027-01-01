@@ -241,4 +241,6 @@ Omissões de retenção: {2}</value><comment>{0} local failure reason; {1} recei
   <data name="VideoClockTimingUnavailable" xml:space="preserve"><value>Dados de tempo indisponíveis</value></data>
   <data name="VideoClockAudioLost" xml:space="preserve"><value>Áudio perdido</value></data>
   <data name="VideoClockIndependent" xml:space="preserve"><value>Independente</value></data>
+  <data name="Statistics_requestedQ5Speed" xml:space="preserve"><value>Velocidade Q5 solicitada</value></data>
+  <data name="StatisticsQ5CatchingUp" xml:space="preserve"><value>{0} · Recuperando atraso</value><comment>{0} is the culture-formatted commanded multiplier including ×, for example 1.08×. Preserve the placeholder.</comment></data>
 </root>
